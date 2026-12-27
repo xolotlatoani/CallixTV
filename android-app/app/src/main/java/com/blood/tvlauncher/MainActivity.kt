@@ -93,7 +93,7 @@ private val TextMuted = Color(0xFF9AA4B2)
 
 private enum class NavTab(val label: String) {
     HUB("For You"),
-    DISCOVER("Ask Gemini"),
+    DISCOVER("Discover"),
     APPS("Apps"),
     SYSTEM("System")
 }
@@ -296,12 +296,28 @@ private fun FuturisticBloodTvApp(
                 if (errMsg != null) oauthStatusMsg = errMsg
             }
             if (key.isBlank() && oauth.isNullOrBlank()) {
+                // Run purely locally with Blood wasm32 + HD artwork — never nag for an API key
+                val filteredPicks = if (!customPrompt.isNullOrBlank()) {
+                    val q = customPrompt.lowercase(Locale.US)
+                    val base = homeState.moviePicks.ifEmpty { geminiMoviePicks }
+                    val matched = base.filter { p ->
+                        p.title.lowercase(Locale.US).contains(q) ||
+                            p.genre.lowercase(Locale.US).contains(q) ||
+                            p.platform.lowercase(Locale.US).contains(q) ||
+                            p.reason.lowercase(Locale.US).contains(q) ||
+                            (q.contains("sci-fi") && p.genre.contains("Sci-Fi", true)) ||
+                            (q.contains("anime") && p.genre.contains("Anime", true)) ||
+                            (q.contains("comedy") && p.genre.contains("Comedy", true)) ||
+                            (q.contains("thriller") && (p.genre.contains("Thriller", true) || p.genre.contains("Mystery", true)))
+                    }
+                    if (matched.isNotEmpty()) matched else base
+                } else {
+                    geminiMoviePicks
+                }
                 recomputeWithBlood(
-                    apps, watchNext, wx, cal, geminiCards, geminiMoviePicks,
+                    apps, watchNext, wx, cal, geminiCards, filteredPicks,
                     loading = false,
-                    err = if (customPrompt != null || interactiveOAuth) {
-                        oauthStatusMsg ?: "Add a Gemini API key in System → Configure Gemini for live AI queries"
-                    } else null
+                    err = null
                 )
                 return@launch
             }
@@ -428,7 +444,7 @@ private fun FuturisticBloodTvApp(
                         }
                     },
                     onOpenDiscover = { activeTab = NavTab.DISCOVER },
-                    onRefreshGemini = { runGeminiPersonalization(interactiveOAuth = true) },
+                    onRefreshGemini = { runGeminiPersonalization(interactiveOAuth = false) },
                     onLaunchPick = { pick -> selectedPick = pick },
                     onLaunchWatchNext = { item -> TvDataProviders.launchWatchNext(context, prefs, item) },
                     onLaunchApp = { app ->
@@ -445,7 +461,7 @@ private fun FuturisticBloodTvApp(
                     theme = theme,
                     promptDraft = discoverPrompt,
                     onPromptChange = { discoverPrompt = it },
-                    onAskGemini = { q -> runGeminiPersonalization(customPrompt = q, interactiveOAuth = true) },
+                    onAskGemini = { q -> runGeminiPersonalization(customPrompt = q, interactiveOAuth = false) },
                     onLaunchPick = { pick -> selectedPick = pick },
                     onOpenSettings = { showSettings = true }
                 )
@@ -492,7 +508,7 @@ private fun FuturisticBloodTvApp(
                     onLinkGoogleAccount = { launchTvGoogleAccountPicker() },
                     onRefreshAll = {
                         profiles = TvDataProviders.loadProfiles(context, prefs)
-                        runGeminiPersonalization(interactiveOAuth = true)
+                        runGeminiPersonalization(interactiveOAuth = false)
                     }
                 )
             }
@@ -948,7 +964,7 @@ private fun HubTabContent(
                             onClick = onHeroAction
                         )
                         CyberPill(
-                            label = "✦  Ask Gemini",
+                            label = "✦  Discover",
                             active = false,
                             accent = theme.secondaryGlow,
                             onClick = onOpenDiscover
@@ -1105,14 +1121,14 @@ private fun DiscoverTabContent(
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Text(
-                    text = "✦  ASK GEMINI CONCIERGE",
+                    text = "✦  DISCOVER ACROSS YOUR PLATFORMS",
                     color = theme.secondaryGlow,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 1.6.sp
                 )
                 Text(
-                    text = "Pick a mood or type what you want to watch — Gemini recommends across your installed streaming platforms.",
+                    text = "Pick a mood or filter by genre & platform — instant recommendations from your installed apps.",
                     color = TextMuted,
                     fontSize = 14.sp
                 )
@@ -1124,21 +1140,15 @@ private fun DiscoverTabContent(
                     OutlinedTextField(
                         value = promptDraft,
                         onValueChange = onPromptChange,
-                        placeholder = { Text("e.g., Cozy sci-fi movie on Netflix or Max...") },
+                        placeholder = { Text("Filter by mood, genre, or app (e.g., Sci-Fi, Anime, Max)...") },
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
                     CyberPill(
-                        label = if (homeState.isGeminiLoading) "Thinking..." else "Ask Gemini",
+                        label = if (homeState.isGeminiLoading) "Finding..." else "Find Picks",
                         active = true,
                         accent = theme.primaryGlow,
-                        onClick = { onAskGemini(promptDraft.ifBlank { "Surprise me with tonight's best movie pick" }) }
-                    )
-                    CyberPill(
-                        label = "API Settings",
-                        active = false,
-                        accent = theme.secondaryGlow,
-                        onClick = onOpenSettings
+                        onClick = { onAskGemini(promptDraft) }
                     )
                 }
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
