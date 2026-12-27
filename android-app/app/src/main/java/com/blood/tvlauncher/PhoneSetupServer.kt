@@ -161,24 +161,40 @@ class PhoneSetupServer(
         }
     }
 
+    private fun buildTmdbRequest(path: String, apiKey: String): Request.Builder {
+        val k = apiKey.trim()
+        return if (k.startsWith("eyJ")) {
+            Request.Builder()
+                .url("https://api.themoviedb.org/3$path")
+                .header("Authorization", "Bearer $k")
+        } else {
+            val sep = if (path.contains("?")) "&" else "?"
+            Request.Builder()
+                .url("https://api.themoviedb.org/3$path${sep}api_key=${URLEncoder.encode(k, "UTF-8")}")
+        }
+    }
+
     private fun fetchTmdbRequestTokenSync(apiKey: String): String? = runCatching {
-        val req = Request.Builder()
-            .url("https://api.themoviedb.org/3/authentication/token/new?api_key=$apiKey")
-            .build()
+        val req = buildTmdbRequest("/authentication/token/new", apiKey).build()
         http.newCall(req).execute().use { res ->
-            if (!res.isSuccessful) return@use null
+            if (!res.isSuccessful) {
+                Log.w("PhoneSetupServer", "TMDB token/new failed HTTP ${res.code}")
+                return@use null
+            }
             JSONObject(res.body?.string().orEmpty()).optString("request_token", "").ifBlank { null }
         }
     }.getOrNull()
 
     private fun completeTmdbSessionSync(apiKey: String, requestToken: String): String? = runCatching {
         val payload = JSONObject().put("request_token", requestToken).toString()
-        val req = Request.Builder()
-            .url("https://api.themoviedb.org/3/authentication/session/new?api_key=$apiKey")
+        val req = buildTmdbRequest("/authentication/session/new", apiKey)
             .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
         http.newCall(req).execute().use { res ->
-            if (!res.isSuccessful) return@use null
+            if (!res.isSuccessful) {
+                Log.w("PhoneSetupServer", "TMDB session/new failed HTTP ${res.code}")
+                return@use null
+            }
             JSONObject(res.body?.string().orEmpty()).optString("session_id", "").ifBlank { null }
         }
     }.getOrNull()
@@ -296,8 +312,9 @@ class PhoneSetupServer(
                   <p>Sign in with your TMDB account — redirects straight back to your TV automatically after you tap Approve.</p>
                   <a href="/tmdb-start" class="btn btn-tmdb">${if (hasTmdbSession) "↻ Reconnect TMDB (1-Tap)" else "▶ Sign In with TMDB (1-Tap)"}</a>
                   <form method="POST" action="/" id="tmdbForm" style="margin-top:12px;">
-                    <input name="tmdb_key" placeholder="${if (hasTmdbKey) "TMDB App Key Saved (leave blank to keep)" else "Paste TMDB v3 key once (auto-saves on paste)"}" onpaste="autoSubmit('tmdbForm')" />
-                    <div class="hint">Free key: <a href="https://www.themoviedb.org/settings/api" target="_blank">themoviedb.org/settings/api</a></div>
+                    <input name="tmdb_key" placeholder="${if (hasTmdbKey) "TMDB Key Saved (paste new key to replace)" else "Paste TMDB API key or Read Access Token"}" onpaste="autoSubmit('tmdbForm')" />
+                    <button type="submit" class="btn">Save TMDB Key to TV</button>
+                    <div class="hint">Free key: <a href="https://www.themoviedb.org/settings/api" target="_blank">themoviedb.org/settings/api</a> (supports both API Key &amp; Read Access Token)</div>
                   </form>
                 </div>
 

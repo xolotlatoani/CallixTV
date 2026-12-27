@@ -223,6 +223,7 @@ private fun FuturisticBloodTvApp(
     var oauthStatusMsg by remember { mutableStateOf<String?>(null) }
     var tmdbPendingAuth by remember { mutableStateOf<TmdbAuthStart?>(null) }
     var phoneSetupUrl by remember { mutableStateOf<String?>(null) }
+    var configVersion by remember { mutableIntStateOf(0) }
     var showSettings by remember { mutableStateOf(false) }
     var apiKeyDraft by remember { mutableStateOf(prefs.getGeminiApiKey()) }
     var tmdbKeyDraft by remember { mutableStateOf(prefs.getTmdbApiKey()) }
@@ -403,6 +404,7 @@ private fun FuturisticBloodTvApp(
             context = context,
             prefs = prefs,
             onConfigUpdated = {
+                configVersion++
                 scope.launch {
                     val freshWx = TvDataProviders.fetchWeather(context, prefs)
                     if (freshWx.condition.isNotBlank()) weather = freshWx
@@ -734,7 +736,7 @@ private fun FuturisticBloodTvApp(
                     telemetry = telemetry,
                     calendarCount = calendarEvents.size,
                     usageHistory = usageHistory,
-                    hasApiKey = prefs.getGeminiApiKey().isNotBlank(),
+                    hasApiKey = remember(configVersion) { prefs.getGeminiApiKey().isNotBlank() },
                     engineBadge = homeState.engineBadge,
                     onSelectTheme = onThemeChange,
                     onOpenSettings = {
@@ -749,7 +751,7 @@ private fun FuturisticBloodTvApp(
                     onLinkGoogleAccount = { launchTvGoogleAccountPicker() },
                     oauthStatusMsg = oauthStatusMsg,
                     hasYouTubeConnected = youtubeVideos.isNotEmpty(),
-                    hasTmdbSession = prefs.getTmdbSessionId().isNotBlank(),
+                    hasTmdbSession = remember(configVersion) { prefs.getTmdbSessionId().isNotBlank() },
                     onConnectYouTube = {
                         scope.launch {
                             oauthStatusMsg = "Connecting YouTube via TV Google Account..."
@@ -2135,10 +2137,12 @@ private fun DiscoverTabContent(
     }
 
     val aiTagged = filteredCatalog.filter { it.reason.startsWith("✦ AI") }
-    val aiRecommendations = if (aiTagged.isNotEmpty()) {
-        aiTagged
-    } else {
-        filteredCatalog.sortedByDescending { it.matchPct }.take(8)
+    val aiRecommendations = remember(filteredCatalog, aiTagged, selectedMood) {
+        if (aiTagged.isNotEmpty()) {
+            aiTagged.shuffled()
+        } else {
+            filteredCatalog.shuffled().take(10)
+        }
     }
     val aiTitles = remember(aiTagged) { aiTagged.map { it.title.lowercase(Locale.US) }.toSet() }
     val movies = filteredCatalog.filter { it.mediaType.equals("MOVIE", ignoreCase = true) && !aiTitles.contains(it.title.lowercase(Locale.US)) }
