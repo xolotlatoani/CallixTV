@@ -195,6 +195,7 @@ private fun FuturisticBloodTvApp(
     var youtubeVideos by remember { mutableStateOf<List<YouTubeVideoItem>>(emptyList()) }
     var oauthStatusMsg by remember { mutableStateOf<String?>(null) }
     var tmdbPendingAuth by remember { mutableStateOf<TmdbAuthStart?>(null) }
+    var phoneSetupUrl by remember { mutableStateOf<String?>(null) }
     var showSettings by remember { mutableStateOf(false) }
     var apiKeyDraft by remember { mutableStateOf(prefs.getGeminiApiKey()) }
     var tmdbKeyDraft by remember { mutableStateOf(prefs.getTmdbApiKey()) }
@@ -236,15 +237,7 @@ private fun FuturisticBloodTvApp(
         }
     }
 
-    // Home launcher Back-button behavior: dismiss overlays or return to For You tab
-    BackHandler(enabled = true) {
-        when {
-            selectedPick != null -> selectedPick = null
-            selectedInsight != null -> selectedInsight = null
-            showSettings -> showSettings = false
-            activeTab != NavTab.HUB -> activeTab = NavTab.HUB
-        }
-    }
+    // Home launcher Back-button behavior is registered below once phoneSetupServer is initialized
 
     // Live clock ticker
     LaunchedEffect(Unit) {
@@ -299,6 +292,34 @@ private fun FuturisticBloodTvApp(
             // Enrich Top Picks with real HD movie/show thumbnails & synopses asynchronously
             val enriched = TvDataProviders.enrichMoviePicksWithArtwork(personalizedPicks)
             homeState = homeState.copy(moviePicks = enriched)
+        }
+    }
+
+    val phoneSetupServer = remember {
+        PhoneSetupServer(context, prefs) {
+            scope.launch {
+                val freshWx = TvDataProviders.fetchWeather(context, prefs)
+                if (freshWx.condition.isNotBlank()) weather = freshWx
+                recomputeWithBlood(wx = weather)
+            }
+        }
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { phoneSetupServer.stop() }
+    }
+
+    // Home launcher Back-button behavior: dismiss overlays or return to For You tab
+    BackHandler(enabled = true) {
+        when {
+            phoneSetupUrl != null -> {
+                phoneSetupServer.stop()
+                phoneSetupUrl = null
+            }
+            tmdbPendingAuth != null -> tmdbPendingAuth = null
+            selectedPick != null -> selectedPick = null
+            selectedInsight != null -> selectedInsight = null
+            showSettings -> showSettings = false
+            activeTab != NavTab.HUB -> activeTab = NavTab.HUB
         }
     }
 
@@ -470,6 +491,9 @@ private fun FuturisticBloodTvApp(
                 NavTab.HUB -> HubTabContent(
                     homeState = homeState,
                     youtubeVideos = youtubeVideos,
+                    weather = weather,
+                    usageHistory = usageHistory,
+                    profile = activeProfile,
                     theme = theme,
                     telemetry = telemetry,
                     calendarEvents = calendarEvents,
@@ -618,15 +642,23 @@ private fun FuturisticBloodTvApp(
                         }
                     },
                     onConnectTmdbOAuth = {
-                        scope.launch {
-                            oauthStatusMsg = "Starting TMDB phone-approval OAuth..."
-                            YouTubeAndOAuth.startTmdbPhoneOAuth(prefs.getTmdbApiKey()).onSuccess { start ->
-                                tmdbPendingAuth = start
-                                oauthStatusMsg = null
-                            }.onFailure { e ->
-                                oauthStatusMsg = e.message
+                        if (prefs.getTmdbApiKey().isBlank()) {
+                            // Open local Wi-Fi Phone Setup immediately so user sets it up on their phone!
+                            phoneSetupUrl = phoneSetupServer.start()
+                        } else {
+                            scope.launch {
+                                oauthStatusMsg = "Starting TMDB phone-approval OAuth..."
+                                YouTubeAndOAuth.startTmdbPhoneOAuth(prefs.getTmdbApiKey()).onSuccess { start ->
+                                    tmdbPendingAuth = start
+                                    oauthStatusMsg = null
+                                }.onFailure { e ->
+                                    oauthStatusMsg = e.message
+                                }
                             }
                         }
+                    },
+                    onOpenPhoneSetup = {
+                        phoneSetupUrl = phoneSetupServer.start()
                     },
                     onRefreshAll = {
                         profiles = TvDataProviders.loadProfiles(context, prefs)
@@ -637,6 +669,62 @@ private fun FuturisticBloodTvApp(
         }
     }
 
+    // Phone Setup Modal (configure Weather City, TMDB, Gemini right from your phone browser!)
+    phoneSetupUrl?.let { url ->
+        AlertDialog(
+            onDismissRequest = {
+                phoneSetupServer.stop()
+                phoneSetupUrl = null
+            },
+            containerColor = Color(0xFF121622),
+            title = { Text("Set Up From Your Phone", color = TextBright) },
+            text = {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    QrCodeBox(content = url, sizeDp = 160)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Scan this QR code with your phone camera (same Wi-Fi) to set up Weather City, TMDB, and Gemini with zero TV typing:",
+                            color = TextMuted,
+                            fontSize = 13.sp
+                        )
+                        Text(
+                            text = url,
+                            color = theme.secondaryGlow,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            text = "Tap \"Send & Save to TV\" on your phone and your TV updates live.",
+                            color = TextMuted,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = theme.primaryGlow),
+                    onClick = {
+                        phoneSetupServer.stop()
+                        phoneSetupUrl = null
+                        if (prefs.getTmdbApiKey().isNotBlank() && prefs.getTmdbSessionId().isBlank()) {
+                            scope.launch {
+                                YouTubeAndOAuth.startTmdbPhoneOAuth(prefs.getTmdbApiKey()).onSuccess { start ->
+                                    tmdbPendingAuth = start
+                                }
+                            }
+                        }
+                    }
+                ) {
+                    Text("Done", color = Color.Black, fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
+
     // TMDB Phone-Approval OAuth Modal (approve on your phone, zero typing on TV!)
     tmdbPendingAuth?.let { pending ->
         AlertDialog(
@@ -644,23 +732,31 @@ private fun FuturisticBloodTvApp(
             containerColor = Color(0xFF121622),
             title = { Text("Connect TMDB on Your Phone", color = TextBright) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "1. Open this link on your phone or PC and tap Approve:",
-                        color = TextMuted,
-                        fontSize = 13.sp
-                    )
-                    Text(
-                        text = pending.approveUrl,
-                        color = theme.secondaryGlow,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "2. Once approved, click \"I Approved It\" below to sync your TMDB Watchlist.",
-                        color = TextMuted,
-                        fontSize = 13.sp
-                    )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    QrCodeBox(content = pending.approveUrl, sizeDp = 160)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "1. Scan this QR code on your phone and tap Approve on TMDB:",
+                            color = TextMuted,
+                            fontSize = 13.sp
+                        )
+                        Text(
+                            text = pending.approveUrl,
+                            color = theme.secondaryGlow,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "2. Then click \"I Approved It\" below to sync your Watchlist.",
+                            color = TextMuted,
+                            fontSize = 13.sp
+                        )
+                    }
                 }
             },
             confirmButton = {
@@ -1135,6 +1231,9 @@ private fun StockTabItem(
 private fun HubTabContent(
     homeState: HomeUiState,
     youtubeVideos: List<YouTubeVideoItem>,
+    weather: WeatherInfo,
+    usageHistory: List<String>,
+    profile: ProfileInfo,
     theme: LauncherTheme,
     telemetry: SystemTelemetry,
     calendarEvents: List<CalendarEvent>,
@@ -1422,8 +1521,13 @@ private fun HubTabContent(
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 items(homeState.insights) { card ->
-                    InsightCardTile(
+                    RichInsightWidget(
                         card = card,
+                        weather = weather,
+                        usageHistory = usageHistory,
+                        telemetry = telemetry,
+                        calendarEvents = calendarEvents,
+                        profile = profile,
                         theme = theme,
                         onClick = { onInsightClick(card) }
                     )
@@ -1759,6 +1863,7 @@ private fun SystemTabContent(
     hasTmdbSession: Boolean,
     onConnectYouTube: () -> Unit,
     onConnectTmdbOAuth: () -> Unit,
+    onOpenPhoneSetup: () -> Unit,
     onRefreshAll: () -> Unit
 ) {
     LazyColumn(
@@ -1900,20 +2005,20 @@ private fun SystemTabContent(
                     Text(oauthStatusMsg, color = theme.secondaryGlow, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    CyberPill("Link TV Google Account", true, theme.primaryGlow, onLinkGoogleAccount)
+                    CyberPill("Setup From Phone (Wi-Fi)", true, theme.primaryGlow, onOpenPhoneSetup)
+                    CyberPill("Link TV Google Account", false, theme.secondaryGlow, onLinkGoogleAccount)
                     CyberPill(
-                        if (hasYouTubeConnected) "✓ YouTube OAuth Connected" else "Connect YouTube (OAuth)",
+                        if (hasYouTubeConnected) "✓ YouTube Connected" else "Connect YouTube",
                         hasYouTubeConnected,
                         Color(0xFFFF0033),
                         onConnectYouTube
                     )
                     CyberPill(
-                        if (hasTmdbSession) "✓ TMDB Watchlist Synced" else "Connect TMDB (Phone OAuth)",
+                        if (hasTmdbSession) "✓ TMDB Synced" else "Connect TMDB",
                         hasTmdbSession,
                         theme.secondaryGlow,
                         onConnectTmdbOAuth
                     )
-                    CyberPill("Location & Keys", false, Color.White.copy(alpha = 0.35f), onOpenSettings)
                     CyberPill("Android Settings", false, Color.White.copy(alpha = 0.25f), onOpenAndroidSettings)
                 }
             }
@@ -2117,6 +2222,209 @@ private fun platformAccentColor(platform: String, fallback: Color): Color {
         p.contains("youtube") -> Color(0xFFFF0033)
         p.contains("peacock") -> Color(0xFFFACC15)
         else -> fallback
+    }
+}
+
+@Composable
+private fun RichInsightWidget(
+    card: InsightCard,
+    weather: WeatherInfo,
+    usageHistory: List<String>,
+    telemetry: SystemTelemetry,
+    calendarEvents: List<CalendarEvent>,
+    profile: ProfileInfo,
+    theme: LauncherTheme,
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(if (focused) 1.06f else 1f, label = "widgetScale")
+    val tag = card.tag.uppercase(Locale.US)
+    val accent = when {
+        tag.contains("WEATHER") -> Color(0xFFFFB86C)
+        tag.contains("HABIT") -> theme.primaryGlow
+        tag.contains("HEALTH") -> Color(0xFF4ADE80)
+        tag.contains("CALENDAR") -> Color(0xFF38BDF8)
+        else -> theme.secondaryGlow
+    }
+
+    Column(
+        modifier = Modifier
+            .scale(scale)
+            .width(310.dp)
+            .height(156.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(
+                Brush.linearGradient(
+                    listOf(
+                        accent.copy(alpha = if (focused) 0.22f else 0.11f),
+                        if (focused) GlassCardFocused else GlassCard
+                    )
+                )
+            )
+            .border(
+                width = if (focused) 2.5.dp else 1.dp,
+                color = if (focused) Color.White else accent.copy(alpha = 0.35f),
+                shape = RoundedCornerShape(18.dp)
+            )
+            .onFocusChanged { focused = it.isFocused }
+            .focusable()
+            .clickable { onClick() }
+            .padding(16.dp),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = card.tag,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = accent,
+                letterSpacing = 1.3.sp
+            )
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(accent)
+            )
+        }
+
+        when {
+            tag.contains("WEATHER") && weather.condition.isNotBlank() -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "${weather.tempF}°",
+                            fontSize = 36.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = TextBright
+                        )
+                        Column(modifier = Modifier.padding(bottom = 4.dp)) {
+                            Text(weather.condition, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TextBright, maxLines = 1)
+                            Text(weather.city, fontSize = 11.sp, color = TextMuted, maxLines = 1)
+                        }
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("L ${weather.lowF}°", fontSize = 11.sp, color = TextMuted)
+                        Text("Cozy Backdrop Active", fontSize = 10.sp, color = accent)
+                        Text("H ${weather.highF}°", fontSize = 11.sp, color = TextMuted)
+                    }
+                    val span = (weather.highF - weather.lowF).coerceAtLeast(1)
+                    val pos = ((weather.tempF - weather.lowF).toFloat() / span.toFloat()).coerceIn(0.15f, 0.95f)
+                    LinearProgressIndicator(
+                        progress = { pos },
+                        modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
+                        color = accent,
+                        trackColor = Color.White.copy(alpha = 0.14f)
+                    )
+                }
+            }
+
+            tag.contains("HABIT") && usageHistory.isNotEmpty() -> {
+                val parsed = usageHistory.take(3).map { line ->
+                    val name = line.substringBefore(" (")
+                    val mins = Regex("\\((\\d+)m").find(line)?.groupValues?.get(1)?.toLongOrNull() ?: 1L
+                    name to mins
+                }
+                val maxMins = (parsed.maxOfOrNull { it.second } ?: 1L).coerceAtLeast(1L)
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    for ((appName, mins) in parsed) {
+                        val frac = (mins.toFloat() / maxMins.toFloat()).coerceIn(0.12f, 1f)
+                        val timeLbl = if (mins >= 60L) "${mins / 60}h ${mins % 60}m" else "${mins}m"
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(appName, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TextBright, maxLines = 1)
+                                Text(timeLbl, fontSize = 11.sp, color = accent, fontWeight = FontWeight.Bold)
+                            }
+                            LinearProgressIndicator(
+                                progress = { frac },
+                                modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
+                                color = accent,
+                                trackColor = Color.White.copy(alpha = 0.12f)
+                            )
+                        }
+                    }
+                }
+            }
+
+            tag.contains("HEALTH") -> {
+                val ramFrac = if (telemetry.ramTotalMb > 0) (telemetry.ramUsedMb.toFloat() / telemetry.ramTotalMb.toFloat()).coerceIn(0f, 1f) else 0.5f
+                val stUsed = (telemetry.storageTotalGb - telemetry.storageFreeGb).coerceAtLeast(0f)
+                val stFrac = if (telemetry.storageTotalGb > 0f) (stUsed / telemetry.storageTotalGb).coerceIn(0f, 1f) else 0.4f
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("OPTIMAL • AD-FREE OS", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = accent)
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("RAM", fontSize = 11.sp, color = TextMuted)
+                            Text("${telemetry.ramUsedMb} / ${telemetry.ramTotalMb} MB", fontSize = 11.sp, color = TextBright)
+                        }
+                        LinearProgressIndicator(
+                            progress = { ramFrac },
+                            modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
+                            color = Color(0xFF38BDF8),
+                            trackColor = Color.White.copy(alpha = 0.12f)
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("STORAGE", fontSize = 11.sp, color = TextMuted)
+                            Text(String.format(Locale.US, "%.1f GB free", telemetry.storageFreeGb), fontSize = 11.sp, color = accent)
+                        }
+                        LinearProgressIndicator(
+                            progress = { stFrac },
+                            modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
+                            color = accent,
+                            trackColor = Color.White.copy(alpha = 0.12f)
+                        )
+                    }
+                }
+            }
+
+            tag.contains("ACCOUNT") -> {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(accent.copy(alpha = 0.25f))
+                            .border(1.5.dp, accent, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(profile.name.take(1).uppercase(), fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = TextBright)
+                    }
+                    Column {
+                        Text(profile.name, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TextBright, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(profile.email, fontSize = 11.sp, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                Text(
+                    text = if (profile.isGoogleAccount) "● TV Google Account Linked • Click for Profile" else "Click to link TV Google Account",
+                    fontSize = 11.sp,
+                    color = accent,
+                    maxLines = 1
+                )
+            }
+
+            else -> {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(card.title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = TextBright, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(card.body, fontSize = 12.sp, color = TextMuted, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                }
+                Text(
+                    text = if (calendarEvents.isNotEmpty() && tag.contains("CALENDAR")) calendarEvents.first().timeLabel else "Click for details",
+                    fontSize = 11.sp,
+                    color = accent
+                )
+            }
+        }
     }
 }
 
@@ -2475,6 +2783,45 @@ private fun CozyWeatherBackground(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun QrCodeBox(content: String, sizeDp: Int = 160) {
+    val bmp = remember(content) {
+        runCatching {
+            val sizePx = 360
+            val matrix = com.google.zxing.MultiFormatWriter().encode(
+                content,
+                com.google.zxing.BarcodeFormat.QR_CODE,
+                sizePx,
+                sizePx
+            )
+            val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+            for (x in 0 until sizePx) {
+                for (y in 0 until sizePx) {
+                    bitmap.setPixel(x, y, if (matrix[x, y]) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
+                }
+            }
+            bitmap
+        }.getOrNull()
+    }
+    Box(
+        modifier = Modifier
+            .size(sizeDp.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.White)
+            .padding(10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        if (bmp != null) {
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = "QR Code",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
+            )
         }
     }
 }
