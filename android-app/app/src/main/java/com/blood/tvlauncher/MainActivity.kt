@@ -35,14 +35,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -1524,25 +1527,97 @@ private fun FuturisticBloodTvApp(
         )
     }
 
-    // Cinematic Title Detail Modal (Artwork + Rating + Why You Matched + Description + Watch)
+    // Full-Bleed Cinematic Title Detail Modal (Backdrop Artwork + Content Rating/Advisories + Expandable Description + Watch)
     selectedPick?.let { pick ->
         var resolvedPoster by remember(pick.title) { mutableStateOf(pick.posterUrl) }
         var resolvedOverview by remember(pick.title) { mutableStateOf(pick.overview) }
+        var contentRating by remember(pick.title) { mutableStateOf("") }
+        var ratingAdvisory by remember(pick.title) { mutableStateOf("") }
+        var expandDesc by remember(pick.title) { mutableStateOf(false) }
+
         LaunchedEffect(pick.title) {
+            val tmdbKey = prefs.getTmdbApiKey()
             if (resolvedPoster.isBlank() || resolvedOverview.isBlank()) {
-                val (fetchedArt, fetchedDesc) = TvDataProviders.fetchMediaArtworkAndInfo(pick.title, prefs.getTmdbApiKey())
+                val (fetchedArt, fetchedDesc) = TvDataProviders.fetchMediaArtworkAndInfo(pick.title, tmdbKey)
                 if (resolvedPoster.isBlank() && fetchedArt.isNotBlank()) resolvedPoster = fetchedArt
                 if (resolvedOverview.isBlank() && fetchedDesc.isNotBlank()) resolvedOverview = fetchedDesc
             }
+            val (cert, adv) = TvDataProviders.fetchTitleContentRating(pick.title, pick.mediaType, tmdbKey)
+            contentRating = cert
+            ratingAdvisory = adv
         }
+
         val platformColor = platformAccentColor(pick.platform, theme.secondaryGlow)
         val ratingOutOf10 = String.format(Locale.US, "%.1f", (pick.matchPct.coerceIn(70L, 99L) / 10.0))
+        val ratingColor = when (contentRating.uppercase(Locale.US)) {
+            "R", "NC-17", "TV-MA" -> Color(0xFFF87171)
+            "PG-13", "TV-14" -> Color(0xFFFBBF24)
+            "PG", "TV-PG", "G", "TV-G", "TV-Y", "TV-Y7" -> Color(0xFF4ADE80)
+            else -> TextMuted
+        }
+        val watchLabel = if (pick.platform.equals("TMDB", true) || pick.platform.equals("Watchlist", true) || pick.platform.equals("Watch on TV", true) || pick.platform.isBlank()) {
+            "▶ Watch on TV"
+        } else {
+            "▶ Watch on ${pick.platform}"
+        }
 
-        AlertDialog(
+        androidx.compose.ui.window.Dialog(
             onDismissRequest = { selectedPick = null },
-            containerColor = Color(0xFF0F1422),
-            title = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(740.dp)
+                    .heightIn(min = 380.dp, max = 560.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Color(0xFF0A0E18))
+                    .border(1.5.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(24.dp))
+            ) {
+                // Full-bleed HD Artwork Backdrop filling the entire modal
+                if (resolvedPoster.isNotBlank()) {
+                    AsyncImage(
+                        model = resolvedPoster,
+                        contentDescription = pick.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.matchParentSize()
+                    )
+                }
+                // Horizontal + Vertical Cinematic Dark Scrim for effortless couch readability
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.horizontalGradient(
+                                colorStops = arrayOf(
+                                    0.0f to Color(0xF5080B14),
+                                    0.58f to Color(0xDD080B14),
+                                    1.0f to Color(0x66080B14)
+                                )
+                            )
+                        )
+                )
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0.0f to Color(0x44080B14),
+                                    0.65f to Color(0xAA080B14),
+                                    1.0f to Color(0xF2080B14)
+                                )
+                            )
+                        )
+                )
+
+                // Foreground Content
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(28.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // 1. Metadata & Rating Badges Row
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -1550,127 +1625,152 @@ private fun FuturisticBloodTvApp(
                         HudChip(pick.platform.uppercase(), platformColor)
                         HudChip("★ $ratingOutOf10 / 10", Color(0xFFFACC15))
                         HudChip("${pick.matchPct}% MATCH", Color(0xFF4ADE80))
-                    }
-                    Text(pick.title, color = TextBright, fontSize = 23.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        text = "${pick.year}  •  ${pick.genre}  •  ${if (pick.mediaType.equals("MOVIE", true)) "Movie" else "TV Series"}",
-                        color = TextMuted,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            },
-            text = {
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    if (resolvedPoster.isNotBlank()) {
-                        AsyncImage(
-                            model = resolvedPoster,
-                            contentDescription = pick.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .width(120.dp)
-                                .height(176.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(14.dp))
-                        )
-                    }
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        // Why It Matched You callout
-                        if (pick.reason.isNotBlank()) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(theme.primaryGlow.copy(alpha = 0.12f))
-                                    .border(1.dp, theme.primaryGlow.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
-                                    .padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text("WHY IT MATCHED YOU", color = theme.primaryGlow, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
-                                Text(pick.reason, color = TextBright, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            }
+                        if (contentRating.isNotBlank()) {
+                            HudChip(contentRating, ratingColor)
                         }
+                    }
 
-                        // Title Description / Synopsis
+                    // 2. Title & Basic Info
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(
-                            text = resolvedOverview.ifBlank { "Loading synopsis..." },
+                            text = pick.title,
+                            color = TextBright,
+                            fontSize = 28.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${pick.year}  •  ${pick.genre}  •  ${if (pick.mediaType.equals("MOVIE", true)) "Movie" else "TV Series"}",
                             color = Color(0xFFCBD5E1),
                             fontSize = 13.sp,
-                            lineHeight = 18.sp,
-                            maxLines = 6,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+
+                    // 3. Content Rating & Parental Advisory Details Strip
+                    if (ratingAdvisory.isNotBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth(0.78f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(ratingColor.copy(alpha = 0.14f))
+                                .border(1.dp, ratingColor.copy(alpha = 0.38f), RoundedCornerShape(10.dp))
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("RATING", color = ratingColor, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
+                            Text(ratingAdvisory, color = TextBright, fontSize = 12.sp, lineHeight = 16.sp)
+                        }
+                    }
+
+                    // 4. Why It Matched You Callout
+                    if (pick.reason.isNotBlank()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth(0.78f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(theme.primaryGlow.copy(alpha = 0.16f))
+                                .border(1.dp, theme.primaryGlow.copy(alpha = 0.38f), RoundedCornerShape(10.dp))
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text("WHY IT MATCHED YOU", color = theme.primaryGlow, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
+                            Text(pick.reason, color = TextBright, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+
+                    // 5. Scrollable / Expandable Full Description
+                    val descText = resolvedOverview.ifBlank { "Loading full description..." }
+                    val isLongDesc = descText.length > 180
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth(0.80f)
+                            .heightIn(max = if (expandDesc) 170.dp else 72.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        Text(
+                            text = descText,
+                            color = Color(0xFFE2E8F0),
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp,
+                            maxLines = if (expandDesc) Int.MAX_VALUE else 3,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                }
-            },
-            confirmButton = {
-                Button(
-                    colors = ButtonDefaults.buttonColors(containerColor = theme.primaryGlow),
-                    onClick = {
-                        // Automatically record launched title in Continue Watching
-                        val watchedItem = WatchNextItem(
-                            id = "watched_${System.currentTimeMillis()}",
-                            title = pick.title,
-                            subtitle = "${pick.platform} • ${pick.genre}",
-                            appPackage = pick.actionPackage,
-                            intentUri = "",
-                            posterUri = resolvedPoster,
-                            progressPct = 20L,
-                            lastEngagedMs = System.currentTimeMillis()
-                        )
-                        prefs.addSavedWatchNext(watchedItem)
-                        val updatedWn = listOf(watchedItem) + rawWatchNext.filterNot { it.title.equals(pick.title, ignoreCase = true) }
-                        rawWatchNext = updatedWn
-                        recomputeWithBlood(watchNext = updatedWn)
-                        selectedPick = null
-                        if (pick.actionPackage.isNotBlank()) {
-                            TvDataProviders.launchTitleOrSearch(context, prefs, pick)
-                        }
-                    }
-                ) {
-                    Text(
-                        text = if (pick.platform.equals("TMDB", true) || pick.platform.equals("Watchlist", true) || pick.platform.equals("Watch on TV", true) || pick.platform.isBlank()) {
-                            "▶ Watch on TV"
-                        } else {
-                            "▶ Watch on ${pick.platform}"
-                        },
-                        color = Color.Black,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            },
-            dismissButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(
-                        onClick = {
-                            val newItem = WatchNextItem(
-                                id = "saved_${System.currentTimeMillis()}",
-                                title = pick.title,
-                                subtitle = "${pick.platform} • ${pick.genre}",
-                                appPackage = pick.actionPackage,
-                                intentUri = "",
-                                posterUri = pick.posterUrl,
-                                progressPct = 10L,
-                                lastEngagedMs = System.currentTimeMillis()
-                            )
-                            prefs.addSavedWatchNext(newItem)
-                            val updatedWn = (rawWatchNext.filterNot { it.title.equals(pick.title, ignoreCase = true) } + newItem)
-                            rawWatchNext = updatedWn
-                            recomputeWithBlood(watchNext = updatedWn)
-                            selectedPick = null
-                        }
+
+                    // 6. Action Buttons Row (Watch + Read Full Description + Play Next + Close)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("+ Play Next", color = theme.secondaryGlow, fontWeight = FontWeight.SemiBold)
-                    }
-                    TextButton(onClick = { selectedPick = null }) {
-                        Text("Close", color = TextMuted)
+                        CyberPill(
+                            label = watchLabel,
+                            active = true,
+                            accent = theme.primaryGlow,
+                            onClick = {
+                                val watchedItem = WatchNextItem(
+                                    id = "watched_${System.currentTimeMillis()}",
+                                    title = pick.title,
+                                    subtitle = "${pick.platform} • ${pick.genre}",
+                                    appPackage = pick.actionPackage,
+                                    intentUri = "",
+                                    posterUri = resolvedPoster,
+                                    progressPct = 20L,
+                                    lastEngagedMs = System.currentTimeMillis()
+                                )
+                                prefs.addSavedWatchNext(watchedItem)
+                                val updatedWn = listOf(watchedItem) + rawWatchNext.filterNot { it.title.equals(pick.title, ignoreCase = true) }
+                                rawWatchNext = updatedWn
+                                recomputeWithBlood(watchNext = updatedWn)
+                                selectedPick = null
+                                if (pick.actionPackage.isNotBlank()) {
+                                    TvDataProviders.launchTitleOrSearch(context, prefs, pick)
+                                }
+                            }
+                        )
+                        if (isLongDesc) {
+                            CyberPill(
+                                label = if (expandDesc) "▲ Less" else "▼ Full Description",
+                                active = expandDesc,
+                                accent = theme.secondaryGlow,
+                                onClick = { expandDesc = !expandDesc }
+                            )
+                        }
+                        CyberPill(
+                            label = "+ Play Next",
+                            active = false,
+                            accent = theme.secondaryGlow,
+                            onClick = {
+                                val newItem = WatchNextItem(
+                                    id = "saved_${System.currentTimeMillis()}",
+                                    title = pick.title,
+                                    subtitle = "${pick.platform} • ${pick.genre}",
+                                    appPackage = pick.actionPackage,
+                                    intentUri = "",
+                                    posterUri = resolvedPoster,
+                                    progressPct = 10L,
+                                    lastEngagedMs = System.currentTimeMillis()
+                                )
+                                prefs.addSavedWatchNext(newItem)
+                                val updatedWn = (rawWatchNext.filterNot { it.title.equals(pick.title, ignoreCase = true) } + newItem)
+                                rawWatchNext = updatedWn
+                                recomputeWithBlood(watchNext = updatedWn)
+                                selectedPick = null
+                            }
+                        )
+                        CyberPill(
+                            label = "Close",
+                            active = false,
+                            accent = Color.White.copy(alpha = 0.3f),
+                            onClick = { selectedPick = null }
+                        )
                     }
                 }
             }
-        )
+        }
     }
 
     if (showSettings) {
