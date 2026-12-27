@@ -1,28 +1,26 @@
-# Blood TV Launcher
+# CallixTV
 
-A fast, Gemini-personalized Android TV launcher powered by a **Blood (`v0.0.25`) 32-bit WebAssembly (`wasm32-wasi`) core engine** wrapped in a thin **Kotlin + Jetpack Compose** Android TV host.
+A cozy-futuristic, ad-free, personalized **Android TV Home Launcher** powered by a **Blood (`v0.0.25`) 32-bit WebAssembly (`wasm32-wasi`) core engine** wrapped in a fast **Kotlin + Jetpack Compose** Android TV host.
 
-Because the Blood engine compiles to portable 32-bit `wasm32` and runs inside the pure-JVM **Chicory** WebAssembly runtime, a **single universal APK** runs natively on both **32-bit (`armeabi-v7a`)** Android TVs (such as Hisense SmartTV 4K) and **64-bit (`arm64-v8a`)** Android TVs (such as NVIDIA Shield TV or Google TV Streamer).
+Because the Blood engine compiles to portable 32-bit `wasm32` and runs inside the pure-JVM **Chicory** WebAssembly runtime, a **single universal APK** runs natively on both **32-bit (`armeabi-v7a`)** Android TVs and **64-bit (`arm64-v8a`)** Android TVs.
 
 ## Features
 
-- **Blood `wasm32` Core Engine (`blood-engine/`)**:
-  - Time-of-day personalized greetings & profile summaries
-  - Smart **Play Next** ranking (prioritizing actively in-progress 5%–95% titles, then most recently engaged)
-  - App ranking & filtering by launch frequency and media category
-  - Zero-GC, ownership-checked Blood code with unit tests (`blood test --engine vm`)
-- **Gemini Personalization (`GeminiPersonalizer.kt`)**:
-  - Uses the **Gemini Interactions API (`v1/interactions`)** with **`gemini-3.5-flash-lite`** and structured JSON output (`response_format`)
-  - Generates glanceable 10-foot TV "For You" cards tailored to the signed-in account, time of day, Play Next queue, and installed apps
-- **Play Next (`TvContractCompat.WatchNextPrograms`)**:
-  - Reads pending playback titles, poster art, progress bars, and deep-link intents from streaming apps
-- **Browse Apps**:
-  - Lists all Android TV (`LEANBACK_LAUNCHER`) and standard apps with D-pad focus animations, Media-only filter, and launch-count ranking
+- **Cozy Weather Ambient Backdrop**: Automatically detects your TV's native location + live NOAA (`api.weather.gov`) / Open-Meteo weather and rotates cozy living-room weather scenes in real time.
+- **Continue Watching (`MediaCaptureService` + `TvContract`)**: Captures actual movie, show, and video titles with left-off timestamps, progress bars, and artwork.
+- **Play Next & Rotating Discover**:
+  - Cross-platform recommendations matched to your installed streaming apps and 7-day watch habits, with HD artwork and direct streaming-app deep links.
+  - Separate **Movies For You** and **TV Shows & Series For You** rails with rotating mood filters (**Thriller**, **Sci-Fi**, **Anime**, **Action**, **Comedy**, **Drama**, **Family**) and an on-demand **Refresh Picks** button.
+  - Top-bar **Global Google Search (`⌕`)** and full hardware remote **Home** & **Apps** button support.
+- **Feature-Rich Personal Brief Widgets & Modals**: Live Weather range meter, 7-day Watch Habits proportional bar chart, TV Health RAM & Storage gauges, Calendar timeline, and Account summary — both on the Home tiles and inside their interactive detail dashboards.
+- **Automatic Background Gemini AI Layering**: Optional Gemini API (`v1/interactions` • `gemini-3.5-flash-lite`) seamlessly enriches Play Next, Discover, and Personal Briefs in the background with zero prompting.
+- **QR Code Phone Setup (`PhoneSetupServer.kt`)**: Built-in local Wi-Fi setup page (`http://<TV_IP>:8765`) for 1-tap TMDB OAuth callback, YouTube connection, and optional Gemini AI setup from your phone browser.
+- **Transparent Data Sources**: Full on-device vs. live-API transparency dashboard in the **System** tab.
 
 ## Project Structure
 
 ```text
-blood-tv-launcher/
+callixtv/
 ├── blood-engine/                # Blood 0.0.25 wasm32-wasi core engine
 │   ├── package.blood
 │   └── main.blood
@@ -34,6 +32,9 @@ blood-tv-launcher/
             ├── BloodWasmEngine.kt
             ├── GeminiPersonalizer.kt
             ├── TvDataProviders.kt
+            ├── MediaCaptureService.kt
+            ├── YouTubeAndOAuth.kt
+            ├── PhoneSetupServer.kt
             └── Models.kt
 ```
 
@@ -53,14 +54,9 @@ cd android-app
 gradle assembleDebug
 ```
 
-### 3. Install & Configure on Your Android TV via ADB
+### 3. Install on Your Android TV via ADB
 ```powershell
 adb install -r app\build\outputs\apk\debug\app-debug.apk
-
-# Optional: pass your Gemini API key & profile name directly via ADB (no remote typing!)
-adb shell am start -n com.blood.tvlauncher/.MainActivity `
-  --es profile_name "Juan" `
-  --es gemini_api_key "YOUR_GEMINI_API_KEY"
 ```
 
-> **Note:** Never commit your Gemini API key to Git. Set it at runtime in the TV's Settings dialog or via the `adb shell am start` command above.
+> **Note:** Never commit API keys to Git. Configure optional Gemini or TMDB keys at runtime via **System → Setup From Phone (QR)**.

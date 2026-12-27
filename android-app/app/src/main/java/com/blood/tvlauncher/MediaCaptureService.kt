@@ -13,6 +13,11 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
 
+/**
+ * Android [NotificationListenerService] that monitors active [MediaSessionManager] sessions
+ * to capture real Continue Watching metadata (exact title, artist/show subtitle, left-off
+ * timestamp, progress percentage, and cached artwork thumbnail) across streaming apps.
+ */
 class MediaCaptureService : NotificationListenerService() {
     private var sessionManager: MediaSessionManager? = null
     private val activeCallbacks = mutableMapOf<String, Pair<MediaController, MediaController.Callback>>()

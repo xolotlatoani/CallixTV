@@ -5,6 +5,13 @@ import androidx.compose.ui.graphics.Color
 import org.json.JSONArray
 import org.json.JSONObject
 
+/**
+ * CallixTV core UI and domain models.
+ *
+ * All models are immutable data classes shared between the Android TV Compose host,
+ * on-device data providers ([TvDataProviders]), optional AI personalizer ([GeminiPersonalizer]),
+ * and the Blood `wasm32` core ranking engine ([BloodWasmEngine]).
+ */
 data class ProfileInfo(
     val name: String,
     val email: String,
@@ -76,7 +83,7 @@ data class MoviePick(
 )
 
 data class HeroSpotlight(
-    val badge: String = "BLOOD TV",
+    val badge: String = "CALLIXTV",
     val title: String = "Welcome",
     val description: String = "Futuristic Android TV powered by Blood wasm32 and Gemini",
     val actionLabel: String = "Explore",
@@ -260,7 +267,7 @@ object LauncherJson {
         val heroObj = obj.optJSONObject("hero")
         val hero = if (heroObj != null) {
             HeroSpotlight(
-                badge = heroObj.optString("badge", "BLOOD TV"),
+                badge = heroObj.optString("badge", "CALLIXTV"),
                 title = heroObj.optString("title", "Welcome"),
                 description = heroObj.optString("description", ""),
                 actionLabel = heroObj.optString("action_label", "Launch"),

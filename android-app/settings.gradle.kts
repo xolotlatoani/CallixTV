@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "BloodTVLauncher"
+rootProject.name = "CallixTV"
 include(":app")

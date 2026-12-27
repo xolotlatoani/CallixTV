@@ -4,13 +4,28 @@
     android:height="180dp"
     android:viewportWidth="320"
     android:viewportHeight="180">
+    <!-- Deep obsidian backdrop -->
     <path
-        android:fillColor="#11131C"
+        android:fillColor="#0B0F1A"
         android:pathData="M0,0h320v180h-320z" />
+    <!-- Outer Aztec stepped diamond frame -->
     <path
-        android:fillColor="#C62828"
-        android:pathData="M160,36 C160,36 128,82 128,104 C128,122 142,136 160,136 C178,136 192,122 192,104 C192,82 160,36 160,36 Z" />
+        android:fillColor="#00000000"
+        android:strokeColor="#38BDF8"
+        android:strokeWidth="4"
+        android:pathData="M160,26 L224,90 L160,154 L96,90 Z" />
+    <!-- Inner golden sanctuary diamond -->
     <path
-        android:fillColor="#FF5252"
-        android:pathData="M160,56 C160,56 142,88 142,104 C142,114 150,122 160,122 C170,122 178,114 178,104 C178,88 160,56 160,56 Z" />
+        android:fillColor="#162036"
+        android:strokeColor="#FFB86C"
+        android:strokeWidth="3"
+        android:pathData="M160,46 L204,90 L160,134 L116,90 Z" />
+    <!-- Central crimson/ruby core (nod to Blood engine) -->
+    <path
+        android:fillColor="#EF4444"
+        android:pathData="M160,68 L182,90 L160,112 L138,90 Z" />
+    <!-- Glowing center spark -->
+    <path
+        android:fillColor="#F8FAFC"
+        android:pathData="M160,82 L168,90 L160,98 L152,90 Z" />
 </vector>

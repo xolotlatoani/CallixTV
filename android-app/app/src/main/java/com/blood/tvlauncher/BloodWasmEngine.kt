@@ -13,6 +13,14 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
 
+/**
+ * Pure-JVM WebAssembly bridge that runs CallixTV's compiled Blood (`wasm32-wasi`) core engine
+ * inside the Chicory runtime.
+ *
+ * Running the Blood module via Chicory lets a single universal APK execute natively on both
+ * 32-bit (`armeabi-v7a`) and 64-bit (`arm64-v8a`) Android TV devices. Note that the Blood
+ * binary must be compiled with `-mno-simd128` (`BLOOD_CPU=generic`) for Chicory compatibility.
+ */
 class BloodWasmEngine(private val context: Context) {
     private val module: WasmModule? by lazy {
         runCatching {
