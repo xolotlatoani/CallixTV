@@ -296,34 +296,6 @@ private fun FuturisticBloodTvApp(
         }
     }
 
-    val phoneSetupServer = remember {
-        PhoneSetupServer(context, prefs) {
-            scope.launch {
-                val freshWx = TvDataProviders.fetchWeather(context, prefs)
-                if (freshWx.condition.isNotBlank()) weather = freshWx
-                recomputeWithBlood(wx = weather)
-            }
-        }
-    }
-    androidx.compose.runtime.DisposableEffect(Unit) {
-        onDispose { phoneSetupServer.stop() }
-    }
-
-    // Home launcher Back-button behavior: dismiss overlays or return to For You tab
-    BackHandler(enabled = true) {
-        when {
-            phoneSetupUrl != null -> {
-                phoneSetupServer.stop()
-                phoneSetupUrl = null
-            }
-            tmdbPendingAuth != null -> tmdbPendingAuth = null
-            selectedPick != null -> selectedPick = null
-            selectedInsight != null -> selectedInsight = null
-            showSettings -> showSettings = false
-            activeTab != NavTab.HUB -> activeTab = NavTab.HUB
-        }
-    }
-
     fun runGeminiPersonalization(
         customPrompt: String? = null,
         interactiveOAuth: Boolean = false,
@@ -383,12 +355,51 @@ private fun FuturisticBloodTvApp(
                 customPrompt = customPrompt
             )
             res.onSuccess { bundle ->
-                geminiCards = bundle.insights
-                geminiMoviePicks = bundle.moviePicks
-                recomputeWithBlood(apps, watchNext, wx, cal, bundle.insights, bundle.moviePicks, loading = false, err = null)
+                val curHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+                val localCards = TvDataProviders.buildLocalPersonalInsights(
+                    activeProfile, wx, cal, usage, telemetry, curHour, watchNext.size
+                )
+                // Layer Gemini AI insights ON TOP of our rich local TV brief cards (never drop Weather/Habits/Health!)
+                val aiTaggedCards = bundle.insights.map { it.copy(tag = "✦ AI • ${it.tag}") }
+                val mergedInsights = localCards + aiTaggedCards
+                val mergedPicks = (bundle.moviePicks + geminiMoviePicks).distinctBy { it.title.lowercase(Locale.US) }
+                geminiCards = mergedInsights
+                geminiMoviePicks = mergedPicks
+                recomputeWithBlood(apps, watchNext, wx, cal, mergedInsights, mergedPicks, loading = false, err = null)
             }.onFailure { e ->
                 recomputeWithBlood(apps, watchNext, wx, cal, geminiCards, geminiMoviePicks, loading = false, err = e.message)
             }
+        }
+    }
+
+    val phoneSetupServer = remember {
+        PhoneSetupServer(context, prefs) {
+            scope.launch {
+                val freshWx = TvDataProviders.fetchWeather(context, prefs)
+                if (freshWx.condition.isNotBlank()) weather = freshWx
+                recomputeWithBlood(wx = weather)
+                if (prefs.getGeminiApiKey().isNotBlank()) {
+                    runGeminiPersonalization(interactiveOAuth = false, wx = weather)
+                }
+            }
+        }
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { phoneSetupServer.stop() }
+    }
+
+    // Home launcher Back-button behavior: dismiss overlays or return to For You tab
+    BackHandler(enabled = true) {
+        when {
+            phoneSetupUrl != null -> {
+                phoneSetupServer.stop()
+                phoneSetupUrl = null
+            }
+            tmdbPendingAuth != null -> tmdbPendingAuth = null
+            selectedPick != null -> selectedPick = null
+            selectedInsight != null -> selectedInsight = null
+            showSettings -> showSettings = false
+            activeTab != NavTab.HUB -> activeTab = NavTab.HUB
         }
     }
 
@@ -454,6 +465,18 @@ private fun FuturisticBloodTvApp(
                     }
                 }
             }
+        }
+
+        // 4. Automatically layer Gemini AI personalization in the background if a Gemini key is configured (zero user prompting!)
+        if (prefs.getGeminiApiKey().isNotBlank()) {
+            runGeminiPersonalization(
+                interactiveOAuth = false,
+                apps = loadedApps,
+                watchNext = loadedWatchNext,
+                wx = weather,
+                cal = loadedCal,
+                usage = loadedUsage
+            )
         }
     }
 
@@ -563,7 +586,18 @@ private fun FuturisticBloodTvApp(
                         discoverPageSeed = nextSeed
                         scope.launch {
                             isSearchingLive = true
-                            liveSearchResults = TvDataProviders.discoverByGenre(mood, nextSeed, rawApps, prefs.getTmdbApiKey())
+                            val base = TvDataProviders.discoverByGenre(mood, nextSeed, rawApps, prefs.getTmdbApiKey())
+                            liveSearchResults = base
+                            val gKey = prefs.getGeminiApiKey()
+                            if (gKey.isNotBlank()) {
+                                gemini.generateDiscoverPicks(gKey, mood, nextSeed, activeProfile, weather, usageHistory, rawApps)
+                                    .onSuccess { aiPicks ->
+                                        if (aiPicks.isNotEmpty()) {
+                                            val enrichedAi = TvDataProviders.enrichMoviePicksWithArtwork(aiPicks)
+                                            liveSearchResults = (enrichedAi + base).distinctBy { "${it.mediaType}:${it.title.lowercase(Locale.US)}" }
+                                        }
+                                    }
+                            }
                             isSearchingLive = false
                         }
                     },
@@ -572,10 +606,21 @@ private fun FuturisticBloodTvApp(
                         discoverPageSeed = nextSeed
                         scope.launch {
                             isSearchingLive = true
-                            liveSearchResults = if (discoverPrompt.isNotBlank()) {
-                                TvDataProviders.searchLiveCatalog(discoverPrompt.trim(), rawApps, prefs.getTmdbApiKey())
+                            if (discoverPrompt.isNotBlank()) {
+                                liveSearchResults = TvDataProviders.searchLiveCatalog(discoverPrompt.trim(), rawApps, prefs.getTmdbApiKey())
                             } else {
-                                TvDataProviders.discoverByGenre(discoverMood, nextSeed, rawApps, prefs.getTmdbApiKey())
+                                val base = TvDataProviders.discoverByGenre(discoverMood, nextSeed, rawApps, prefs.getTmdbApiKey())
+                                liveSearchResults = base
+                                val gKey = prefs.getGeminiApiKey()
+                                if (gKey.isNotBlank()) {
+                                    gemini.generateDiscoverPicks(gKey, discoverMood, nextSeed, activeProfile, weather, usageHistory, rawApps)
+                                        .onSuccess { aiPicks ->
+                                            if (aiPicks.isNotEmpty()) {
+                                                val enrichedAi = TvDataProviders.enrichMoviePicksWithArtwork(aiPicks)
+                                                liveSearchResults = (enrichedAi + base).distinctBy { "${it.mediaType}:${it.title.lowercase(Locale.US)}" }
+                                            }
+                                        }
+                                }
                             }
                             isSearchingLive = false
                         }
@@ -714,7 +759,7 @@ private fun FuturisticBloodTvApp(
                     QrCodeBox(content = url, sizeDp = 160)
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = "Scan this QR code with your phone camera (same Wi-Fi) to set up Weather City, TMDB, and Gemini with zero TV typing:",
+                            text = "Scan this QR code with your phone camera (same Wi-Fi) to connect Gemini AI personalization and TMDB Watchlist with zero TV typing:",
                             color = TextMuted,
                             fontSize = 13.sp
                         )
@@ -954,9 +999,9 @@ private fun FuturisticBloodTvApp(
                                         .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
                                         .padding(12.dp)
                                 ) {
-                                    Text("CUSTOM CITY", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = theme.secondaryGlow)
+                                    Text("LOCATION SOURCE", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = theme.secondaryGlow)
                                     Spacer(modifier = Modifier.height(2.dp))
-                                    Text(prefs.getCityOverride().ifBlank { "Auto (Scan QR to set)" }, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextBright, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("Auto-Detected From TV", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextBright, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
@@ -1234,30 +1279,20 @@ private fun FuturisticBloodTvApp(
             confirmButton = {
                 when {
                     tag.contains("WEATHER") -> {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(
-                                onClick = {
-                                    selectedInsight = null
-                                    phoneSetupUrl = phoneSetupServer.start()
-                                }
-                            ) {
-                                Text("Set City (QR)", color = theme.secondaryGlow, fontWeight = FontWeight.SemiBold)
-                            }
-                            Button(
-                                colors = ButtonDefaults.buttonColors(containerColor = modalAccent),
-                                onClick = {
-                                    selectedInsight = null
-                                    scope.launch {
-                                        val fresh = TvDataProviders.fetchWeather(context, prefs)
-                                        if (fresh.condition.isNotBlank()) {
-                                            weather = fresh
-                                            recomputeWithBlood(wx = fresh)
-                                        }
+                        Button(
+                            colors = ButtonDefaults.buttonColors(containerColor = modalAccent),
+                            onClick = {
+                                selectedInsight = null
+                                scope.launch {
+                                    val fresh = TvDataProviders.fetchWeather(context, prefs)
+                                    if (fresh.condition.isNotBlank()) {
+                                        weather = fresh
+                                        recomputeWithBlood(wx = fresh)
                                     }
                                 }
-                            ) {
-                                Text("Refresh", color = Color.Black, fontWeight = FontWeight.Bold)
                             }
+                        ) {
+                            Text("Refresh Weather", color = Color.Black, fontWeight = FontWeight.Bold)
                         }
                     }
                     tag.contains("ACCOUNT") -> {

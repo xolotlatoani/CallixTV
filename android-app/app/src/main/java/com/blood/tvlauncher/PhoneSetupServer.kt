@@ -2,10 +2,10 @@ package com.blood.tvlauncher
 
 import android.content.Context
 import android.util.Log
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import okhttp3.MediaType.Companion.toMediaType
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -18,9 +18,9 @@ import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /**
- * Lightweight local-Wi-Fi HTTP setup server running on the TV so the user can configure
- * Weather City and 1-tap OAuth logins (TMDB / Google) from their phone browser—
- * automatically redirecting back to the TV with zero manual key copying!
+ * Lightweight local-Wi-Fi HTTP setup server running on the TV so the user can connect
+ * TMDB OAuth and optional Gemini AI personalization right from their phone browser—
+ * no city prompts (location comes automatically from the TV) and zero remote typing.
  */
 class PhoneSetupServer(
     private val context: Context,
@@ -97,7 +97,7 @@ class PhoneSetupServer(
                         s,
                         buildHtml(
                             "<div class='warn'>TMDB needs a one-time app API key before 1-tap login can run. " +
-                                "Open <b>Developer / Custom Keys</b> below to save your free TMDB key once — after that, TMDB login is 1-tap automatic!</div>"
+                                "Open <b>Connect Keys</b> below to save your free TMDB key once — after that, TMDB login is 1-tap automatic!</div>"
                         )
                     )
                     return
@@ -114,7 +114,7 @@ class PhoneSetupServer(
                 return
             }
 
-            // 2. Automatic TMDB OAuth Callback -> TMDB bounces phone right back here after tapping Approve!
+            // 2. Automatic TMDB OAuth Callback -> TMDB bounces phone right back here after tapping Approve
             if (path == "/tmdb-callback") {
                 val approved = query["approved"] == "true"
                 val token = query["request_token"].orEmpty()
@@ -128,22 +128,21 @@ class PhoneSetupServer(
                         return
                     }
                 }
-                sendHtml(s, buildHtml("<div class='warn'>TMDB login was cancelled or expired. Tap Connect TMDB to try again.</div>"))
+                sendHtml(s, buildHtml("<div class='warn'>TMDB login was cancelled or expired. Tap Sign In with TMDB to try again.</div>"))
                 return
             }
 
-            // 3. POST form save (Weather City / Profile / Optional Keys)
+            // 3. POST form save (Gemini AI / TMDB / Profile)
             var savedBanner = ""
             if (method.equals("POST", ignoreCase = true) && contentLength > 0) {
                 val buf = CharArray(contentLength.coerceAtMost(16_384))
                 val read = reader.read(buf)
                 val body = if (read > 0) String(buf, 0, read) else ""
                 val form = parseForm(body)
-                form["city"]?.let { prefs.setCityOverride(it) }
                 form["tmdb_key"]?.let { if (it.isNotBlank()) prefs.setTmdbApiKey(it) }
                 form["gemini_key"]?.let { if (it.isNotBlank()) prefs.setGeminiApiKey(it) }
                 form["profile_name"]?.let { if (it.isNotBlank()) prefs.setCustomProfileName(it) }
-                savedBanner = "<div class='ok'>✓ Saved! Your TV launcher just updated live.</div>"
+                savedBanner = "<div class='ok'>✓ Saved! Your TV is now refreshing personalized AI picks live.</div>"
                 onConfigUpdated()
             }
 
@@ -215,7 +214,6 @@ class PhoneSetupServer(
         .replace("\"", "&quot;")
 
     private fun buildHtml(banner: String): String {
-        val city = esc(prefs.getCityOverride())
         val hasTmdbKey = prefs.getTmdbApiKey().isNotBlank()
         val hasTmdbSession = prefs.getTmdbSessionId().isNotBlank()
         val hasGemini = prefs.getGeminiApiKey().isNotBlank()
@@ -226,7 +224,7 @@ class PhoneSetupServer(
             hasTmdbKey -> "<span class='badge blue'>READY FOR 1-TAP</span>"
             else -> "<span class='badge muted'>NEEDS APP KEY</span>"
         }
-        val geminiStatus = if (hasGemini) "<span class='badge green'>CONNECTED</span>" else "<span class='badge muted'>OPTIONAL</span>"
+        val geminiStatus = if (hasGemini) "<span class='badge green'>AI ACTIVE</span>" else "<span class='badge muted'>OPTIONAL</span>"
 
         return """
             <!doctype html>
@@ -246,18 +244,14 @@ class PhoneSetupServer(
                 input { width:100%; padding:12px; border-radius:10px; border:1px solid #334155; background:#0a0f1d; color:#fff; font-size:15px; }
                 .btn { display:block; width:100%; text-align:center; text-decoration:none; margin-top:12px; padding:13px 16px; border:0; border-radius:12px; background:#8ab4f8; color:#090d16; font-size:15px; font-weight:700; cursor:pointer; }
                 .btn-tmdb { background:linear-gradient(135deg,#01b4e4,#90cea1); color:#05141f; }
-                .btn-sec { background:#1e293b; color:#e2e8f0; border:1px solid #334155; }
+                .btn-gemini { background:linear-gradient(135deg,#8ab4f8,#c084fc); color:#090d16; }
                 .ok { background:#064e3b; border:1px solid #34d399; color:#ecfdf5; padding:12px 14px; border-radius:12px; font-size:13px; }
                 .warn { background:#451a03; border:1px solid #f59e0b; color:#fef3c7; padding:12px 14px; border-radius:12px; font-size:13px; }
                 .badge { font-size:10px; padding:3px 8px; border-radius:99px; font-weight:800; letter-spacing:0.6px; }
                 .green { background:#064e3b; color:#4ade80; }
                 .blue { background:#172554; color:#60a5fa; }
                 .muted { background:#1e293b; color:#94a3b8; }
-                .chips { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }
-                .chip { background:#1e293b; color:#cbd5e1; border:1px solid #334155; border-radius:99px; padding:6px 12px; font-size:12px; cursor:pointer; }
-                details { margin-top:4px; }
-                summary { font-size:13px; color:#94a3b8; cursor:pointer; font-weight:600; }
-                .hint { font-size:11px; color:#64748b; margin-top:6px; line-height:1.4; }
+                .hint { font-size:11px; color:#64748b; margin-top:8px; line-height:1.4; }
                 a { color:#38bdf8; }
               </style>
             </head>
@@ -265,22 +259,17 @@ class PhoneSetupServer(
               <div class="wrap">
                 <div class="card">
                   <h1>TV Launcher • Phone Setup</h1>
-                  <p>1-tap setup over your home Wi-Fi. Changes sync straight to your TV instantly.</p>
+                  <p>Connect your accounts from your phone over Wi-Fi. Weather location is detected automatically by your TV.</p>
                   $banner
                 </div>
 
                 <div class="card">
-                  <h2>Weather &amp; Cozy Backdrop</h2>
-                  <form method="POST" action="/" id="cityForm">
-                    <input name="city" id="cityInput" value="$city" placeholder="e.g. Atlanta, GA" />
-                    <div class="chips">
-                      <button type="button" class="chip" onclick="setCity('Atlanta, GA')">Atlanta</button>
-                      <button type="button" class="chip" onclick="setCity('New York, NY')">New York</button>
-                      <button type="button" class="chip" onclick="setCity('Miami, FL')">Miami</button>
-                      <button type="button" class="chip" onclick="setCity('Chicago, IL')">Chicago</button>
-                      <button type="button" class="chip" onclick="setCity('Los Angeles, CA')">LA</button>
-                    </div>
-                    <button type="submit" class="btn">Save City to TV</button>
+                  <h2>Gemini AI Personalization $geminiStatus</h2>
+                  <p>Automatically personalizes Play Next, Discover moods, and Personal Briefs in the background using your watch habits &amp; installed apps — zero prompting needed.</p>
+                  <form method="POST" action="/" id="geminiForm">
+                    <input name="gemini_key" placeholder="${if (hasGemini) "Gemini AI Active (paste new key to replace)" else "Paste Gemini API key (auto-saves on paste)"}" onpaste="autoSubmit('geminiForm')" />
+                    <button type="submit" class="btn btn-gemini">Enable Gemini AI on TV</button>
+                    <div class="hint">Get a free key: <a href="https://aistudio.google.com/apikey" target="_blank">aistudio.google.com/apikey</a></div>
                   </form>
                 </div>
 
@@ -288,32 +277,23 @@ class PhoneSetupServer(
                   <h2>TMDB Watchlist $tmdbStatus</h2>
                   <p>Sign in with your TMDB account — redirects straight back to your TV automatically after you tap Approve.</p>
                   <a href="/tmdb-start" class="btn btn-tmdb">${if (hasTmdbSession) "↻ Reconnect TMDB (1-Tap)" else "▶ Sign In with TMDB (1-Tap)"}</a>
+                  <form method="POST" action="/" id="tmdbForm" style="margin-top:12px;">
+                    <input name="tmdb_key" placeholder="${if (hasTmdbKey) "TMDB App Key Saved (leave blank to keep)" else "Paste TMDB v3 key once (auto-saves on paste)"}" onpaste="autoSubmit('tmdbForm')" />
+                    <div class="hint">Free key: <a href="https://www.themoviedb.org/settings/api" target="_blank">themoviedb.org/settings/api</a></div>
+                  </form>
                 </div>
 
                 <div class="card">
-                  <h2>Developer / Custom Keys $geminiStatus</h2>
-                  <details>
-                    <summary>Tap to manage optional TMDB / Gemini API keys</summary>
-                    <form method="POST" action="/" id="keysForm">
-                      <label>TMDB App API Key (one-time for 1-tap OAuth)</label>
-                      <input name="tmdb_key" placeholder="${if (hasTmdbKey) "Saved (leave blank to keep)" else "Paste TMDB v3 key"}" onpaste="autoSubmitLater()" />
-                      <label>Gemini API Key (optional cloud AI)</label>
-                      <input name="gemini_key" placeholder="${if (hasGemini) "Saved (leave blank to keep)" else "Paste Gemini key"}" onpaste="autoSubmitLater()" />
-                      <label>Display Name (Fallback)</label>
-                      <input name="profile_name" value="$prof" placeholder="Living Room" />
-                      <button type="submit" class="btn btn-sec">Save Keys to TV</button>
-                      <div class="hint">Note: Google AI Studio &amp; TMDB require creating a personal developer key once on their site (<a href="https://www.themoviedb.org/settings/api" target="_blank">TMDB</a> / <a href="https://aistudio.google.com/apikey" target="_blank">Gemini</a>). When you publish this app with your own bundled OAuth Client ID, end users won't see this section at all.</div>
-                    </form>
-                  </details>
+                  <h2>Display Name</h2>
+                  <form method="POST" action="/">
+                    <input name="profile_name" value="$prof" placeholder="Living Room" />
+                    <button type="submit" class="btn">Save Name to TV</button>
+                  </form>
                 </div>
               </div>
               <script>
-                function setCity(c) {
-                  document.getElementById('cityInput').value = c;
-                  document.getElementById('cityForm').submit();
-                }
-                function autoSubmitLater() {
-                  setTimeout(function() { document.getElementById('keysForm').submit(); }, 250);
+                function autoSubmit(id) {
+                  setTimeout(function() { document.getElementById(id).submit(); }, 250);
                 }
               </script>
             </body>
