@@ -5,13 +5,32 @@ pub struct ProfileInput {
     pub name: str,
     pub email: str,
     pub hour: u64,
+    pub minute: u64,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct WeatherInput {
+    pub city: str,
+    pub temp_f: i64,
+    pub condition: str,
+    pub high_f: i64,
+    pub low_f: i64,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct CalendarItem {
+    pub title: str,
+    pub time_label: str,
+    pub location: str,
 }
 
 @derive(std.Json, Eq, Show)
 pub struct AppItem {
     pub package_name: str,
     pub label: str,
+    pub category: str,
     pub is_media: bool,
+    pub is_pinned: bool,
     pub launch_count: u64,
 }
 
@@ -36,11 +55,37 @@ pub struct InsightCard {
 }
 
 @derive(std.Json, Eq, Show)
+pub struct MoviePick {
+    pub title: str,
+    pub year: str,
+    pub genre: str,
+    pub platform: str,
+    pub match_pct: u64,
+    pub reason: str,
+    pub action_package: str,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct HeroSpotlight {
+    pub badge: str,
+    pub title: str,
+    pub description: str,
+    pub action_label: str,
+    pub action_package: str,
+    pub action_intent_uri: str,
+    pub poster_uri: str,
+}
+
+@derive(std.Json, Eq, Show)
 pub struct HomeInput {
     pub profile: ProfileInput,
+    pub weather: WeatherInput,
+    pub calendar: Vec<CalendarItem>,
     pub apps: Vec<AppItem>,
     pub watch_next: Vec<WatchNextItem>,
     pub gemini_cards: Vec<InsightCard>,
+    pub movie_picks: Vec<MoviePick>,
+    pub category_filter: str,
     pub query: str,
 }
 
@@ -49,8 +94,11 @@ pub struct HomeState {
     pub greeting: str,
     pub subtitle: str,
     pub engine_badge: str,
+    pub hero: HeroSpotlight,
     pub insights: Vec<InsightCard>,
+    pub movie_picks: Vec<MoviePick>,
     pub play_next: Vec<WatchNextItem>,
+    pub pinned_apps: Vec<AppItem>,
     pub apps: Vec<AppItem>,
     pub total_apps: u64,
     pub pending_titles: u64,
@@ -58,7 +106,9 @@ pub struct HomeState {
 
 pub fn build_greeting(name: str, hour: u64) -> str {
     let who = if name.trim().is_empty() { "there" } else { name.trim() }
-    if hour < 12 {
+    if hour < 5 {
+        "Late night, $who"
+    } else if hour < 12 {
         "Good morning, $who"
     } else if hour < 18 {
         "Good afternoon, $who"
@@ -67,20 +117,21 @@ pub fn build_greeting(name: str, hour: u64) -> str {
     }
 }
 
-pub fn build_subtitle(email: str, pending_count: u64, app_count: u64) -> str {
-    let acct = if email.trim().is_empty() { "Local TV Profile" } else { email.trim() }
-    if pending_count == 0 {
-        "$acct  |  $app_count apps ready"
-    } else if pending_count == 1 {
-        "$acct  |  1 title waiting in Play Next  |  $app_count apps"
+pub fn build_subtitle(email: str, pending_count: u64, cal_count: u64, app_count: u64) -> str {
+    let acct = if email.trim().is_empty() { "TV Profile" } else { email.trim() }
+    if pending_count > 0 && cal_count > 0 {
+        "$acct  •  $pending_count Play Next  •  $cal_count events today"
+    } else if pending_count > 0 {
+        "$acct  •  $pending_count titles waiting in Play Next  •  $app_count apps"
+    } else if cal_count > 0 {
+        "$acct  •  $cal_count calendar events today  •  $app_count apps"
     } else {
-        "$acct  |  $pending_count titles waiting in Play Next  |  $app_count apps"
+        "$acct  •  $app_count apps ready"
     }
 }
 
 priv fn sort_watch_next(mut items: Vec<WatchNextItem>) {
     items.sort_by { a, b =>
-        // Prefer actively in-progress titles (5%..95%) first, then most recently engaged.
         let a_active = a.progress_pct >= 5 && a.progress_pct <= 95
         let b_active = b.progress_pct >= 5 && b.progress_pct <= 95
         if a_active && !b_active {
@@ -97,17 +148,33 @@ priv fn sort_watch_next(mut items: Vec<WatchNextItem>) {
     }
 }
 
-priv fn sort_and_filter_apps(apps: Vec<AppItem>, query: str) -> Vec<AppItem> {
+priv fn matches_category(app: AppItem, cat: str) -> bool {
+    if cat.is_empty() || cat == "ALL" {
+        true
+    } else if cat == "MEDIA" {
+        app.is_media
+    } else {
+        app.category == cat
+    }
+}
+
+priv fn sort_and_filter_apps(apps: Vec<AppItem>, cat: str, query: str) -> Vec<AppItem> {
     let q = query.trim()
     let out: Vec<AppItem> = []
     for i in 0..apps.len() {
         let item = apps[i].clone()
-        if q.is_empty() || item.label.contains(q) || item.package_name.contains(q) {
+        let cat_ok = matches_category(item, cat)
+        let q_ok = q.is_empty() || item.label.contains(q) || item.package_name.contains(q)
+        if cat_ok && q_ok {
             out.push(move item)
         }
     }
     out.sort_by { a, b =>
-        if a.launch_count > b.launch_count {
+        if a.is_pinned && !b.is_pinned {
+            Ordering.Less
+        } else if !a.is_pinned && b.is_pinned {
+            Ordering.Greater
+        } else if a.launch_count > b.launch_count {
             Ordering.Less
         } else if a.launch_count < b.launch_count {
             Ordering.Greater
@@ -122,51 +189,285 @@ priv fn sort_and_filter_apps(apps: Vec<AppItem>, query: str) -> Vec<AppItem> {
     move out
 }
 
-priv fn fallback_insights(profile: ProfileInput, pending: u64, apps_count: u64) -> Vec<InsightCard> {
+priv fn collect_pinned(apps: Vec<AppItem>) -> Vec<AppItem> {
+    let pinned: Vec<AppItem> = []
+    for i in 0..apps.len() {
+        if apps[i].is_pinned {
+            pinned.push(apps[i].clone())
+        }
+    }
+    if pinned.is_empty() {
+        // Default quick-dock: top 6 ranked media apps
+        let ranked = sort_and_filter_apps(apps, "MEDIA", "")
+        let limit = if ranked.len() < 6 { ranked.len() } else { 6 }
+        for i in 0..limit {
+            pinned.push(ranked[i].clone())
+        }
+    }
+    move pinned
+}
+
+priv fn build_hero(
+    profile: ProfileInput,
+    weather: WeatherInput,
+    calendar: Vec<CalendarItem>,
+    play_next: Vec<WatchNextItem>,
+    insights: Vec<InsightCard>,
+    pinned: Vec<AppItem>,
+) -> HeroSpotlight {
+    if play_next.len() > 0 {
+        let top = play_next[0].clone()
+        let pct = top.progress_pct
+        let desc = if pct > 0 {
+            "${top.subtitle}  •  $pct% watched  •  Resume right where you left off"
+        } else {
+            "${top.subtitle}  •  Ready to watch from your Play Next queue"
+        }
+        return HeroSpotlight {
+            badge: "CONTINUE WATCHING",
+            title: move top.title,
+            description: move desc,
+            action_label: "Resume Now",
+            action_package: move top.app_package,
+            action_intent_uri: move top.intent_uri,
+            poster_uri: move top.poster_uri,
+        }
+    }
+    if insights.len() > 0 {
+        let top = insights[0].clone()
+        let lbl = if top.action_package.is_empty() { "Explore with Gemini" } else { "Open App" }
+        return HeroSpotlight {
+            badge: move top.tag,
+            title: move top.title,
+            description: move top.body,
+            action_label: lbl,
+            action_package: move top.action_package,
+            action_intent_uri: "",
+            poster_uri: "",
+        }
+    }
+    if calendar.len() > 0 {
+        let ev = calendar[0].clone()
+        return HeroSpotlight {
+            badge: "UP NEXT ON YOUR CALENDAR",
+            title: move ev.title,
+            description: "${ev.time_label}  •  ${ev.location}",
+            action_label: "Ask Gemini",
+            action_package: "",
+            action_intent_uri: "",
+            poster_uri: "",
+        }
+    }
+    let who = if profile.name.trim().is_empty() { "Home" } else { profile.name.trim() }
+    let w_desc = if weather.condition.is_empty() {
+        "Personalized Android TV hub powered by Blood wasm32 and Gemini."
+    } else {
+        "${weather.city}: ${weather.temp_f}F ${weather.condition} (H:${weather.high_f}F L:${weather.low_f}F)"
+    }
+    let first_pkg = if pinned.len() > 0 { pinned[0].package_name.clone() } else { "" }
+    let first_lbl = if pinned.len() > 0 { "Launch ${pinned[0].label}" } else { "Browse Apps" }
+    HeroSpotlight {
+        badge: "BLOOD TV  •  $who",
+        title: build_greeting(profile.name, profile.hour),
+        description: move w_desc,
+        action_label: move first_lbl,
+        action_package: move first_pkg,
+        action_intent_uri: "",
+        poster_uri: "",
+    }
+}
+
+priv fn fallback_insights(
+    profile: ProfileInput,
+    weather: WeatherInput,
+    calendar: Vec<CalendarItem>,
+    pending: u64,
+    apps_count: u64,
+) -> Vec<InsightCard> {
     let cards: Vec<InsightCard> = []
     let who = if profile.name.trim().is_empty() { "Viewer" } else { profile.name.trim() }
-    cards.push(InsightCard {
-        tag: "FOR YOU",
-        title: "Personalized for $who",
-        body: "Connect your Gemini API key in Settings to unlock live daily briefs and smart watch picks.",
-        action_package: "",
-    })
+    if !weather.condition.is_empty() {
+        cards.push(InsightCard {
+            tag: "WEATHER",
+            title: "${weather.temp_f}F  •  ${weather.condition}",
+            body: "${weather.city} — High ${weather.high_f}F, Low ${weather.low_f}F today.",
+            action_package: "",
+        })
+    }
+    if calendar.len() > 0 {
+        let ev = calendar[0].clone()
+        cards.push(InsightCard {
+            tag: "CALENDAR",
+            title: move ev.title,
+            body: "${ev.time_label} — synced from ${profile.email}",
+            action_package: "",
+        })
+    } else {
+        cards.push(InsightCard {
+            tag: "ACCOUNT",
+            title: "Signed in as $who",
+            body: "Sync Google Account or add a Gemini key in Settings for live AI briefs.",
+            action_package: "",
+        })
+    }
     if pending > 0 {
         cards.push(InsightCard {
             tag: "PLAY NEXT",
             title: "$pending pending titles ready",
-            body: "Jump right back into your in-progress episodes and movies below.",
+            body: "Blood ranked your active in-progress shows first below.",
+            action_package: "",
+        })
+    } else {
+        cards.push(InsightCard {
+            tag: "LIBRARY",
+            title: "$apps_count TV apps indexed",
+            body: "Pin your favorites with a long-press or open Ask Gemini for picks.",
             action_package: "",
         })
     }
-    cards.push(InsightCard {
-        tag: "LIBRARY",
-        title: "$apps_count TV apps indexed",
-        body: "Ranked by your recent launches and media favorites by the Blood 32-bit WASM engine.",
-        action_package: "",
-    })
     move cards
+}
+
+priv fn has_app(apps: Vec<AppItem>, pkg_sub: str) -> str {
+    for i in 0..apps.len() {
+        if apps[i].package_name.contains(pkg_sub) {
+            return apps[i].package_name.clone()
+        }
+    }
+    ""
+}
+
+priv fn fallback_movie_picks(apps: Vec<AppItem>, hour: u64) -> Vec<MoviePick> {
+    let picks: Vec<MoviePick> = []
+    let netflix = has_app(apps, "netflix")
+    let hulu = has_app(apps, "hulu")
+    let disney = has_app(apps, "disney")
+    let max_pkg = has_app(apps, "wbd.stream")
+    let crunchy = has_app(apps, "crunchyroll")
+    let prime = has_app(apps, "amazonvideo")
+    let yt = has_app(apps, "youtube.tv")
+
+    if !netflix.is_empty() {
+        picks.push(MoviePick {
+            title: "3 Body Problem",
+            year: "2024",
+            genre: "Sci-Fi Thriller",
+            platform: "Netflix",
+            match_pct: 97,
+            reason: "Top futuristic sci-fi series on your installed Netflix app",
+            action_package: move netflix,
+        })
+    }
+    if !max_pkg.is_empty() {
+        picks.push(MoviePick {
+            title: "Dune: Part Two",
+            year: "2024",
+            genre: "Sci-Fi Epic",
+            platform: "Max",
+            match_pct: 96,
+            reason: "4K showcase pick matched to your evening watch window",
+            action_package: move max_pkg,
+        })
+    }
+    if !hulu.is_empty() {
+        picks.push(MoviePick {
+            title: "Shogun",
+            year: "2024",
+            genre: "Drama",
+            platform: "Hulu",
+            match_pct: 95,
+            reason: "Critically acclaimed series ready on your Hulu library",
+            action_package: move hulu,
+        })
+    }
+    if !disney.is_empty() {
+        picks.push(MoviePick {
+            title: "Andor",
+            year: "2025",
+            genre: "Sci-Fi",
+            platform: "Disney+",
+            match_pct: 94,
+            reason: "Cinematic sci-fi pick from your Disney+ platform",
+            action_package: move disney,
+        })
+    }
+    if !crunchy.is_empty() {
+        picks.push(MoviePick {
+            title: "Solo Leveling",
+            year: "2025",
+            genre: "Action Anime",
+            platform: "Crunchyroll",
+            match_pct: 93,
+            reason: "Fast-paced anime pick for your Crunchyroll queue",
+            action_package: move crunchy,
+        })
+    }
+    if !prime.is_empty() {
+        picks.push(MoviePick {
+            title: "Fallout",
+            year: "2024",
+            genre: "Sci-Fi Action",
+            platform: "Prime Video",
+            match_pct: 92,
+            reason: "Popular 4K HDR series on Prime Video",
+            action_package: move prime,
+        })
+    }
+    if picks.is_empty() && !yt.is_empty() {
+        let mood = if hour >= 18 { "Evening 4K Cinema & Trailers" } else { "Curated 4K Picks" }
+        picks.push(MoviePick {
+            title: move mood,
+            year: "2026",
+            genre: "4K Video",
+            platform: "YouTube",
+            match_pct: 91,
+            reason: "Instant 4K streams ready on YouTube",
+            action_package: move yt,
+        })
+    }
+    move picks
 }
 
 pub fn compute_home_state(input: HomeInput) -> HomeState {
     let total_apps = input.apps.len()
     let pending_titles = input.watch_next.len()
+    let cal_count = input.calendar.len()
     let greeting = build_greeting(input.profile.name, input.profile.hour)
-    let subtitle = build_subtitle(input.profile.email, pending_titles, total_apps)
+    let subtitle = build_subtitle(input.profile.email, pending_titles, cal_count, total_apps)
     let play_next = input.watch_next.clone()
     sort_watch_next(mut play_next)
-    let apps = sort_and_filter_apps(input.apps, input.query)
+    let pinned_apps = collect_pinned(input.apps)
+    let apps = sort_and_filter_apps(input.apps, input.category_filter, input.query)
     let insights = if input.gemini_cards.is_empty() {
-        fallback_insights(input.profile, pending_titles, total_apps)
+        fallback_insights(input.profile, input.weather, input.calendar, pending_titles, total_apps)
     } else {
         input.gemini_cards.clone()
     }
+    let movie_picks = if input.movie_picks.is_empty() {
+        fallback_movie_picks(input.apps, input.profile.hour)
+    } else {
+        let ranked = input.movie_picks.clone()
+        ranked.sort_by { a, b =>
+            if a.match_pct > b.match_pct {
+                Ordering.Less
+            } else if a.match_pct < b.match_pct {
+                Ordering.Greater
+            } else {
+                Ordering.Equal
+            }
+        }
+        move ranked
+    }
+    let hero = build_hero(input.profile, input.weather, input.calendar, play_next, insights, pinned_apps)
     HomeState {
         greeting: move greeting,
         subtitle: move subtitle,
         engine_badge: "Blood 0.0.25 (wasm32)",
+        hero: move hero,
         insights: move insights,
+        movie_picks: move movie_picks,
         play_next: move play_next,
+        pinned_apps: move pinned_apps,
         apps: move apps,
         total_apps: total_apps,
         pending_titles: pending_titles,
@@ -193,30 +494,38 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
 }
 
 test "greeting matches time of day" {
+    assert build_greeting("Juan", 2) == "Late night, Juan"
     assert build_greeting("Juan", 9) == "Good morning, Juan"
     assert build_greeting("Juan", 14) == "Good afternoon, Juan"
     assert build_greeting("Juan", 21) == "Good evening, Juan"
 }
 
-test "compute_home_state prioritizes in-progress Play Next and popular apps" {
+test "compute_home_state builds hero, pinned apps, and sorted Play Next" {
     let input = HomeInput {
-        profile: ProfileInput { name: "Juan", email: "juan@example.com", hour: 20 },
+        profile: ProfileInput { name: "Juan", email: "juan@example.com", hour: 20, minute: 30 },
+        weather: WeatherInput { city: "Miami", temp_f: 74, condition: "Clear", high_f: 79, low_f: 68 },
+        calendar: [
+            CalendarItem { title: "Movie Night", time_label: "8:30 PM", location: "Living Room" },
+        ],
         apps: [
-            AppItem { package_name: "com.settings", label: "Settings", is_media: false, launch_count: 1 },
-            AppItem { package_name: "com.google.android.youtube.tv", label: "YouTube", is_media: true, launch_count: 15 },
-            AppItem { package_name: "com.netflix.ninja", label: "Netflix", is_media: true, launch_count: 8 },
+            AppItem { package_name: "com.settings", label: "Settings", category: "SYSTEM", is_media: false, is_pinned: false, launch_count: 1 },
+            AppItem { package_name: "com.google.android.youtube.tv", label: "YouTube", category: "MEDIA", is_media: true, is_pinned: true, launch_count: 15 },
+            AppItem { package_name: "com.netflix.ninja", label: "Netflix", category: "MEDIA", is_media: true, is_pinned: false, launch_count: 8 },
         ],
         watch_next: [
             WatchNextItem { id: "1", title: "Finished Ep", subtitle: "S1E1", app_package: "com.netflix.ninja", intent_uri: "", poster_uri: "", progress_pct: 99, last_engaged_ms: 9000 },
             WatchNextItem { id: "2", title: "In Progress Show", subtitle: "S2E4", app_package: "com.hulu.livingroomplus", intent_uri: "", poster_uri: "", progress_pct: 45, last_engaged_ms: 5000 },
         ],
         gemini_cards: [],
+        movie_picks: [],
+        category_filter: "ALL",
         query: "",
     }
     let state = compute_home_state(input)
     assert state.greeting == "Good evening, Juan"
-    assert state.play_next.len() == 2
-    assert state.play_next[0].title == "In Progress Show"
+    assert state.hero.title == "In Progress Show"
+    assert state.pinned_apps.len() == 1
+    assert state.pinned_apps[0].label == "YouTube"
     assert state.apps[0].label == "YouTube"
     assert state.insights.len() == 3
 }
