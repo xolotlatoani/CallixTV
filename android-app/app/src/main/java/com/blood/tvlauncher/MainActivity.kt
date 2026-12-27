@@ -146,6 +146,12 @@ class MainActivity : ComponentActivity() {
         intent?.getStringExtra("gemini_api_key")?.takeIf { it.isNotBlank() }?.let {
             prefs.setGeminiApiKey(it)
         }
+        intent?.getStringExtra("tmdb_api_key")?.takeIf { it.isNotBlank() }?.let {
+            prefs.setTmdbApiKey(it)
+        }
+        intent?.getStringExtra("city")?.takeIf { it.isNotBlank() }?.let {
+            prefs.setCityOverride(it)
+        }
         intent?.getStringExtra("profile_name")?.takeIf { it.isNotBlank() }?.let {
             prefs.setCustomProfileName(it)
         }
@@ -189,6 +195,8 @@ private fun FuturisticBloodTvApp(
     var oauthStatusMsg by remember { mutableStateOf<String?>(null) }
     var showSettings by remember { mutableStateOf(false) }
     var apiKeyDraft by remember { mutableStateOf(prefs.getGeminiApiKey()) }
+    var tmdbKeyDraft by remember { mutableStateOf(prefs.getTmdbApiKey()) }
+    var cityDraft by remember { mutableStateOf(prefs.getCityOverride()) }
     var profileNameDraft by remember { mutableStateOf(prefs.getCustomProfileName()) }
 
     val activeProfile = profiles.getOrElse(activeProfileIdx) {
@@ -374,10 +382,10 @@ private fun FuturisticBloodTvApp(
         }
         recomputeWithBlood(loadedApps, loadedWatchNext, weather, loadedCal, localInsights, geminiMoviePicks)
 
-        // 2. Fetch live weather asynchronously without blocking UI
+        // 2. Fetch live weather asynchronously via native Android Location + NOAA NWS (no ipwho.is!)
         if (weather.condition.isBlank()) {
             scope.launch {
-                val loadedWx = TvDataProviders.fetchWeather()
+                val loadedWx = TvDataProviders.fetchWeather(context, prefs)
                 if (loadedWx.condition.isNotBlank()) {
                     weather = loadedWx
                     val updatedInsights = if (geminiCards.isEmpty()) {
@@ -489,7 +497,7 @@ private fun FuturisticBloodTvApp(
                         } else {
                             scope.launch {
                                 isSearchingLive = true
-                                liveSearchResults = TvDataProviders.searchLiveCatalog(trimmed, rawApps)
+                                liveSearchResults = TvDataProviders.searchLiveCatalog(trimmed, rawApps, prefs.getTmdbApiKey())
                                 isSearchingLive = false
                             }
                         }
@@ -543,6 +551,8 @@ private fun FuturisticBloodTvApp(
                     onSelectTheme = onThemeChange,
                     onOpenSettings = {
                         apiKeyDraft = prefs.getGeminiApiKey()
+                        tmdbKeyDraft = prefs.getTmdbApiKey()
+                        cityDraft = prefs.getCityOverride()
                         profileNameDraft = prefs.getCustomProfileName()
                         showSettings = true
                     },
@@ -630,7 +640,7 @@ private fun FuturisticBloodTvApp(
                             onClick = {
                                 selectedInsight = null
                                 scope.launch {
-                                    val fresh = TvDataProviders.fetchWeather()
+                                    val fresh = TvDataProviders.fetchWeather(context, prefs)
                                     if (fresh.condition.isNotBlank()) {
                                         weather = fresh
                                         recomputeWithBlood(wx = fresh)
@@ -776,29 +786,27 @@ private fun FuturisticBloodTvApp(
         AlertDialog(
             onDismissRequest = { showSettings = false },
             containerColor = Color(0xFF10172A),
-            title = { Text("Blood TV • Account & Gemini", color = TextBright) },
+            title = { Text("Launcher • Location & Optional Keys", color = TextBright) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        text = if (activeProfile.isGoogleAccount) {
-                            "Signed-in TV account detected: ${activeProfile.email}. Add a Gemini API key below if OAuth scope is restricted on this TV."
-                        } else {
-                            "Set your display name and Gemini API key (uses gemini-3.5-flash-lite via v1/interactions)."
-                        },
-                        color = TextMuted,
-                        fontSize = 13.sp
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = cityDraft,
+                        onValueChange = { cityDraft = it },
+                        label = { Text("Weather City Override (optional, e.g. Atlanta, GA)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
-                        value = profileNameDraft,
-                        onValueChange = { profileNameDraft = it },
-                        label = { Text("Fallback Profile Name") },
+                        value = tmdbKeyDraft,
+                        onValueChange = { tmdbKeyDraft = it },
+                        label = { Text("TMDB API Key (optional for Discover catalog)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = apiKeyDraft,
                         onValueChange = { apiKeyDraft = it },
-                        label = { Text("Gemini API Key") },
+                        label = { Text("Gemini API Key (optional)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -808,17 +816,20 @@ private fun FuturisticBloodTvApp(
                 Button(
                     colors = ButtonDefaults.buttonColors(containerColor = theme.primaryGlow),
                     onClick = {
-                        prefs.setCustomProfileName(profileNameDraft.ifBlank { "Living Room" })
+                        prefs.setCityOverride(cityDraft)
+                        prefs.setTmdbApiKey(tmdbKeyDraft)
                         prefs.setGeminiApiKey(apiKeyDraft)
-                        profiles = TvDataProviders.loadProfiles(context, prefs)
-                        activeProfileIdx = 0
-                        geminiCards = emptyList()
-                        geminiMoviePicks = emptyList()
                         showSettings = false
-                        runGeminiPersonalization()
+                        scope.launch {
+                            val freshWx = TvDataProviders.fetchWeather(context, prefs)
+                            if (freshWx.condition.isNotBlank()) {
+                                weather = freshWx
+                                recomputeWithBlood(wx = freshWx)
+                            }
+                        }
                     }
                 ) {
-                    Text("Save & Sync")
+                    Text("Save", color = Color.Black, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -1638,22 +1649,22 @@ private fun SystemTabContent(
                     letterSpacing = 1.2.sp
                 )
                 Text(
-                    text = "•  Discover — Movies & Posters: Apple iTunes Search API (itunes.apple.com) + Blood wasm32 local catalog matched to your installed apps",
+                    text = "•  Location: Native Android LocationManager + Google Geocoder (TimeZone/city fallback; zero third-party IP trackers)",
                     color = TextBright,
                     fontSize = 13.sp
                 )
                 Text(
-                    text = "•  Discover — TV Shows & Anime: TVMaze API (api.tvmaze.com) + Blood wasm32 local catalog",
+                    text = "•  Weather & Cozy Background: Official U.S. National Weather Service (api.weather.gov / NOAA), Open-Meteo international fallback",
+                    color = TextBright,
+                    fontSize = 13.sp
+                )
+                Text(
+                    text = "•  Discover — Movies, TV Shows & Anime: TMDB API (when key configured) or Blood wasm32 local catalog + iTunes/TVMaze fallback",
                     color = TextBright,
                     fontSize = 13.sp
                 )
                 Text(
                     text = "•  Continue Watching: On-device Android MediaSessionManager (MediaCaptureService) + TvContract WatchNext + locally launched titles",
-                    color = TextBright,
-                    fontSize = 13.sp
-                )
-                Text(
-                    text = "•  Personal Brief — Weather & Cozy Background: IP geolocation (ipwho.is) + Open-Meteo Forecast API (api.open-meteo.com)",
                     color = TextBright,
                     fontSize = 13.sp
                 )
