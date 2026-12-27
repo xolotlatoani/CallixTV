@@ -567,19 +567,37 @@ object TvDataProviders {
                 LocationManager.PASSIVE_PROVIDER,
                 LocationManager.GPS_PROVIDER
             )
-            val loc = providers.firstNotNullOfOrNull { p ->
+            var loc = providers.firstNotNullOfOrNull { p ->
                 runCatching { lm?.getLastKnownLocation(p) }.getOrNull()
             }
+            if (loc == null && lm != null && runCatching { lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }.getOrDefault(false)) {
+                val latch = java.util.concurrent.CountDownLatch(1)
+                val listener = object : android.location.LocationListener {
+                    override fun onLocationChanged(location: android.location.Location) {
+                        loc = location
+                        latch.countDown()
+                    }
+                    @Deprecated("Deprecated in Java")
+                    override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {}
+                }
+                runCatching {
+                    @Suppress("DEPRECATION")
+                    lm.requestSingleUpdate(LocationManager.NETWORK_PROVIDER, listener, android.os.Looper.getMainLooper())
+                    latch.await(3, TimeUnit.SECONDS)
+                    lm.removeUpdates(listener)
+                }
+            }
             if (loc != null) {
+                val foundLoc = loc!!
                 @Suppress("DEPRECATION")
                 val city = if (geocoder != null) {
                     runCatching {
-                        geocoder.getFromLocation(loc.latitude, loc.longitude, 1)?.firstOrNull()?.let { a ->
+                        geocoder.getFromLocation(foundLoc.latitude, foundLoc.longitude, 1)?.firstOrNull()?.let { a ->
                             a.locality ?: a.subAdminArea ?: a.adminArea
                         }
                     }.getOrNull()
                 } else null
-                return Triple(city ?: "Local", loc.latitude, loc.longitude)
+                return Triple(city ?: "Local", foundLoc.latitude, foundLoc.longitude)
             }
         }
 
