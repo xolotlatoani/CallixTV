@@ -283,9 +283,19 @@ private fun FuturisticBloodTvApp(
                     query = ""
                 )
             }
-            homeState = computed.copy(isGeminiLoading = loading, geminiError = err)
+            val personalizedPicks = TvDataProviders.personalizeMoviePicksUpfront(
+                picks = computed.moviePicks,
+                usageHistory = usageHistory,
+                weather = wx,
+                hour = now.get(Calendar.HOUR_OF_DAY)
+            )
+            homeState = computed.copy(
+                moviePicks = personalizedPicks,
+                isGeminiLoading = loading,
+                geminiError = err
+            )
             // Enrich Top Picks with real HD movie/show thumbnails & synopses asynchronously
-            val enriched = TvDataProviders.enrichMoviePicksWithArtwork(computed.moviePicks)
+            val enriched = TvDataProviders.enrichMoviePicksWithArtwork(personalizedPicks)
             homeState = homeState.copy(moviePicks = enriched)
         }
     }
@@ -375,8 +385,9 @@ private fun FuturisticBloodTvApp(
         usageHistory = loadedUsage
         telemetry = loadedTel
 
+        val curHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         val localInsights = if (geminiCards.isEmpty()) {
-            TvDataProviders.buildLocalPersonalInsights(activeProfile, weather, loadedCal, loadedUsage, loadedWatchNext.size)
+            TvDataProviders.buildLocalPersonalInsights(activeProfile, weather, loadedCal, loadedUsage, loadedTel, curHour, loadedWatchNext.size)
         } else {
             geminiCards
         }
@@ -389,7 +400,7 @@ private fun FuturisticBloodTvApp(
                 if (loadedWx.condition.isNotBlank()) {
                     weather = loadedWx
                     val updatedInsights = if (geminiCards.isEmpty()) {
-                        TvDataProviders.buildLocalPersonalInsights(activeProfile, loadedWx, loadedCal, loadedUsage, loadedWatchNext.size)
+                        TvDataProviders.buildLocalPersonalInsights(activeProfile, loadedWx, loadedCal, loadedUsage, loadedTel, curHour, loadedWatchNext.size)
                     } else {
                         geminiCards
                     }

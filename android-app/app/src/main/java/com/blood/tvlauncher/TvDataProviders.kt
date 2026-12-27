@@ -164,37 +164,74 @@ object TvDataProviders {
     }
 
     /**
-     * Builds genuine personalized user brief cards locally from real TV account,
-     * 7-day viewing stats, live weather, and synced calendar — works even without a Gemini key.
+     * Builds 6 rich, genuinely personalized briefing cards from real on-device TV signals:
+     * 7-day watch habits, live NOAA/Open-Meteo weather, tonight's personalized vibe,
+     * synced Google Calendar, live TV health, and linked Google account.
      */
     fun buildLocalPersonalInsights(
         profile: ProfileInfo,
         weather: WeatherInfo,
         calendar: List<CalendarEvent>,
         usageHistory: List<String>,
+        telemetry: SystemTelemetry,
+        hour: Int,
         watchNextCount: Int
     ): List<InsightCard> {
         val cards = mutableListOf<InsightCard>()
+
+        // 1. Watch Habits (real 7-day streaming breakdown)
         if (usageHistory.isNotEmpty()) {
             cards.add(
                 InsightCard(
                     tag = "YOUR WATCH HABITS",
-                    title = "Most Watched: ${usageHistory.first().substringBefore(" (")}",
+                    title = "Top App: ${usageHistory.first().substringBefore(" (")}",
                     body = usageHistory.take(3).joinToString(" • "),
                     actionPackage = ""
                 )
             )
         }
+
+        // 2. Live Local Weather
         if (weather.condition.isNotBlank()) {
+            val cozyNote = when {
+                weather.condition.contains("fog", true) -> "Misty outside — cozy indoor cinema weather"
+                weather.condition.contains("rain", true) -> "Rainy weather — great time for a thriller or series"
+                weather.condition.contains("snow", true) -> "Snowy outside — warm up with a long movie"
+                weather.tempF in 1..50 -> "Chilly ${weather.tempF}°F outside — cozy night in"
+                else -> "High ${weather.highF}°F, Low ${weather.lowF}°F in ${weather.city}"
+            }
             cards.add(
                 InsightCard(
                     tag = "LOCAL WEATHER",
                     title = "${weather.tempF}°F • ${weather.condition}",
-                    body = "${weather.city} — High ${weather.highF}°F, Low ${weather.lowF}°F today.",
+                    body = "${weather.city} — $cozyNote",
                     actionPackage = ""
                 )
             )
         }
+
+        // 3. Tonight's / Current Personalized Vibe
+        val period = when {
+            hour < 12 -> "Morning"
+            hour < 17 -> "Afternoon"
+            else -> "Evening"
+        }
+        val topPlatform = usageHistory.firstOrNull()?.substringBefore(" (") ?: "your apps"
+        val vibeBody = if (weather.condition.isNotBlank()) {
+            "Matched to ${weather.tempF}°F ${weather.condition} & your recent $topPlatform sessions."
+        } else {
+            "Play Next picks ranked upfront for your recent $topPlatform sessions."
+        }
+        cards.add(
+            InsightCard(
+                tag = "${period.uppercase(Locale.US)} VIBE",
+                title = "Tailored for ${profile.name}",
+                body = vibeBody,
+                actionPackage = ""
+            )
+        )
+
+        // 4. Synced Calendar / Schedule
         if (calendar.isNotEmpty()) {
             val ev = calendar.first()
             cards.add(
@@ -208,18 +245,85 @@ object TvDataProviders {
         } else {
             cards.add(
                 InsightCard(
-                    tag = "ACCOUNT",
-                    title = if (profile.isGoogleAccount) profile.name else "Link Your Google Account",
-                    body = if (profile.isGoogleAccount) {
-                        "${profile.email} • $watchNextCount items in Continue Watching"
-                    } else {
-                        "Click your avatar or System → Link TV Google Account for personal sync."
-                    },
+                    tag = "YOUR CALENDAR",
+                    title = "Clear Schedule Ahead",
+                    body = "No upcoming events for 36h — uninterrupted movie & show time.",
                     actionPackage = ""
                 )
             )
         }
+
+        // 5. TV Health & Performance
+        cards.add(
+            InsightCard(
+                tag = "TV HEALTH",
+                title = String.format(Locale.US, "%.1f GB Storage Free", telemetry.storageFreeGb),
+                body = "RAM ${telemetry.ramUsedMb}/${telemetry.ramTotalMb} MB • Running fast & ad-free",
+                actionPackage = ""
+            )
+        )
+
+        // 6. Linked Account Summary
+        cards.add(
+            InsightCard(
+                tag = "ACCOUNT",
+                title = if (profile.isGoogleAccount) profile.name else "Link Your Google Account",
+                body = if (profile.isGoogleAccount) {
+                    "${profile.email} • $watchNextCount titles in Continue Watching"
+                } else {
+                    "Click your avatar to link your TV Google account for personal sync."
+                },
+                actionPackage = ""
+            )
+        )
         return cards
+    }
+
+    /**
+     * Actively personalizes Play Next recommendations upfront using the user's real
+     * 7-day streaming habits, live weather, and time of day — so relevant picks and
+     * personalized reasons appear immediately before clicking anything.
+     */
+    fun personalizeMoviePicksUpfront(
+        picks: List<MoviePick>,
+        usageHistory: List<String>,
+        weather: WeatherInfo,
+        hour: Int
+    ): List<MoviePick> {
+        if (picks.isEmpty()) return picks
+        val topPlatforms = usageHistory.map { it.substringBefore(" (").lowercase(Locale.US) }
+        val isCozyWeather = weather.condition.contains("fog", true) ||
+            weather.condition.contains("rain", true) ||
+            weather.condition.contains("snow", true) ||
+            weather.tempF in 1..52
+
+        return picks.map { pick ->
+            val platLower = pick.platform.lowercase(Locale.US)
+            val usageRank = topPlatforms.indexOfFirst { u ->
+                u.contains(platLower) || platLower.contains(u) ||
+                    (platLower == "max" && u.contains("hbo"))
+            }
+            var score = pick.matchPct
+            var customReason = pick.reason
+
+            if (usageRank == 0) {
+                score = (score + 4L).coerceAtMost(99L)
+                customReason = "Because ${usageHistory[0]} is your #1 app • ${pick.genre}"
+            } else if (usageRank in 1..2) {
+                score = (score + 2L).coerceAtMost(99L)
+                customReason = "Matched to your recent ${usageHistory[usageRank]} • ${pick.genre}"
+            } else if (isCozyWeather && (pick.genre.contains("Sci-Fi", true) || pick.genre.contains("Thriller", true) || pick.genre.contains("Fantasy", true))) {
+                score = (score + 2L).coerceAtMost(99L)
+                customReason = "Cozy ${weather.tempF}°F ${weather.condition.lowercase(Locale.US)} pick on ${pick.platform}"
+            } else if (hour >= 20 && pick.mediaType == "MOVIE") {
+                score = (score + 1L).coerceAtMost(99L)
+            }
+
+            Triple(usageRank, score, pick.copy(matchPct = score, reason = customReason))
+        }.sortedWith(
+            compareByDescending<Triple<Int, Long, MoviePick>> { it.second }
+                .thenBy { if (it.first < 0) 99 else it.first }
+        ).map { it.third }
     }
 
     private val posterCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String>>()
