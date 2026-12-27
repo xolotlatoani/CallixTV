@@ -1,0 +1,222 @@
+namespace launcher_engine
+
+@derive(std.Json, Eq, Show)
+pub struct ProfileInput {
+    pub name: str,
+    pub email: str,
+    pub hour: u64,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct AppItem {
+    pub package_name: str,
+    pub label: str,
+    pub is_media: bool,
+    pub launch_count: u64,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct WatchNextItem {
+    pub id: str,
+    pub title: str,
+    pub subtitle: str,
+    pub app_package: str,
+    pub intent_uri: str,
+    pub poster_uri: str,
+    pub progress_pct: u64,
+    pub last_engaged_ms: u64,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct InsightCard {
+    pub tag: str,
+    pub title: str,
+    pub body: str,
+    pub action_package: str,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct HomeInput {
+    pub profile: ProfileInput,
+    pub apps: Vec<AppItem>,
+    pub watch_next: Vec<WatchNextItem>,
+    pub gemini_cards: Vec<InsightCard>,
+    pub query: str,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct HomeState {
+    pub greeting: str,
+    pub subtitle: str,
+    pub engine_badge: str,
+    pub insights: Vec<InsightCard>,
+    pub play_next: Vec<WatchNextItem>,
+    pub apps: Vec<AppItem>,
+    pub total_apps: u64,
+    pub pending_titles: u64,
+}
+
+pub fn build_greeting(name: str, hour: u64) -> str {
+    let who = if name.trim().is_empty() { "there" } else { name.trim() }
+    if hour < 12 {
+        "Good morning, $who"
+    } else if hour < 18 {
+        "Good afternoon, $who"
+    } else {
+        "Good evening, $who"
+    }
+}
+
+pub fn build_subtitle(email: str, pending_count: u64, app_count: u64) -> str {
+    let acct = if email.trim().is_empty() { "Local TV Profile" } else { email.trim() }
+    if pending_count == 0 {
+        "$acct  |  $app_count apps ready"
+    } else if pending_count == 1 {
+        "$acct  |  1 title waiting in Play Next  |  $app_count apps"
+    } else {
+        "$acct  |  $pending_count titles waiting in Play Next  |  $app_count apps"
+    }
+}
+
+priv fn sort_watch_next(mut items: Vec<WatchNextItem>) {
+    items.sort_by { a, b =>
+        // Prefer actively in-progress titles (5%..95%) first, then most recently engaged.
+        let a_active = a.progress_pct >= 5 && a.progress_pct <= 95
+        let b_active = b.progress_pct >= 5 && b.progress_pct <= 95
+        if a_active && !b_active {
+            Ordering.Less
+        } else if !a_active && b_active {
+            Ordering.Greater
+        } else if a.last_engaged_ms > b.last_engaged_ms {
+            Ordering.Less
+        } else if a.last_engaged_ms < b.last_engaged_ms {
+            Ordering.Greater
+        } else {
+            Ordering.Equal
+        }
+    }
+}
+
+priv fn sort_and_filter_apps(apps: Vec<AppItem>, query: str) -> Vec<AppItem> {
+    let q = query.trim()
+    let out: Vec<AppItem> = []
+    for i in 0..apps.len() {
+        let item = apps[i].clone()
+        if q.is_empty() || item.label.contains(q) || item.package_name.contains(q) {
+            out.push(move item)
+        }
+    }
+    out.sort_by { a, b =>
+        if a.launch_count > b.launch_count {
+            Ordering.Less
+        } else if a.launch_count < b.launch_count {
+            Ordering.Greater
+        } else if a.is_media && !b.is_media {
+            Ordering.Less
+        } else if !a.is_media && b.is_media {
+            Ordering.Greater
+        } else {
+            Ordering.Equal
+        }
+    }
+    move out
+}
+
+priv fn fallback_insights(profile: ProfileInput, pending: u64, apps_count: u64) -> Vec<InsightCard> {
+    let cards: Vec<InsightCard> = []
+    let who = if profile.name.trim().is_empty() { "Viewer" } else { profile.name.trim() }
+    cards.push(InsightCard {
+        tag: "FOR YOU",
+        title: "Personalized for $who",
+        body: "Connect your Gemini API key in Settings to unlock live daily briefs and smart watch picks.",
+        action_package: "",
+    })
+    if pending > 0 {
+        cards.push(InsightCard {
+            tag: "PLAY NEXT",
+            title: "$pending pending titles ready",
+            body: "Jump right back into your in-progress episodes and movies below.",
+            action_package: "",
+        })
+    }
+    cards.push(InsightCard {
+        tag: "LIBRARY",
+        title: "$apps_count TV apps indexed",
+        body: "Ranked by your recent launches and media favorites by the Blood 32-bit WASM engine.",
+        action_package: "",
+    })
+    move cards
+}
+
+pub fn compute_home_state(input: HomeInput) -> HomeState {
+    let total_apps = input.apps.len()
+    let pending_titles = input.watch_next.len()
+    let greeting = build_greeting(input.profile.name, input.profile.hour)
+    let subtitle = build_subtitle(input.profile.email, pending_titles, total_apps)
+    let play_next = input.watch_next.clone()
+    sort_watch_next(mut play_next)
+    let apps = sort_and_filter_apps(input.apps, input.query)
+    let insights = if input.gemini_cards.is_empty() {
+        fallback_insights(input.profile, pending_titles, total_apps)
+    } else {
+        input.gemini_cards.clone()
+    }
+    HomeState {
+        greeting: move greeting,
+        subtitle: move subtitle,
+        engine_badge: "Blood 0.0.25 (wasm32)",
+        insights: move insights,
+        play_next: move play_next,
+        apps: move apps,
+        total_apps: total_apps,
+        pending_titles: pending_titles,
+    }
+}
+
+pub fn process_json(raw: str) -> str {
+    let decoded = try { std.json.decode<HomeInput>(raw)? } catch {
+        std.json.Bad { .. } => {
+            return "{\"error\":\"invalid_input_json\"}"
+        }
+    }
+    let state = compute_home_state(decoded)
+    std.json.encode(state)
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        let raw = std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?
+        let out = process_json(raw)
+        std.sys.Stdio.write_out(out)?
+    }
+    0
+}
+
+test "greeting matches time of day" {
+    assert build_greeting("Juan", 9) == "Good morning, Juan"
+    assert build_greeting("Juan", 14) == "Good afternoon, Juan"
+    assert build_greeting("Juan", 21) == "Good evening, Juan"
+}
+
+test "compute_home_state prioritizes in-progress Play Next and popular apps" {
+    let input = HomeInput {
+        profile: ProfileInput { name: "Juan", email: "juan@example.com", hour: 20 },
+        apps: [
+            AppItem { package_name: "com.settings", label: "Settings", is_media: false, launch_count: 1 },
+            AppItem { package_name: "com.google.android.youtube.tv", label: "YouTube", is_media: true, launch_count: 15 },
+            AppItem { package_name: "com.netflix.ninja", label: "Netflix", is_media: true, launch_count: 8 },
+        ],
+        watch_next: [
+            WatchNextItem { id: "1", title: "Finished Ep", subtitle: "S1E1", app_package: "com.netflix.ninja", intent_uri: "", poster_uri: "", progress_pct: 99, last_engaged_ms: 9000 },
+            WatchNextItem { id: "2", title: "In Progress Show", subtitle: "S2E4", app_package: "com.hulu.livingroomplus", intent_uri: "", poster_uri: "", progress_pct: 45, last_engaged_ms: 5000 },
+        ],
+        gemini_cards: [],
+        query: "",
+    }
+    let state = compute_home_state(input)
+    assert state.greeting == "Good evening, Juan"
+    assert state.play_next.len() == 2
+    assert state.play_next[0].title == "In Progress Show"
+    assert state.apps[0].label == "YouTube"
+    assert state.insights.len() == 3
+}

@@ -1,0 +1,4 @@
+Package {
+    name: "launcher_engine"
+    entry: "launcher_engine.main"
+}
