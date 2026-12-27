@@ -73,6 +73,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -2060,15 +2061,18 @@ private fun HubTabContent(
         contentPadding = PaddingValues(top = 4.dp, bottom = 36.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        // 1. Welcome Back Hero Banner with 3 Rotating Instant-Watch Picks
+        // 1. Welcome Back Hero Banner — Auto-Rotates 3 Picks; DPAD Left/Right switches when focused
         item {
             val featuredPicks = remember(homeState.moviePicks) {
                 val withArt = homeState.moviePicks.filter { it.posterUrl.isNotBlank() }
                 (if (withArt.size >= 3) withArt else homeState.moviePicks).take(3)
             }
             var heroPickIdx by remember { mutableIntStateOf(0) }
-            LaunchedEffect(featuredPicks.size) {
-                if (featuredPicks.size > 1) {
+            var heroFocused by remember { mutableStateOf(false) }
+
+            // Auto-rotate on its own every 8s when the user isn't actively focused on the Hero Banner
+            LaunchedEffect(featuredPicks.size, heroFocused) {
+                if (featuredPicks.size > 1 && !heroFocused) {
                     while (true) {
                         delay(8_000L)
                         heroPickIdx = (heroPickIdx + 1) % featuredPicks.size
@@ -2084,11 +2088,13 @@ private fun HubTabContent(
                 "Ready to watch, $firstName"
             )
             val welcomeLine = welcomeGreetings[safeIdx % welcomeGreetings.size]
+            val heroScale by animateFloatAsState(if (heroFocused) 1.015f else 1f, label = "heroScale")
 
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 44.dp)
+                    .scale(heroScale)
                     .height(212.dp)
                     .clip(RoundedCornerShape(20.dp))
                     .background(
@@ -2101,10 +2107,32 @@ private fun HubTabContent(
                         )
                     )
                     .border(
-                        1.dp,
-                        Color.White.copy(alpha = 0.12f),
-                        RoundedCornerShape(20.dp)
+                        width = if (heroFocused) 2.5.dp else 1.dp,
+                        color = if (heroFocused) Color.White else Color.White.copy(alpha = 0.12f),
+                        shape = RoundedCornerShape(20.dp)
                     )
+                    .onFocusChanged { heroFocused = it.isFocused }
+                    .onPreviewKeyEvent { ev ->
+                        if (ev.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN && featuredPicks.size > 1) {
+                            when (ev.nativeKeyEvent.keyCode) {
+                                android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                                    heroPickIdx = (safeIdx + 1) % featuredPicks.size
+                                    true
+                                }
+                                android.view.KeyEvent.KEYCODE_DPAD_LEFT -> {
+                                    heroPickIdx = (safeIdx - 1 + featuredPicks.size) % featuredPicks.size
+                                    true
+                                }
+                                else -> false
+                            }
+                        } else {
+                            false
+                        }
+                    }
+                    .focusable()
+                    .clickable {
+                        if (activePick != null) onLaunchPick(activePick) else onHeroAction()
+                    }
             ) {
                 val heroPoster = activePick?.posterUrl?.ifBlank { homeState.hero.posterUri }
                     ?: homeState.hero.posterUri
@@ -2113,7 +2141,7 @@ private fun HubTabContent(
                         model = heroPoster,
                         contentDescription = activePick?.title ?: homeState.hero.title,
                         contentScale = ContentScale.Crop,
-                        alpha = 0.42f,
+                        alpha = 0.44f,
                         modifier = Modifier.fillMaxSize()
                     )
                     Box(
@@ -2137,41 +2165,21 @@ private fun HubTabContent(
                         .padding(horizontal = 28.dp, vertical = 20.dp),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    // Top Row: Always-on Welcome Back Greeting + Progress Dots + Telemetry
+                    // Top Row: Always-on Welcome Back Greeting + Telemetry
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text(
-                                text = "$welcomeLine  •  ${homeState.hero.badge}",
-                                color = theme.primaryGlow,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.9.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (featuredPicks.size > 1) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    for (i in featuredPicks.indices) {
-                                        Box(
-                                            modifier = Modifier
-                                                .width(if (i == safeIdx) 18.dp else 6.dp)
-                                                .height(5.dp)
-                                                .clip(RoundedCornerShape(3.dp))
-                                                .background(
-                                                    if (i == safeIdx) theme.primaryGlow else Color.White.copy(alpha = 0.28f)
-                                                )
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                        Text(
+                            text = "$welcomeLine  •  ${homeState.hero.badge}",
+                            color = theme.primaryGlow,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.9.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                         val rightMeta = if (calendarEvents.isNotEmpty()) {
                             "Next: ${calendarEvents[0].title} (${calendarEvents[0].timeLabel})"
                         } else {
@@ -2191,7 +2199,7 @@ private fun HubTabContent(
                         Text(
                             text = activePick?.title ?: homeState.hero.title,
                             color = TextBright,
-                            fontSize = 30.sp,
+                            fontSize = 31.sp,
                             fontWeight = FontWeight.ExtraBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -2211,37 +2219,58 @@ private fun HubTabContent(
                         )
                     }
 
-                    // Bottom: Instant Watch + 3 Quick-Switch Rotating Picks + Discover
+                    // Bottom: Clean Watch Hint + 3-Dot Carousel Indicator
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        CyberPill(
-                            label = if (activePick != null) "▶  Watch Now" else "▶  ${homeState.hero.actionLabel}",
-                            active = true,
-                            accent = theme.primaryGlow,
-                            onClick = {
-                                if (activePick != null) onLaunchPick(activePick) else onHeroAction()
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(if (heroFocused) theme.primaryGlow else theme.primaryGlow.copy(alpha = 0.24f))
+                                    .border(1.dp, theme.primaryGlow, RoundedCornerShape(20.dp))
+                                    .padding(horizontal = 16.dp, vertical = 7.dp)
+                            ) {
+                                Text(
+                                    text = if (activePick != null) "▶  Watch Now" else "▶  ${homeState.hero.actionLabel}",
+                                    color = if (heroFocused) Color.Black else TextBright,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
-                        )
-                        for ((idx, pick) in featuredPicks.withIndex()) {
-                            val shortTitle = if (pick.title.length > 16) pick.title.take(15) + "…" else pick.title
-                            CyberPill(
-                                label = "${idx + 1} · $shortTitle",
-                                active = idx == safeIdx,
-                                accent = theme.secondaryGlow,
-                                onClick = {
-                                    if (idx == safeIdx) onLaunchPick(pick) else heroPickIdx = idx
-                                }
-                            )
+                            if (featuredPicks.size > 1) {
+                                Text(
+                                    text = if (heroFocused) "◄  Press Left / Right to switch picks  ►" else "Pick ${safeIdx + 1} of ${featuredPicks.size}",
+                                    color = if (heroFocused) TextBright else TextMuted,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (heroFocused) FontWeight.SemiBold else FontWeight.Normal
+                                )
+                            }
                         }
-                        CyberPill(
-                            label = "✦  Discover",
-                            active = false,
-                            accent = Color.White.copy(alpha = 0.28f),
-                            onClick = onOpenDiscover
-                        )
+
+                        if (featuredPicks.size > 1) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                for (i in featuredPicks.indices) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(if (i == safeIdx) 22.dp else 7.dp)
+                                            .height(6.dp)
+                                            .clip(RoundedCornerShape(3.dp))
+                                            .background(
+                                                if (i == safeIdx) theme.primaryGlow else Color.White.copy(alpha = 0.30f)
+                                            )
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
