@@ -584,6 +584,131 @@ object TvDataProviders {
         return items
     }
 
+    suspend fun searchLiveCatalog(query: String, installedApps: List<InstalledApp>): List<MoviePick> = withContext(Dispatchers.IO) {
+        val q = query.trim()
+        if (q.isBlank()) return@withContext emptyList()
+        val encoded = Uri.encode(q)
+        val ytPkg = installedApps.firstOrNull { it.packageName.contains("youtube.tv") }?.packageName.orEmpty()
+        val fallbackPkg = installedApps.firstOrNull { it.isMedia }?.packageName ?: ytPkg
+
+        coroutineScope {
+            val tvDeferred = async {
+                runCatching {
+                    val req = Request.Builder().url("https://api.tvmaze.com/search/shows?q=$encoded").build()
+                    httpClient.newCall(req).execute().use { res ->
+                        if (!res.isSuccessful) return@use emptyList<MoviePick>()
+                        val arr = org.json.JSONArray(res.body?.string().orEmpty())
+                        buildList {
+                            for (i in 0 until minOf(arr.length(), 8)) {
+                                val show = arr.getJSONObject(i).optJSONObject("show") ?: continue
+                                val name = show.optString("name", "").trim()
+                                if (name.isBlank()) continue
+                                val premiered = show.optString("premiered", "").take(4).ifBlank { "TV" }
+                                val genresArr = show.optJSONArray("genres")
+                                val genre = if (genresArr != null && genresArr.length() > 0) genresArr.optString(0) else "Series"
+                                val net = show.optJSONObject("webChannel")?.optString("name").orEmpty()
+                                    .ifBlank { show.optJSONObject("network")?.optString("name").orEmpty() }
+                                    .ifBlank { "TV Series" }
+                                val matchedPkg = matchPlatformPackage(net, installedApps, fallbackPkg)
+                                val imgObj = show.optJSONObject("image")
+                                val poster = imgObj?.optString("original").orEmpty().ifBlank { imgObj?.optString("medium").orEmpty() }
+                                val summary = show.optString("summary", "").replace(Regex("<[^>]*>"), "").trim()
+                                val rating = show.optJSONObject("rating")?.optDouble("average", 8.2) ?: 8.2
+                                val matchPct = ((rating * 10.0).toLong()).coerceIn(78L, 99L)
+                                add(
+                                    MoviePick(
+                                        title = name,
+                                        year = premiered,
+                                        genre = genre,
+                                        mediaType = "SERIES",
+                                        platform = net,
+                                        matchPct = matchPct,
+                                        reason = summary.take(85).ifBlank { "TV Series on $net" },
+                                        actionPackage = matchedPkg,
+                                        posterUrl = poster,
+                                        overview = summary
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }.getOrDefault(emptyList())
+            }
+
+            val movieDeferred = async {
+                runCatching {
+                    val req = Request.Builder()
+                        .url("https://itunes.apple.com/search?term=$encoded&media=movie&limit=8")
+                        .build()
+                    httpClient.newCall(req).execute().use { res ->
+                        if (!res.isSuccessful) return@use emptyList<MoviePick>()
+                        val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("results") ?: return@use emptyList()
+                        buildList {
+                            for (i in 0 until arr.length()) {
+                                val item = arr.getJSONObject(i)
+                                val name = item.optString("trackName", "").trim()
+                                if (name.isBlank()) continue
+                                val year = item.optString("releaseDate", "").take(4).ifBlank { "Movie" }
+                                val genre = item.optString("primaryGenreName", "Movie")
+                                val poster = item.optString("artworkUrl100", "").replace("100x100bb", "600x600bb")
+                                val desc = item.optString("longDescription", item.optString("shortDescription", "")).trim()
+                                add(
+                                    MoviePick(
+                                        title = name,
+                                        year = year,
+                                        genre = genre,
+                                        mediaType = "MOVIE",
+                                        platform = if (ytPkg.isNotBlank()) "YouTube" else "Movies",
+                                        matchPct = 92L,
+                                        reason = desc.take(85).ifBlank { "$year • $genre" },
+                                        actionPackage = fallbackPkg,
+                                        posterUrl = poster,
+                                        overview = desc
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }.getOrDefault(emptyList())
+            }
+
+            (movieDeferred.await() + tvDeferred.await())
+                .distinctBy { "${it.mediaType}:${it.title.lowercase(Locale.US)}" }
+        }
+    }
+
+    private fun matchPlatformPackage(networkName: String, apps: List<InstalledApp>, fallback: String): String {
+        val n = networkName.lowercase(Locale.US)
+        val hint = when {
+            n.contains("netflix") -> "netflix"
+            n.contains("hbo") || n.contains("max") -> "wbd.stream"
+            n.contains("hulu") || n.contains("fx") -> "hulu"
+            n.contains("disney") -> "disney"
+            n.contains("crunchy") -> "crunchyroll"
+            n.contains("amazon") || n.contains("prime") -> "amazonvideo"
+            n.contains("peacock") || n.contains("nbc") -> "peacock"
+            n.contains("youtube") -> "youtube.tv"
+            else -> ""
+        }
+        if (hint.isNotBlank()) {
+            apps.firstOrNull { it.packageName.contains(hint, ignoreCase = true) }?.let { return it.packageName }
+        }
+        return fallback
+    }
+
+    fun launchTitleOrSearch(context: Context, prefs: LauncherPrefs, pick: MoviePick) {
+        if (pick.actionPackage.contains("youtube.tv", ignoreCase = true) && pick.title.isNotBlank()) {
+            val ytSearch = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=${Uri.encode(pick.title)}"))
+                .setPackage(pick.actionPackage)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (runCatching { context.startActivity(ytSearch) }.isSuccess) {
+                prefs.recordLaunch(pick.actionPackage)
+                return
+            }
+        }
+        launchApp(context, prefs, pick.actionPackage)
+    }
+
     fun launchApp(context: Context, prefs: LauncherPrefs, packageName: String) {
         if (packageName.isBlank()) return
         val pm = context.packageManager

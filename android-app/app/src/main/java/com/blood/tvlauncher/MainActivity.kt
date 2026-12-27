@@ -180,6 +180,10 @@ private fun FuturisticBloodTvApp(
     var dateText by remember { mutableStateOf("") }
     var homeState by remember { mutableStateOf(HomeUiState()) }
     var discoverPrompt by remember { mutableStateOf("") }
+    var discoverMood by remember { mutableStateOf("All") }
+    var discoverPlatform by remember { mutableStateOf("All") }
+    var liveSearchResults by remember { mutableStateOf<List<MoviePick>>(emptyList()) }
+    var isSearchingLive by remember { mutableStateOf(false) }
     var selectedPick by remember { mutableStateOf<MoviePick?>(null) }
     var selectedInsight by remember { mutableStateOf<InsightCard?>(null) }
     var oauthStatusMsg by remember { mutableStateOf<String?>(null) }
@@ -466,12 +470,47 @@ private fun FuturisticBloodTvApp(
 
                 NavTab.DISCOVER -> DiscoverTabContent(
                     homeState = homeState,
+                    allApps = rawApps,
                     theme = theme,
                     promptDraft = discoverPrompt,
+                    selectedMood = discoverMood,
+                    selectedPlatform = discoverPlatform,
+                    liveSearchResults = liveSearchResults,
+                    isSearching = isSearchingLive,
                     onPromptChange = { discoverPrompt = it },
-                    onAskGemini = { q -> runGeminiPersonalization(customPrompt = q, interactiveOAuth = false) },
+                    onMoodSelect = { mood ->
+                        discoverMood = mood
+                        if (mood == "All") {
+                            discoverPrompt = ""
+                            liveSearchResults = emptyList()
+                        }
+                    },
+                    onPlatformSelect = { plat -> discoverPlatform = plat },
+                    onRunSearch = { q ->
+                        val trimmed = q.trim()
+                        if (trimmed.isBlank()) {
+                            liveSearchResults = emptyList()
+                        } else {
+                            scope.launch {
+                                isSearchingLive = true
+                                liveSearchResults = TvDataProviders.searchLiveCatalog(trimmed, rawApps)
+                                isSearchingLive = false
+                            }
+                        }
+                    },
+                    onClearSearch = {
+                        discoverPrompt = ""
+                        discoverMood = "All"
+                        discoverPlatform = "All"
+                        liveSearchResults = emptyList()
+                    },
                     onLaunchPick = { pick -> selectedPick = pick },
-                    onOpenSettings = { showSettings = true }
+                    onLaunchApp = { app ->
+                        TvDataProviders.launchApp(context, prefs, app.packageName)
+                        val updated = TvDataProviders.loadInstalledApps(context, prefs)
+                        rawApps = updated
+                        recomputeWithBlood(apps = updated)
+                    }
                 )
 
                 NavTab.APPS -> AppsTabContent(
@@ -698,7 +737,7 @@ private fun FuturisticBloodTvApp(
                         recomputeWithBlood(watchNext = updatedWn)
                         selectedPick = null
                         if (pick.actionPackage.isNotBlank()) {
-                            TvDataProviders.launchApp(context, prefs, pick.actionPackage)
+                            TvDataProviders.launchTitleOrSearch(context, prefs, pick)
                         }
                     }
                 ) {
@@ -1201,49 +1240,67 @@ private fun HubTabContent(
 @Composable
 private fun DiscoverTabContent(
     homeState: HomeUiState,
+    allApps: List<InstalledApp>,
     theme: LauncherTheme,
     promptDraft: String,
+    selectedMood: String,
+    selectedPlatform: String,
+    liveSearchResults: List<MoviePick>,
+    isSearching: Boolean,
     onPromptChange: (String) -> Unit,
-    onAskGemini: (String) -> Unit,
+    onMoodSelect: (String) -> Unit,
+    onPlatformSelect: (String) -> Unit,
+    onRunSearch: (String) -> Unit,
+    onClearSearch: () -> Unit,
     onLaunchPick: (MoviePick) -> Unit,
-    onOpenSettings: () -> Unit
+    onLaunchApp: (InstalledApp) -> Unit
 ) {
-    val moodPrompts = listOf(
-        "Futuristic sci-fi movies tonight",
-        "Mind-bending thrillers under 2 hours",
-        "Top action anime on Crunchyroll",
-        "Fast 25-minute comedy episodes",
-        "4K HDR visual showcase movies",
-        "Family movie night picks"
-    )
+    val moods = listOf("All", "Sci-Fi", "Thriller", "Anime", "Action", "Comedy", "Drama", "Family")
+    val availablePlatforms = remember(homeState.moviePicks) {
+        listOf("All") + homeState.moviePicks.map { it.platform }.distinct()
+    }
+
+    val q = promptDraft.trim()
+    val matchingApps = remember(q, allApps) {
+        if (q.isBlank()) emptyList()
+        else allApps.filter { it.label.contains(q, ignoreCase = true) || it.packageName.contains(q, ignoreCase = true) }
+    }
+
+    val sourceCatalog = if (q.isNotBlank() && liveSearchResults.isNotEmpty()) liveSearchResults else homeState.moviePicks
+    val filteredCatalog = remember(sourceCatalog, selectedMood, selectedPlatform, q) {
+        sourceCatalog.filter { p ->
+            val moodOk = selectedMood == "All" ||
+                p.genre.contains(selectedMood, ignoreCase = true) ||
+                p.reason.contains(selectedMood, ignoreCase = true) ||
+                (selectedMood == "Thriller" && p.genre.contains("Mystery", ignoreCase = true))
+            val platOk = selectedPlatform == "All" || p.platform.equals(selectedPlatform, ignoreCase = true)
+            val textOk = q.isBlank() || liveSearchResults.isNotEmpty() ||
+                p.title.contains(q, ignoreCase = true) ||
+                p.genre.contains(q, ignoreCase = true) ||
+                p.platform.contains(q, ignoreCase = true)
+            moodOk && platOk && textOk
+        }
+    }
+
+    val movies = filteredCatalog.filter { it.mediaType.equals("MOVIE", ignoreCase = true) }
+    val shows = filteredCatalog.filter { !it.mediaType.equals("MOVIE", ignoreCase = true) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 36.dp, vertical = 12.dp),
+        contentPadding = PaddingValues(start = 44.dp, end = 44.dp, top = 8.dp, bottom = 36.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
+        // Sleek Stock-Future Search & Filter Header
         item {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(20.dp))
                     .background(GlassCard)
-                    .border(1.dp, theme.secondaryGlow.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
-                    .padding(22.dp),
+                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(20.dp))
+                    .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Text(
-                    text = "✦  DISCOVER ACROSS YOUR PLATFORMS",
-                    color = theme.secondaryGlow,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.6.sp
-                )
-                Text(
-                    text = "Pick a mood or filter by genre & platform — instant recommendations from your installed apps.",
-                    color = TextMuted,
-                    fontSize = 14.sp
-                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1252,72 +1309,124 @@ private fun DiscoverTabContent(
                     OutlinedTextField(
                         value = promptDraft,
                         onValueChange = onPromptChange,
-                        placeholder = { Text("Filter by mood, genre, or app (e.g., Sci-Fi, Anime, Max)...") },
+                        placeholder = { Text("Search movies, TV shows, or your apps...") },
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
                     CyberPill(
-                        label = if (homeState.isGeminiLoading) "Finding..." else "Find Picks",
+                        label = if (isSearching) "Searching..." else "⌕  Search",
                         active = true,
                         accent = theme.primaryGlow,
-                        onClick = { onAskGemini(promptDraft) }
+                        onClick = { onRunSearch(promptDraft) }
                     )
+                    if (promptDraft.isNotBlank() || selectedMood != "All" || selectedPlatform != "All") {
+                        CyberPill(
+                            label = "✕  Reset",
+                            active = false,
+                            accent = Color.White.copy(alpha = 0.3f),
+                            onClick = onClearSearch
+                        )
+                    }
                 }
+
+                // Interactive Mood / Genre Filter Chips
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(moodPrompts) { mood ->
+                    items(moods) { mood ->
                         CyberPill(
                             label = mood,
-                            active = false,
-                            accent = theme.secondaryGlow.copy(alpha = 0.7f),
-                            onClick = {
-                                onPromptChange(mood)
-                                onAskGemini(mood)
-                            }
+                            active = selectedMood == mood,
+                            accent = theme.primaryGlow,
+                            onClick = { onMoodSelect(mood) }
+                        )
+                    }
+                }
+
+                // Interactive Installed Platform Filter Chips
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(availablePlatforms) { plat ->
+                        CyberPill(
+                            label = if (plat == "All") "All Platforms" else plat,
+                            active = selectedPlatform == plat,
+                            accent = theme.secondaryGlow,
+                            onClick = { onPlatformSelect(plat) }
                         )
                     }
                 }
             }
         }
 
-        val movies = homeState.moviePicks.filter { it.mediaType.equals("MOVIE", ignoreCase = true) }
-        val shows = homeState.moviePicks.filter { !it.mediaType.equals("MOVIE", ignoreCase = true) }
+        // Matching Installed Apps (when searching)
+        if (matchingApps.isNotEmpty()) {
+            item {
+                SectionTitle(
+                    title = "Matching Apps (${matchingApps.size})",
+                    subtitle = "Installed on your TV",
+                    accent = theme.secondaryGlow
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    items(matchingApps, key = { it.packageName }) { app ->
+                        AppTile(
+                            app = app,
+                            theme = theme,
+                            pinMode = false,
+                            modifier = Modifier.width(156.dp),
+                            onClick = { onLaunchApp(app) }
+                        )
+                    }
+                }
+            }
+        }
 
+        // Movies Rail
         if (movies.isNotEmpty()) {
             item {
                 SectionTitle(
-                    title = "Movies For You",
-                    subtitle = "${movies.size} movies across your installed streaming platforms",
+                    title = if (q.isNotBlank() && liveSearchResults.isNotEmpty()) "Movies matching \"$q\"" else "Movies For You",
+                    subtitle = "${movies.size} movies • $selectedMood • $selectedPlatform",
                     accent = theme.primaryGlow
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     items(movies) { pick ->
-                        MoviePickCard(
-                            pick = pick,
-                            theme = theme,
-                            onClick = { onLaunchPick(pick) }
-                        )
+                        MoviePickCard(pick = pick, theme = theme, onClick = { onLaunchPick(pick) })
                     }
                 }
             }
         }
 
+        // TV Shows & Series Rail
         if (shows.isNotEmpty()) {
             item {
                 SectionTitle(
-                    title = "TV Shows & Series For You",
-                    subtitle = "${shows.size} shows & anime across your installed streaming platforms",
+                    title = if (q.isNotBlank() && liveSearchResults.isNotEmpty()) "TV Shows matching \"$q\"" else "TV Shows & Series For You",
+                    subtitle = "${shows.size} shows & anime • $selectedMood • $selectedPlatform",
                     accent = theme.secondaryGlow
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     items(shows) { pick ->
-                        MoviePickCard(
-                            pick = pick,
-                            theme = theme,
-                            onClick = { onLaunchPick(pick) }
-                        )
+                        MoviePickCard(pick = pick, theme = theme, onClick = { onLaunchPick(pick) })
                     }
+                }
+            }
+        }
+
+        if (movies.isEmpty() && shows.isEmpty() && matchingApps.isEmpty() && !isSearching) {
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(GlassCard)
+                        .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(16.dp))
+                        .padding(24.dp)
+                ) {
+                    Text(
+                        text = "No matches for \"$selectedMood\" on \"$selectedPlatform\". Click Reset or press Search to query live movies & TV shows.",
+                        color = TextMuted,
+                        fontSize = 14.sp
+                    )
                 }
             }
         }
@@ -1473,6 +1582,66 @@ private fun SystemTabContent(
                     )
                     Text("Top App This Week: ${telemetry.topPlatformThisWeek}", color = TextMuted, fontSize = 13.sp)
                 }
+            }
+        }
+
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(GlassCard)
+                    .border(1.dp, theme.secondaryGlow.copy(alpha = 0.25f), RoundedCornerShape(18.dp))
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "DATA SOURCES & TRANSPARENCY",
+                    color = theme.secondaryGlow,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.2.sp
+                )
+                Text(
+                    text = "•  Discover — Movies & Posters: Apple iTunes Search API (itunes.apple.com) + Blood wasm32 local catalog matched to your installed apps",
+                    color = TextBright,
+                    fontSize = 13.sp
+                )
+                Text(
+                    text = "•  Discover — TV Shows & Anime: TVMaze API (api.tvmaze.com) + Blood wasm32 local catalog",
+                    color = TextBright,
+                    fontSize = 13.sp
+                )
+                Text(
+                    text = "•  Continue Watching: On-device Android MediaSessionManager (MediaCaptureService) + TvContract WatchNext + locally launched titles",
+                    color = TextBright,
+                    fontSize = 13.sp
+                )
+                Text(
+                    text = "•  Personal Brief — Weather & Cozy Background: IP geolocation (ipwho.is) + Open-Meteo Forecast API (api.open-meteo.com)",
+                    color = TextBright,
+                    fontSize = 13.sp
+                )
+                Text(
+                    text = "•  Personal Brief — Watch Habits: On-device Android UsageStatsManager (7-day local stats; never leaves your TV)",
+                    color = TextBright,
+                    fontSize = 13.sp
+                )
+                Text(
+                    text = "•  Personal Brief — Account & Calendar: On-device Android AccountManager + CalendarContract.Instances",
+                    color = TextBright,
+                    fontSize = 13.sp
+                )
+                Text(
+                    text = "•  Installed Apps & Search: On-device Android PackageManager (LEANBACK_LAUNCHER + LAUNCHER)",
+                    color = TextBright,
+                    fontSize = 13.sp
+                )
+                Text(
+                    text = "•  Optional AI (when API key is set): Google Gemini API (v1/interactions • gemini-3.5-flash-lite)",
+                    color = TextMuted,
+                    fontSize = 12.sp
+                )
             }
         }
 
