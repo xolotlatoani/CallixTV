@@ -503,6 +503,101 @@ object TvDataProviders {
         finalPair
     }
 
+    private val ratingCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String>>()
+
+    private fun describeContentRating(code: String): String = when (code.uppercase(Locale.US).trim()) {
+        "R" -> "Restricted (17+) • Contains adult material, strong language, intense violence, or mature themes."
+        "NC-17" -> "Adults Only (18+) • Explicit adult content; not suitable for children."
+        "TV-MA" -> "Mature Audiences (17+) • May contain adult content, strong profanity, or graphic violence."
+        "PG-13" -> "Parents Strongly Cautioned (13+) • May include mild profanity, intense action, or suggestive themes."
+        "TV-14" -> "Parents Strongly Cautioned (14+) • May contain suggestive dialogue, strong language, or intense violence."
+        "PG" -> "Parental Guidance Suggested • Mild thematic elements, brief action, or mild language."
+        "TV-PG" -> "Parental Guidance Suggested • May include mild suggestive dialogue or infrequent coarse language."
+        "G", "TV-G" -> "General Audiences • Suitable for all ages; family-friendly with no adult content or profanity."
+        "TV-Y", "TV-Y7" -> "Youth / Family • Designed for children and family viewing."
+        else -> "Standard broadcast rating • Check your streaming app for full regional advisories."
+    }
+
+    /**
+     * Fetches official US Content Rating (e.g. R, PG-13, TV-MA, TV-14) and human-readable
+     * parental advisory details (adult content, language, violence) via TMDB or iTunes fallback.
+     */
+    suspend fun fetchTitleContentRating(
+        title: String,
+        mediaType: String,
+        tmdbApiKey: String = ""
+    ): Pair<String, String> = withContext(Dispatchers.IO) {
+        val key = "${mediaType.lowercase(Locale.US)}:${title.trim().lowercase(Locale.US)}"
+        if (title.isBlank()) return@withContext "" to ""
+        ratingCache[key]?.let { return@withContext it }
+
+        val encoded = Uri.encode(title.trim())
+        var cert = ""
+
+        // 1. TMDB official US certification / content_ratings when configured
+        if (tmdbApiKey.isNotBlank()) {
+            val isMovie = mediaType.equals("MOVIE", ignoreCase = true)
+            cert = runCatching {
+                val searchPath = if (isMovie) "/search/movie?query=$encoded" else "/search/tv?query=$encoded"
+                val id = httpClient.newCall(buildTmdbRequest(searchPath, tmdbApiKey).build()).execute().use { res ->
+                    if (!res.isSuccessful) return@use 0
+                    val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("results") ?: return@use 0
+                    if (arr.length() > 0) arr.getJSONObject(0).optInt("id", 0) else 0
+                }
+                if (id <= 0) return@runCatching ""
+                if (isMovie) {
+                    httpClient.newCall(buildTmdbRequest("/movie/$id/release_dates", tmdbApiKey).build()).execute().use { res ->
+                        if (!res.isSuccessful) return@use ""
+                        val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("results") ?: return@use ""
+                        for (i in 0 until arr.length()) {
+                            val country = arr.getJSONObject(i)
+                            if (country.optString("iso_3166_1").equals("US", true)) {
+                                val dates = country.optJSONArray("release_dates") ?: continue
+                                for (j in 0 until dates.length()) {
+                                    val c = dates.getJSONObject(j).optString("certification", "").trim()
+                                    if (c.isNotBlank()) return@use c
+                                }
+                            }
+                        }
+                        ""
+                    }
+                } else {
+                    httpClient.newCall(buildTmdbRequest("/tv/$id/content_ratings", tmdbApiKey).build()).execute().use { res ->
+                        if (!res.isSuccessful) return@use ""
+                        val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("results") ?: return@use ""
+                        for (i in 0 until arr.length()) {
+                            val country = arr.getJSONObject(i)
+                            if (country.optString("iso_3166_1").equals("US", true)) {
+                                val c = country.optString("rating", "").trim()
+                                if (c.isNotBlank()) return@use c
+                            }
+                        }
+                        ""
+                    }
+                }
+            }.getOrDefault("")
+        }
+
+        // 2. Keyless iTunes Search fallback (returns official US MPAA / TV Parental rating)
+        if (cert.isBlank()) {
+            val mediaParam = if (mediaType.equals("MOVIE", true)) "movie" else "tvShow"
+            cert = runCatching {
+                val req = Request.Builder()
+                    .url("https://itunes.apple.com/search?term=$encoded&media=$mediaParam&limit=1")
+                    .build()
+                httpClient.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) return@use ""
+                    val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("results") ?: return@use ""
+                    if (arr.length() > 0) arr.getJSONObject(0).optString("contentAdvisoryRating", "").trim() else ""
+                }
+            }.getOrDefault("")
+        }
+
+        val result = if (cert.isNotBlank()) cert to describeContentRating(cert) else "NR" to "Rating details not listed for this region."
+        if (cert.isNotBlank()) ratingCache[key] = result
+        result
+    }
+
     suspend fun enrichMoviePicksWithArtwork(picks: List<MoviePick>, tmdbApiKey: String = ""): List<MoviePick> = withContext(Dispatchers.IO) {
         coroutineScope {
             picks.map { pick ->
