@@ -1,19 +1,45 @@
 package com.blood.tvlauncher
 
 import android.graphics.drawable.Drawable
+import androidx.compose.ui.graphics.Color
 import org.json.JSONArray
 import org.json.JSONObject
 
 data class ProfileInfo(
     val name: String,
-    val email: String
+    val email: String,
+    val isGoogleAccount: Boolean = false
+)
+
+data class WeatherInfo(
+    val city: String = "",
+    val tempF: Int = 0,
+    val condition: String = "",
+    val highF: Int = 0,
+    val lowF: Int = 0
+)
+
+data class CalendarEvent(
+    val title: String,
+    val timeLabel: String,
+    val location: String = ""
+)
+
+data class SystemTelemetry(
+    val ramUsedMb: Long = 0,
+    val ramTotalMb: Long = 0,
+    val storageFreeGb: Float = 0f,
+    val storageTotalGb: Float = 0f,
+    val topPlatformThisWeek: String = ""
 )
 
 data class InstalledApp(
     val packageName: String,
     val label: String,
-    val isMedia: Boolean,
-    val launchCount: Long,
+    val category: String = "OTHER",
+    val isMedia: Boolean = false,
+    val isPinned: Boolean = false,
+    val launchCount: Long = 0,
     val banner: Drawable? = null,
     val icon: Drawable? = null
 )
@@ -36,12 +62,35 @@ data class InsightCard(
     val actionPackage: String = ""
 )
 
+data class MoviePick(
+    val title: String,
+    val year: String,
+    val genre: String,
+    val platform: String,
+    val matchPct: Long,
+    val reason: String,
+    val actionPackage: String = ""
+)
+
+data class HeroSpotlight(
+    val badge: String = "BLOOD TV",
+    val title: String = "Welcome",
+    val description: String = "Futuristic Android TV powered by Blood wasm32 and Gemini",
+    val actionLabel: String = "Explore",
+    val actionPackage: String = "",
+    val actionIntentUri: String = "",
+    val posterUri: String = ""
+)
+
 data class HomeUiState(
     val greeting: String = "Welcome",
     val subtitle: String = "Loading...",
     val engineBadge: String = "Blood 0.0.25 (wasm32)",
+    val hero: HeroSpotlight = HeroSpotlight(),
     val insights: List<InsightCard> = emptyList(),
+    val moviePicks: List<MoviePick> = emptyList(),
     val playNext: List<WatchNextItem> = emptyList(),
+    val pinnedApps: List<InstalledApp> = emptyList(),
     val apps: List<InstalledApp> = emptyList(),
     val totalApps: Int = 0,
     val pendingTitles: Int = 0,
@@ -49,13 +98,55 @@ data class HomeUiState(
     val geminiError: String? = null
 )
 
+enum class LauncherTheme(
+    val displayName: String,
+    val bgTop: Color,
+    val bgBottom: Color,
+    val primaryGlow: Color,
+    val secondaryGlow: Color
+) {
+    NEON_CRIMSON(
+        "Neon Crimson",
+        Color(0xFF130816),
+        Color(0xFF05070E),
+        Color(0xFFFF2E63),
+        Color(0xFF00E5FF)
+    ),
+    CYBER_CYAN(
+        "Cyber Cyan",
+        Color(0xFF071626),
+        Color(0xFF04070E),
+        Color(0xFF00E5FF),
+        Color(0xFF7C4DFF)
+    ),
+    QUANTUM_VIOLET(
+        "Quantum Violet",
+        Color(0xFF140B29),
+        Color(0xFF06060F),
+        Color(0xFFA855F7),
+        Color(0xFF22D3EE)
+    ),
+    SOLAR_AMBER(
+        "Solar Amber",
+        Color(0xFF1D1208),
+        Color(0xFF07070C),
+        Color(0xFFFF9F1C),
+        Color(0xFF2EC4B6)
+    )
+}
+
 object LauncherJson {
     fun encodeEngineInput(
         profile: ProfileInfo,
         hour: Int,
+        minute: Int,
+        weather: WeatherInfo,
+        calendar: List<CalendarEvent>,
         apps: List<InstalledApp>,
         watchNext: List<WatchNextItem>,
         geminiCards: List<InsightCard>,
+        moviePicks: List<MoviePick>,
+        categoryFilter: String,
         query: String
     ): String {
         val root = JSONObject()
@@ -65,14 +156,38 @@ object LauncherJson {
                 .put("name", profile.name)
                 .put("email", profile.email)
                 .put("hour", hour.toLong())
+                .put("minute", minute.toLong())
         )
+        root.put(
+            "weather",
+            JSONObject()
+                .put("city", weather.city)
+                .put("temp_f", weather.tempF.toLong())
+                .put("condition", weather.condition)
+                .put("high_f", weather.highF.toLong())
+                .put("low_f", weather.lowF.toLong())
+        )
+
+        val calArr = JSONArray()
+        for (c in calendar) {
+            calArr.put(
+                JSONObject()
+                    .put("title", c.title)
+                    .put("time_label", c.timeLabel)
+                    .put("location", c.location)
+            )
+        }
+        root.put("calendar", calArr)
+
         val appsArr = JSONArray()
         for (a in apps) {
             appsArr.put(
                 JSONObject()
                     .put("package_name", a.packageName)
                     .put("label", a.label)
+                    .put("category", a.category)
                     .put("is_media", a.isMedia)
+                    .put("is_pinned", a.isPinned)
                     .put("launch_count", a.launchCount)
             )
         }
@@ -105,6 +220,22 @@ object LauncherJson {
             )
         }
         root.put("gemini_cards", gArr)
+
+        val pArr = JSONArray()
+        for (m in moviePicks) {
+            pArr.put(
+                JSONObject()
+                    .put("title", m.title)
+                    .put("year", m.year)
+                    .put("genre", m.genre)
+                    .put("platform", m.platform)
+                    .put("match_pct", m.matchPct)
+                    .put("reason", m.reason)
+                    .put("action_package", m.actionPackage)
+            )
+        }
+        root.put("movie_picks", pArr)
+        root.put("category_filter", categoryFilter)
         root.put("query", query)
         return root.toString()
     }
@@ -114,6 +245,22 @@ object LauncherJson {
         appLookup: Map<String, InstalledApp>
     ): HomeUiState {
         val obj = JSONObject(json)
+
+        val heroObj = obj.optJSONObject("hero")
+        val hero = if (heroObj != null) {
+            HeroSpotlight(
+                badge = heroObj.optString("badge", "BLOOD TV"),
+                title = heroObj.optString("title", "Welcome"),
+                description = heroObj.optString("description", ""),
+                actionLabel = heroObj.optString("action_label", "Launch"),
+                actionPackage = heroObj.optString("action_package", ""),
+                actionIntentUri = heroObj.optString("action_intent_uri", ""),
+                posterUri = heroObj.optString("poster_uri", "")
+            )
+        } else {
+            HeroSpotlight()
+        }
+
         val insightsArr = obj.optJSONArray("insights") ?: JSONArray()
         val insights = buildList {
             for (i in 0 until insightsArr.length()) {
@@ -123,6 +270,24 @@ object LauncherJson {
                         tag = item.optString("tag", "INFO"),
                         title = item.optString("title", ""),
                         body = item.optString("body", ""),
+                        actionPackage = item.optString("action_package", "")
+                    )
+                )
+            }
+        }
+
+        val picksArr = obj.optJSONArray("movie_picks") ?: JSONArray()
+        val picks = buildList {
+            for (i in 0 until picksArr.length()) {
+                val item = picksArr.getJSONObject(i)
+                add(
+                    MoviePick(
+                        title = item.optString("title", ""),
+                        year = item.optString("year", ""),
+                        genre = item.optString("genre", ""),
+                        platform = item.optString("platform", ""),
+                        matchPct = item.optLong("match_pct", 90L),
+                        reason = item.optString("reason", ""),
                         actionPackage = item.optString("action_package", "")
                     )
                 )
@@ -148,17 +313,18 @@ object LauncherJson {
             }
         }
 
-        val appsArr = obj.optJSONArray("apps") ?: JSONArray()
-        val rankedApps = buildList {
-            for (i in 0 until appsArr.length()) {
-                val item = appsArr.getJSONObject(i)
+        fun decodeApps(arr: JSONArray): List<InstalledApp> = buildList {
+            for (i in 0 until arr.length()) {
+                val item = arr.getJSONObject(i)
                 val pkg = item.optString("package_name", "")
                 val existing = appLookup[pkg]
                 add(
                     InstalledApp(
                         packageName = pkg,
                         label = item.optString("label", existing?.label ?: pkg),
+                        category = item.optString("category", existing?.category ?: "OTHER"),
                         isMedia = item.optBoolean("is_media", existing?.isMedia ?: false),
+                        isPinned = item.optBoolean("is_pinned", existing?.isPinned ?: false),
                         launchCount = item.optLong("launch_count", existing?.launchCount ?: 0L),
                         banner = existing?.banner,
                         icon = existing?.icon
@@ -167,12 +333,18 @@ object LauncherJson {
             }
         }
 
+        val pinnedApps = decodeApps(obj.optJSONArray("pinned_apps") ?: JSONArray())
+        val rankedApps = decodeApps(obj.optJSONArray("apps") ?: JSONArray())
+
         return HomeUiState(
             greeting = obj.optString("greeting", "Welcome"),
             subtitle = obj.optString("subtitle", ""),
             engineBadge = obj.optString("engine_badge", "Blood 0.0.25 (wasm32)"),
+            hero = hero,
             insights = insights,
+            moviePicks = picks,
             playNext = playNext,
+            pinnedApps = pinnedApps,
             apps = rankedApps,
             totalApps = obj.optInt("total_apps", rankedApps.size),
             pendingTitles = obj.optInt("pending_titles", playNext.size)

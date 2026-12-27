@@ -27,18 +27,28 @@ class BloodWasmEngine(private val context: Context) {
     fun computeHomeState(
         profile: ProfileInfo,
         hour: Int,
+        minute: Int,
+        weather: WeatherInfo,
+        calendar: List<CalendarEvent>,
         apps: List<InstalledApp>,
         watchNext: List<WatchNextItem>,
         geminiCards: List<InsightCard>,
+        moviePicks: List<MoviePick>,
+        categoryFilter: String,
         query: String
     ): HomeUiState {
         val lookup = apps.associateBy { it.packageName }
         val inputJson = LauncherJson.encodeEngineInput(
             profile = profile,
             hour = hour,
+            minute = minute,
+            weather = weather,
+            calendar = calendar,
             apps = apps,
             watchNext = watchNext,
             geminiCards = geminiCards,
+            moviePicks = moviePicks,
+            categoryFilter = categoryFilter,
             query = query
         )
 
@@ -76,7 +86,6 @@ class BloodWasmEngine(private val context: Context) {
             }
         }
 
-        // Safe fallback if WASM asset is missing during early dev
         val fallbackGreeting = when {
             hour < 12 -> "Good morning, ${profile.name}"
             hour < 18 -> "Good afternoon, ${profile.name}"
@@ -84,18 +93,12 @@ class BloodWasmEngine(private val context: Context) {
         }
         return HomeUiState(
             greeting = fallbackGreeting,
-            subtitle = "${profile.email.ifBlank { "Local Profile" }}  |  ${apps.size} apps",
+            subtitle = "${profile.email.ifBlank { "Local Profile" }}  •  ${apps.size} apps",
             engineBadge = "Fallback (WASM unavailable)",
-            insights = geminiCards.ifEmpty {
-                listOf(
-                    InsightCard(
-                        tag = "FOR YOU",
-                        title = "Welcome, ${profile.name}",
-                        body = "Add a Gemini API key in Settings to generate personalized cards."
-                    )
-                )
-            },
+            insights = geminiCards,
+            moviePicks = moviePicks,
             playNext = watchNext,
+            pinnedApps = apps.take(6),
             apps = apps,
             totalApps = apps.size,
             pendingTitles = watchNext.size

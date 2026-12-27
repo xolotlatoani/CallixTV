@@ -10,80 +10,136 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
+data class GeminiHomeBundle(
+    val insights: List<InsightCard>,
+    val moviePicks: List<MoviePick>
+)
+
 class GeminiPersonalizer {
     private val client = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
+        .readTimeout(28, TimeUnit.SECONDS)
         .build()
 
-    suspend fun generatePersonalCards(
+    suspend fun generatePersonalizedFeed(
         apiKey: String,
+        oauthBearerToken: String?,
         profile: ProfileInfo,
         hour: Int,
+        weather: WeatherInfo,
+        calendar: List<CalendarEvent>,
+        usageHistory: List<String>,
         apps: List<InstalledApp>,
-        watchNext: List<WatchNextItem>
-    ): Result<List<InsightCard>> = withContext(Dispatchers.IO) {
-        if (apiKey.isBlank()) {
-            return@withContext Result.failure(IllegalStateException("Gemini API key not configured"))
+        watchNext: List<WatchNextItem>,
+        customPrompt: String? = null
+    ): Result<GeminiHomeBundle> = withContext(Dispatchers.IO) {
+        if (apiKey.isBlank() && oauthBearerToken.isNullOrBlank()) {
+            return@withContext Result.failure(
+                IllegalStateException("Sign in with Google Account OAuth or add a Gemini API key in Settings")
+            )
         }
 
         runCatching {
-            val topApps = apps.take(10).joinToString(", ") { "${it.label} (${it.packageName})" }
-            val pending = if (watchNext.isEmpty()) {
-                "None currently queued"
+            val mediaApps = apps.filter { it.isMedia }.take(12)
+                .joinToString(", ") { "${it.label} [${it.packageName}]" }
+            val pending = if (watchNext.isEmpty()) "None" else {
+                watchNext.take(6).joinToString("; ") { "${it.title} (${it.progressPct}% on ${it.appPackage})" }
+            }
+            val calText = if (calendar.isEmpty()) "No upcoming synced events" else {
+                calendar.take(4).joinToString("; ") { "${it.title} at ${it.timeLabel}" }
+            }
+            val usageText = if (usageHistory.isEmpty()) "No weekly stats yet" else usageHistory.joinToString(", ")
+            val weatherText = if (weather.condition.isBlank()) "Unknown" else {
+                "${weather.city}: ${weather.tempF}F ${weather.condition} (High ${weather.highF}F / Low ${weather.lowF}F)"
+            }
+
+            val userQuestion = if (!customPrompt.isNullOrBlank()) {
+                "\nUSER REQUEST: $customPrompt\nTailor ALL movie_picks directly to this user request across their installed platforms!"
             } else {
-                watchNext.take(6).joinToString("; ") { "${it.title} (${it.progressPct}% watched)" }
+                ""
             }
 
             val prompt = """
-                Active TV Profile: ${profile.name} (${profile.email.ifBlank { "local" }})
+                Logged-in Account: ${profile.name} (${profile.email})
                 Local Hour (24h): $hour
-                Installed Top Apps: $topApps
+                Local Weather: $weatherText
+                Upcoming Synced Calendar Events: $calText
+                Recent 7-Day Platform Watch History: $usageText
                 Pending Play Next Titles: $pending
+                Installed Streaming & Media Platforms: $mediaApps
+                $userQuestion
 
-                Create 3 concise, useful, glanceable 10-foot TV home cards tailored to this user right now.
-                - Card 1: A warm, useful personal brief for this time of day (e.g., evening wind-down, morning quick start, or watch-time tip).
-                - Card 2: A smart recommendation referencing their Play Next queue or installed streaming apps.
-                - Card 3: A practical shortcut or discovery suggestion using one of their installed apps (set action_package to that exact package name if applicable, else empty string).
-                Keep titles under 34 characters and bodies under 95 characters so they read cleanly from a couch.
+                Generate:
+                1. `cards` (3 concise, futuristic TV home brief cards tailored to the user's account, weather, schedule, and watch habits; titles <= 34 chars, bodies <= 92 chars).
+                2. `movie_picks` (5 cross-platform movie or TV show recommendations specifically available on the user's INSTALLED streaming platforms above, inspired by their watch history, Play Next queue, time of day, and weather). For each pick, set `action_package` to the EXACT package name from Installed Streaming & Media Platforms above, and `match_pct` between 85 and 99.
             """.trimIndent()
 
             val schema = JSONObject()
                 .put("type", "object")
                 .put(
                     "properties",
-                    JSONObject().put(
-                        "cards",
-                        JSONObject()
-                            .put("type", "array")
-                            .put("minItems", 1)
-                            .put("maxItems", 4)
-                            .put(
-                                "items",
-                                JSONObject()
-                                    .put("type", "object")
-                                    .put(
-                                        "properties",
-                                        JSONObject()
-                                            .put("tag", JSONObject().put("type", "string"))
-                                            .put("title", JSONObject().put("type", "string"))
-                                            .put("body", JSONObject().put("type", "string"))
-                                            .put("action_package", JSONObject().put("type", "string"))
-                                    )
-                                    .put(
-                                        "required",
-                                        JSONArray().put("tag").put("title").put("body").put("action_package")
-                                    )
-                            )
-                    )
+                    JSONObject()
+                        .put(
+                            "cards",
+                            JSONObject()
+                                .put("type", "array")
+                                .put("minItems", 1)
+                                .put("maxItems", 4)
+                                .put(
+                                    "items",
+                                    JSONObject()
+                                        .put("type", "object")
+                                        .put(
+                                            "properties",
+                                            JSONObject()
+                                                .put("tag", JSONObject().put("type", "string"))
+                                                .put("title", JSONObject().put("type", "string"))
+                                                .put("body", JSONObject().put("type", "string"))
+                                                .put("action_package", JSONObject().put("type", "string"))
+                                        )
+                                        .put(
+                                            "required",
+                                            JSONArray().put("tag").put("title").put("body").put("action_package")
+                                        )
+                                )
+                        )
+                        .put(
+                            "movie_picks",
+                            JSONObject()
+                                .put("type", "array")
+                                .put("minItems", 2)
+                                .put("maxItems", 6)
+                                .put(
+                                    "items",
+                                    JSONObject()
+                                        .put("type", "object")
+                                        .put(
+                                            "properties",
+                                            JSONObject()
+                                                .put("title", JSONObject().put("type", "string"))
+                                                .put("year", JSONObject().put("type", "string"))
+                                                .put("genre", JSONObject().put("type", "string"))
+                                                .put("platform", JSONObject().put("type", "string"))
+                                                .put("match_pct", JSONObject().put("type", "integer"))
+                                                .put("reason", JSONObject().put("type", "string"))
+                                                .put("action_package", JSONObject().put("type", "string"))
+                                        )
+                                        .put(
+                                            "required",
+                                            JSONArray()
+                                                .put("title").put("year").put("genre")
+                                                .put("platform").put("match_pct").put("reason").put("action_package")
+                                        )
+                                )
+                        )
                 )
-                .put("required", JSONArray().put("cards"))
+                .put("required", JSONArray().put("cards").put("movie_picks"))
 
             val payload = JSONObject()
                 .put("model", "gemini-3.5-flash-lite")
                 .put(
                     "system_instruction",
-                    "You personalize an Android TV home screen. Return strictly valid JSON matching the schema."
+                    "You are a futuristic AI Android TV concierge. Return strictly valid JSON matching the schema."
                 )
                 .put("input", prompt)
                 .put("store", false)
@@ -95,25 +151,30 @@ class GeminiPersonalizer {
                         .put("schema", schema)
                 )
 
-            val request = Request.Builder()
+            val reqBuilder = Request.Builder()
                 .url("https://generativelanguage.googleapis.com/v1/interactions")
-                .addHeader("x-goog-api-key", apiKey.trim())
                 .addHeader("Content-Type", "application/json")
                 .post(payload.toString().toRequestBody("application/json".toMediaType()))
-                .build()
 
-            client.newCall(request).execute().use { response ->
+            if (apiKey.isNotBlank()) {
+                reqBuilder.addHeader("x-goog-api-key", apiKey.trim())
+            } else if (!oauthBearerToken.isNullOrBlank()) {
+                reqBuilder.addHeader("Authorization", "Bearer $oauthBearerToken")
+            }
+
+            client.newCall(reqBuilder.build()).execute().use { response ->
                 val bodyStr = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    throw IllegalStateException("Gemini API ${response.code}: ${bodyStr.take(180)}")
+                    throw IllegalStateException("Gemini API ${response.code}: ${bodyStr.take(160)}")
                 }
                 val root = JSONObject(bodyStr)
                 val outputText = extractOutputText(root)
                 val parsed = JSONObject(outputText)
-                val arr = parsed.getJSONArray("cards")
-                buildList {
-                    for (i in 0 until arr.length()) {
-                        val c = arr.getJSONObject(i)
+
+                val cardsArr = parsed.optJSONArray("cards") ?: JSONArray()
+                val cards = buildList {
+                    for (i in 0 until cardsArr.length()) {
+                        val c = cardsArr.getJSONObject(i)
                         add(
                             InsightCard(
                                 tag = c.optString("tag", "GEMINI").uppercase(),
@@ -124,6 +185,25 @@ class GeminiPersonalizer {
                         )
                     }
                 }
+
+                val picksArr = parsed.optJSONArray("movie_picks") ?: JSONArray()
+                val picks = buildList {
+                    for (i in 0 until picksArr.length()) {
+                        val p = picksArr.getJSONObject(i)
+                        add(
+                            MoviePick(
+                                title = p.optString("title", ""),
+                                year = p.optString("year", ""),
+                                genre = p.optString("genre", ""),
+                                platform = p.optString("platform", ""),
+                                matchPct = p.optLong("match_pct", 94L).coerceIn(70L, 99L),
+                                reason = p.optString("reason", ""),
+                                actionPackage = p.optString("action_package", "")
+                            )
+                        )
+                    }
+                }
+                GeminiHomeBundle(insights = cards, moviePicks = picks)
             }
         }
     }
@@ -142,8 +222,6 @@ class GeminiPersonalizer {
             }
         }
         if (sb.isNotEmpty()) return sb.toString().trim()
-
-        // Fallback if outputs array is present
         val outputs = interaction.optJSONArray("outputs") ?: JSONArray()
         for (i in 0 until outputs.length()) {
             val out = outputs.getJSONObject(i)

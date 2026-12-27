@@ -1,12 +1,27 @@
 package com.blood.tvlauncher
 
 import android.accounts.AccountManager
+import android.app.ActivityManager
+import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Environment
+import android.os.StatFs
+import android.provider.CalendarContract
+import android.provider.Settings
 import android.util.Log
 import androidx.tvprovider.media.tv.TvContractCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 class LauncherPrefs(context: Context) {
     private val prefs = context.getSharedPreferences("blood_tv_prefs", Context.MODE_PRIVATE)
@@ -14,24 +29,41 @@ class LauncherPrefs(context: Context) {
     fun getGeminiApiKey(): String = prefs.getString("gemini_api_key", "") ?: ""
     fun setGeminiApiKey(key: String) = prefs.edit().putString("gemini_api_key", key.trim()).apply()
 
-    fun getActiveProfileEmail(): String = prefs.getString("active_profile_email", "") ?: ""
-    fun setActiveProfileEmail(email: String) = prefs.edit().putString("active_profile_email", email).apply()
-
     fun getCustomProfileName(): String = prefs.getString("custom_profile_name", "Living Room") ?: "Living Room"
     fun setCustomProfileName(name: String) = prefs.edit().putString("custom_profile_name", name.trim()).apply()
 
+    fun getTheme(): LauncherTheme {
+        val raw = prefs.getString("theme_name", LauncherTheme.NEON_CRIMSON.name)
+        return runCatching { LauncherTheme.valueOf(raw ?: "") }.getOrDefault(LauncherTheme.NEON_CRIMSON)
+    }
+
+    fun setTheme(theme: LauncherTheme) = prefs.edit().putString("theme_name", theme.name).apply()
+
+    fun getPinnedPackages(): Set<String> = prefs.getStringSet("pinned_pkgs", emptySet()) ?: emptySet()
+
+    fun togglePinned(pkg: String) {
+        val next = getPinnedPackages().toMutableSet()
+        if (next.contains(pkg)) next.remove(pkg) else next.add(pkg)
+        prefs.edit().putStringSet("pinned_pkgs", next).apply()
+    }
+
     fun getLaunchCount(pkg: String): Long = prefs.getLong("launch_$pkg", 0L)
     fun recordLaunch(pkg: String) {
-        val next = getLaunchCount(pkg) + 1L
-        prefs.edit().putLong("launch_$pkg", next).apply()
+        prefs.edit().putLong("launch_$pkg", getLaunchCount(pkg) + 1L).apply()
     }
 }
 
 object TvDataProviders {
-    private val mediaKeywords = listOf(
-        "youtube", "netflix", "hulu", "disney", "peacock", "crunchyroll",
-        "amazonvideo", "wbd.stream", "spotify", "plex", "kodi", "twitch", "reelgood"
+    private val httpClient = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .build()
+
+    private val streamingKeywords = listOf(
+        "youtube.tv", "youtube.tvunplugged", "netflix", "hulu", "disney", "peacock",
+        "crunchyroll", "amazonvideo", "wbd.stream", "plex", "kodi", "twitch", "reelgood", "tubi", "pluto"
     )
+    private val musicKeywords = listOf("tvmusic", "spotify", "pandora", "tidal", "soundcloud", "music")
 
     fun loadProfiles(context: Context, prefs: LauncherPrefs): List<ProfileInfo> {
         val found = mutableListOf<ProfileInfo>()
@@ -39,20 +71,184 @@ object TvDataProviders {
             val am = AccountManager.get(context)
             val accounts = am.getAccountsByType("com.google")
             for (acct in accounts) {
-                val display = acct.name.substringBefore("@").replaceFirstChar { it.uppercase() }
-                found.add(ProfileInfo(name = display, email = acct.name))
+                val display = acct.name.substringBefore("@")
+                    .replace('.', ' ')
+                    .split(' ')
+                    .joinToString(" ") { part -> part.replaceFirstChar { it.uppercase() } }
+                found.add(ProfileInfo(name = display, email = acct.name, isGoogleAccount = true))
             }
         }.onFailure { err ->
-            Log.w("TvDataProviders", "AccountManager unavailable: ${err.message}")
+            Log.w("TvDataProviders", "AccountManager lookup failed: ${err.message}")
         }
         if (found.isEmpty()) {
-            found.add(ProfileInfo(name = prefs.getCustomProfileName(), email = "tv.local"))
+            found.add(ProfileInfo(name = prefs.getCustomProfileName(), email = "tv.local", isGoogleAccount = false))
         }
         return found
     }
 
+    /**
+     * Attempts to obtain an OAuth bearer token for the already signed-in Google account on the TV
+     * for Gemini/profile context without forcing manual password entry.
+     */
+    suspend fun tryGetGoogleOAuthToken(context: Context, email: String): String? = withContext(Dispatchers.IO) {
+        if (email.isBlank() || email == "tv.local") return@withContext null
+        runCatching {
+            val am = AccountManager.get(context)
+            val acct = am.getAccountsByType("com.google").firstOrNull { it.name.equals(email, ignoreCase = true) }
+                ?: return@withContext null
+            val future = am.getAuthToken(
+                acct,
+                "oauth2:https://www.googleapis.com/auth/generative-language.retriever",
+                null,
+                false,
+                null,
+                null
+            )
+            future.result?.getString(AccountManager.KEY_AUTHTOKEN)
+        }.getOrNull()
+    }
+
+    fun loadTodayCalendarEvents(context: Context, accountEmail: String): List<CalendarEvent> {
+        val events = mutableListOf<CalendarEvent>()
+        val now = Calendar.getInstance()
+        val startMs = now.timeInMillis
+        val endCal = Calendar.getInstance().apply {
+            add(Calendar.HOUR_OF_DAY, 36)
+        }
+        val endMs = endCal.timeInMillis
+
+        runCatching {
+            val builder = CalendarContract.Instances.CONTENT_URI.buildUpon()
+            android.content.ContentUris.appendId(builder, startMs)
+            android.content.ContentUris.appendId(builder, endMs)
+            val projection = arrayOf(
+                CalendarContract.Instances.TITLE,
+                CalendarContract.Instances.BEGIN,
+                CalendarContract.Instances.EVENT_LOCATION,
+                CalendarContract.Instances.CALENDAR_DISPLAY_NAME
+            )
+            val fmt = SimpleDateFormat("EEE h:mm a", Locale.getDefault())
+            context.contentResolver.query(
+                builder.build(),
+                projection,
+                null,
+                null,
+                "${CalendarContract.Instances.BEGIN} ASC"
+            )?.use { cursor ->
+                while (cursor.moveToNext() && events.size < 5) {
+                    val title = cursor.getString(0)?.trim().orEmpty()
+                    if (title.isBlank()) continue
+                    val begin = cursor.getLong(1)
+                    val loc = cursor.getString(2)?.trim().orEmpty()
+                    val calName = cursor.getString(3)?.trim().orEmpty()
+                    events.add(
+                        CalendarEvent(
+                            title = title,
+                            timeLabel = fmt.format(Date(begin)),
+                            location = loc.ifBlank { calName.ifBlank { accountEmail } }
+                        )
+                    )
+                }
+            }
+        }.onFailure { err ->
+            Log.w("TvDataProviders", "Calendar query skipped: ${err.message}")
+        }
+        return events
+    }
+
+    fun loadRecentPlatformUsage(context: Context, apps: List<InstalledApp>): List<String> {
+        val results = mutableListOf<String>()
+        runCatching {
+            val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return emptyList()
+            val end = System.currentTimeMillis()
+            val start = end - TimeUnit.DAYS.toMillis(7)
+            val stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_WEEKLY, start, end)
+            val labelMap = apps.associate { it.packageName to it.label }
+            stats
+                .filter { it.totalTimeInForeground > 60_000L && labelMap.containsKey(it.packageName) }
+                .sortedByDescending { it.totalTimeInForeground }
+                .take(6)
+                .forEach { st ->
+                    val mins = st.totalTimeInForeground / 60_000L
+                    results.add("${labelMap[st.packageName]} (${mins}m this week)")
+                }
+        }.onFailure { err ->
+            Log.w("TvDataProviders", "UsageStats unavailable: ${err.message}")
+        }
+        return results
+    }
+
+    suspend fun fetchWeather(): WeatherInfo = withContext(Dispatchers.IO) {
+        runCatching {
+            val geoReq = Request.Builder().url("https://ipwho.is/").build()
+            val (city, lat, lon) = httpClient.newCall(geoReq).execute().use { res ->
+                val obj = JSONObject(res.body?.string().orEmpty())
+                Triple(
+                    obj.optString("city", "Local"),
+                    obj.optDouble("latitude", Double.NaN),
+                    obj.optDouble("longitude", Double.NaN)
+                )
+            }
+            if (lat.isNaN() || lon.isNaN()) return@withContext WeatherInfo()
+
+            val wxUrl = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
+                "&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min" +
+                "&temperature_unit=fahrenheit&timezone=auto&forecast_days=1"
+            val wxReq = Request.Builder().url(wxUrl).build()
+            httpClient.newCall(wxReq).execute().use { res ->
+                val root = JSONObject(res.body?.string().orEmpty())
+                val cur = root.getJSONObject("current")
+                val daily = root.getJSONObject("daily")
+                val temp = cur.optDouble("temperature_2m", 0.0).toInt()
+                val code = cur.optInt("weather_code", 0)
+                val high = daily.getJSONArray("temperature_2m_max").optDouble(0, temp.toDouble()).toInt()
+                val low = daily.getJSONArray("temperature_2m_min").optDouble(0, temp.toDouble()).toInt()
+                WeatherInfo(
+                    city = city,
+                    tempF = temp,
+                    condition = weatherCodeToLabel(code),
+                    highF = high,
+                    lowF = low
+                )
+            }
+        }.getOrDefault(WeatherInfo())
+    }
+
+    private fun weatherCodeToLabel(code: Int): String = when (code) {
+        0 -> "Clear Sky"
+        1, 2 -> "Partly Cloudy"
+        3 -> "Overcast"
+        45, 48 -> "Foggy"
+        51, 53, 55, 61, 63, 65 -> "Rain"
+        71, 73, 75 -> "Snow"
+        80, 81, 82 -> "Showers"
+        95, 96, 99 -> "Thunderstorm"
+        else -> "Mild"
+    }
+
+    fun loadTelemetry(context: Context, topUsage: List<String>): SystemTelemetry {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val mi = ActivityManager.MemoryInfo()
+        am?.getMemoryInfo(mi)
+        val ramTotalMb = mi.totalMem / (1024L * 1024L)
+        val ramUsedMb = (mi.totalMem - mi.availMem) / (1024L * 1024L)
+
+        val stat = StatFs(Environment.getDataDirectory().path)
+        val totalGb = (stat.totalBytes.toDouble() / (1024.0 * 1024.0 * 1024.0)).toFloat()
+        val freeGb = (stat.availableBytes.toDouble() / (1024.0 * 1024.0 * 1024.0)).toFloat()
+
+        return SystemTelemetry(
+            ramUsedMb = ramUsedMb,
+            ramTotalMb = ramTotalMb,
+            storageFreeGb = freeGb,
+            storageTotalGb = totalGb,
+            topPlatformThisWeek = topUsage.firstOrNull() ?: "Ready"
+        )
+    }
+
     fun loadInstalledApps(context: Context, prefs: LauncherPrefs): List<InstalledApp> {
         val pm = context.packageManager
+        val pinnedSet = prefs.getPinnedPackages()
         val seen = LinkedHashMap<String, InstalledApp>()
 
         fun queryCategory(category: String) {
@@ -65,11 +261,19 @@ object TvDataProviders {
                 val banner = runCatching { ri.activityInfo.loadBanner(pm) }.getOrNull()
                     ?: runCatching { pm.getApplicationBanner(pkg) }.getOrNull()
                 val icon = runCatching { ri.loadIcon(pm) }.getOrNull()
-                val isMedia = mediaKeywords.any { pkg.contains(it, ignoreCase = true) }
+                val isMusic = musicKeywords.any { pkg.contains(it, ignoreCase = true) }
+                val isStream = streamingKeywords.any { pkg.contains(it, ignoreCase = true) }
+                val appCat = when {
+                    isMusic -> "MUSIC"
+                    isStream -> "STREAMING"
+                    else -> "SYSTEM"
+                }
                 seen[pkg] = InstalledApp(
                     packageName = pkg,
                     label = label,
-                    isMedia = isMedia,
+                    category = appCat,
+                    isMedia = isStream || isMusic,
+                    isPinned = pinnedSet.contains(pkg),
                     launchCount = prefs.getLaunchCount(pkg),
                     banner = banner,
                     icon = icon
@@ -132,7 +336,6 @@ object TvDataProviders {
         }.onFailure { err ->
             Log.w("TvDataProviders", "WatchNext query failed: ${err.message}")
         }
-
         return items
     }
 
@@ -165,5 +368,17 @@ object TvDataProviders {
             }
         }
         launchApp(context, prefs, item.appPackage)
+    }
+
+    fun openAndroidSettings(context: Context) {
+        runCatching {
+            context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
+    fun openUsageAccessSettings(context: Context) {
+        runCatching {
+            context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
     }
 }
