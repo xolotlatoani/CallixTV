@@ -1,10 +1,13 @@
 package com.blood.tvlauncher
 
 import android.accounts.AccountManager
+import android.annotation.SuppressLint
 import android.app.ActivityManager
 import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
+import android.location.Geocoder
+import android.location.LocationManager
 import android.net.Uri
 import android.os.Environment
 import android.os.StatFs
@@ -24,6 +27,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
 class LauncherPrefs(context: Context) {
@@ -31,6 +35,12 @@ class LauncherPrefs(context: Context) {
 
     fun getGeminiApiKey(): String = prefs.getString("gemini_api_key", "") ?: ""
     fun setGeminiApiKey(key: String) = prefs.edit().putString("gemini_api_key", key.trim()).apply()
+
+    fun getTmdbApiKey(): String = prefs.getString("tmdb_api_key", "") ?: ""
+    fun setTmdbApiKey(key: String) = prefs.edit().putString("tmdb_api_key", key.trim()).apply()
+
+    fun getCityOverride(): String = prefs.getString("city_override", "") ?: ""
+    fun setCityOverride(city: String) = prefs.edit().putString("city_override", city.trim()).apply()
 
     fun getCustomProfileName(): String = prefs.getString("custom_profile_name", "Living Room") ?: "Living Room"
     fun setCustomProfileName(name: String) = prefs.edit().putString("custom_profile_name", name.trim()).apply()
@@ -423,20 +433,116 @@ object TvDataProviders {
         return results
     }
 
-    suspend fun fetchWeather(): WeatherInfo = withContext(Dispatchers.IO) {
+    @SuppressLint("MissingPermission")
+    private fun resolveNativeLocation(context: Context, prefs: LauncherPrefs): Triple<String, Double, Double>? {
+        val geocoder = runCatching { Geocoder(context, Locale.getDefault()) }.getOrNull()
+
+        // 1. User-configured city override via Google's built-in Android Geocoder
+        val customCity = prefs.getCityOverride()
+        if (customCity.isNotBlank() && geocoder != null) {
+            @Suppress("DEPRECATION")
+            val addr = runCatching { geocoder.getFromLocationName(customCity, 1)?.firstOrNull() }.getOrNull()
+            if (addr != null) {
+                val label = addr.locality ?: addr.adminArea ?: customCity
+                return Triple(label, addr.latitude, addr.longitude)
+            }
+        }
+
+        // 2. Native Android LocationManager (network/passive provider via Google Play Services)
         runCatching {
-            val geoReq = Request.Builder().url("https://ipwho.is/").build()
-            val (city, lat, lon) = httpClient.newCall(geoReq).execute().use { res ->
-                val obj = JSONObject(res.body?.string().orEmpty())
-                Triple(
-                    obj.optString("city", "Local"),
-                    obj.optDouble("latitude", Double.NaN),
-                    obj.optDouble("longitude", Double.NaN)
+            val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            val providers = listOf(
+                LocationManager.NETWORK_PROVIDER,
+                LocationManager.PASSIVE_PROVIDER,
+                LocationManager.GPS_PROVIDER
+            )
+            val loc = providers.firstNotNullOfOrNull { p ->
+                runCatching { lm?.getLastKnownLocation(p) }.getOrNull()
+            }
+            if (loc != null) {
+                @Suppress("DEPRECATION")
+                val city = if (geocoder != null) {
+                    runCatching {
+                        geocoder.getFromLocation(loc.latitude, loc.longitude, 1)?.firstOrNull()?.let { a ->
+                            a.locality ?: a.subAdminArea ?: a.adminArea
+                        }
+                    }.getOrNull()
+                } else null
+                return Triple(city ?: "Local", loc.latitude, loc.longitude)
+            }
+        }
+
+        // 3. Fallback: Android TimeZone city geocoded via Google's built-in Android Geocoder (no external IP service!)
+        if (geocoder != null) {
+            val tzCity = TimeZone.getDefault().id.substringAfterLast('/').replace('_', ' ')
+            @Suppress("DEPRECATION")
+            val addr = runCatching { geocoder.getFromLocationName(tzCity, 1)?.firstOrNull() }.getOrNull()
+            if (addr != null) {
+                return Triple(addr.locality ?: tzCity, addr.latitude, addr.longitude)
+            }
+        }
+        return null
+    }
+
+    /**
+     * Fetches weather using native Android Location + Google Geocoder and the official
+     * U.S. National Weather Service API (api.weather.gov / NOAA), falling back to
+     * Open-Meteo only for non-U.S. coordinates. Zero ipwho.is dependency.
+     */
+    suspend fun fetchWeather(context: Context, prefs: LauncherPrefs): WeatherInfo = withContext(Dispatchers.IO) {
+        val loc = resolveNativeLocation(context, prefs) ?: return@withContext WeatherInfo()
+        val (resolvedCity, lat, lon) = loc
+        val latStr = String.format(Locale.US, "%.4f", lat)
+        val lonStr = String.format(Locale.US, "%.4f", lon)
+
+        // Primary: Official U.S. National Weather Service (NOAA api.weather.gov)
+        val nwsResult = runCatching {
+            val pointsReq = Request.Builder()
+                .url("https://api.weather.gov/points/$latStr,$lonStr")
+                .header("User-Agent", "BloodTVLauncher/1.0 (AndroidTV)")
+                .header("Accept", "application/geo+json")
+                .build()
+            val (forecastUrl, nwsCity) = httpClient.newCall(pointsReq).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                val props = JSONObject(res.body?.string().orEmpty()).optJSONObject("properties") ?: return@use null
+                val fUrl = props.optString("forecast", "")
+                val relCity = props.optJSONObject("relativeLocation")
+                    ?.optJSONObject("properties")
+                    ?.optString("city", "")
+                    .orEmpty()
+                if (fUrl.isBlank()) null else (fUrl to relCity.ifBlank { resolvedCity })
+            } ?: return@runCatching null
+
+            val fcReq = Request.Builder()
+                .url(forecastUrl)
+                .header("User-Agent", "BloodTVLauncher/1.0 (AndroidTV)")
+                .header("Accept", "application/geo+json")
+                .build()
+            httpClient.newCall(fcReq).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                val periods = JSONObject(res.body?.string().orEmpty())
+                    .optJSONObject("properties")
+                    ?.optJSONArray("periods") ?: return@use null
+                if (periods.length() == 0) return@use null
+                val cur = periods.getJSONObject(0)
+                val temp = cur.optInt("temperature", 0)
+                val shortFc = cur.optString("shortForecast", "Clear")
+                val nextTemp = if (periods.length() > 1) periods.getJSONObject(1).optInt("temperature", temp) else temp
+                WeatherInfo(
+                    city = nwsCity,
+                    tempF = temp,
+                    condition = shortFc,
+                    highF = maxOf(temp, nextTemp),
+                    lowF = minOf(temp, nextTemp)
                 )
             }
-            if (lat.isNaN() || lon.isNaN()) return@withContext WeatherInfo()
+        }.getOrNull()
 
-            val wxUrl = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
+        if (nwsResult != null) return@withContext nwsResult
+
+        // International fallback: Open-Meteo (for non-U.S. coordinates)
+        runCatching {
+            val wxUrl = "https://api.open-meteo.com/v1/forecast?latitude=$latStr&longitude=$lonStr" +
                 "&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min" +
                 "&temperature_unit=fahrenheit&timezone=auto&forecast_days=1"
             val wxReq = Request.Builder().url(wxUrl).build()
@@ -449,7 +555,7 @@ object TvDataProviders {
                 val high = daily.getJSONArray("temperature_2m_max").optDouble(0, temp.toDouble()).toInt()
                 val low = daily.getJSONArray("temperature_2m_min").optDouble(0, temp.toDouble()).toInt()
                 WeatherInfo(
-                    city = city,
+                    city = resolvedCity,
                     tempF = temp,
                     condition = weatherCodeToLabel(code),
                     highF = high,
@@ -584,12 +690,57 @@ object TvDataProviders {
         return items
     }
 
-    suspend fun searchLiveCatalog(query: String, installedApps: List<InstalledApp>): List<MoviePick> = withContext(Dispatchers.IO) {
+    suspend fun searchLiveCatalog(
+        query: String,
+        installedApps: List<InstalledApp>,
+        tmdbApiKey: String = ""
+    ): List<MoviePick> = withContext(Dispatchers.IO) {
         val q = query.trim()
         if (q.isBlank()) return@withContext emptyList()
         val encoded = Uri.encode(q)
         val ytPkg = installedApps.firstOrNull { it.packageName.contains("youtube.tv") }?.packageName.orEmpty()
         val fallbackPkg = installedApps.firstOrNull { it.isMedia }?.packageName ?: ytPkg
+
+        // Primary when configured: TMDB v3 Multi-Search (Movies, TV Shows & Anime)
+        if (tmdbApiKey.isNotBlank()) {
+            val fromTmdb = runCatching {
+                val url = "https://api.themoviedb.org/3/search/multi?api_key=${Uri.encode(tmdbApiKey.trim())}&query=$encoded&include_adult=false"
+                val req = Request.Builder().url(url).build()
+                httpClient.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) return@use emptyList<MoviePick>()
+                    val results = JSONObject(res.body?.string().orEmpty()).optJSONArray("results") ?: return@use emptyList()
+                    buildList {
+                        for (i in 0 until minOf(results.length(), 14)) {
+                            val item = results.getJSONObject(i)
+                            val mt = item.optString("media_type", "")
+                            if (mt != "movie" && mt != "tv") continue
+                            val title = (if (mt == "movie") item.optString("title") else item.optString("name")).trim()
+                            if (title.isBlank()) continue
+                            val date = if (mt == "movie") item.optString("release_date") else item.optString("first_air_date")
+                            val posterPath = item.optString("backdrop_path", "").ifBlank { item.optString("poster_path", "") }
+                            val poster = if (posterPath.isNotBlank()) "https://image.tmdb.org/t/p/w780$posterPath" else ""
+                            val overview = item.optString("overview", "").trim()
+                            val vote = item.optDouble("vote_average", 7.8)
+                            add(
+                                MoviePick(
+                                    title = title,
+                                    year = date.take(4).ifBlank { if (mt == "movie") "Movie" else "TV" },
+                                    genre = if (mt == "movie") "Movie" else "TV Series",
+                                    mediaType = if (mt == "movie") "MOVIE" else "SERIES",
+                                    platform = "TMDB",
+                                    matchPct = (vote * 10.0).toLong().coerceIn(75L, 99L),
+                                    reason = overview.take(85).ifBlank { "Via TMDB" },
+                                    actionPackage = fallbackPkg,
+                                    posterUrl = poster,
+                                    overview = overview
+                                )
+                            )
+                        }
+                    }
+                }
+            }.getOrDefault(emptyList())
+            if (fromTmdb.isNotEmpty()) return@withContext fromTmdb
+        }
 
         coroutineScope {
             val tvDeferred = async {
