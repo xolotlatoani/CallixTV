@@ -1196,6 +1196,25 @@ private fun FuturisticBloodTvApp(
                         }
 
                         tag.contains("ACCOUNT") -> {
+                            val hasGeminiLinked = remember(configVersion) { prefs.getGeminiApiKey().isNotBlank() }
+                            val hasTmdbLinked = remember(configVersion) { prefs.getTmdbSessionId().isNotBlank() }
+                            val totalWatchMins = usageHistory.sumOf { line ->
+                                Regex("\\((\\d+)m").find(line)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+                            }
+                            val watchLbl = if (totalWatchMins >= 60L) "${totalWatchMins / 60}h" else "${totalWatchMins}m"
+                            val aiInsightCards = homeState.insights.filter { it.tag.contains("AI", ignoreCase = true) }
+                            val aiPicksList = homeState.moviePicks.filter { it.reason.startsWith("✦ AI") }
+                            val topGenres = (if (aiPicksList.isNotEmpty()) aiPicksList else homeState.moviePicks)
+                                .map { it.genre.substringBefore(" /").trim() }
+                                .filter { it.isNotBlank() }
+                                .groupingBy { it }
+                                .eachCount()
+                                .entries
+                                .sortedByDescending { it.value }
+                                .take(3)
+                                .map { it.key }
+
+                            // 1. Profile Identity Header
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1220,42 +1239,105 @@ private fun FuturisticBloodTvApp(
                                     Text(activeProfile.name, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextBright)
                                     Text(activeProfile.email, fontSize = 12.sp, color = TextMuted)
                                 }
-                                HudChip(if (activeProfile.isGoogleAccount) "LINKED" else "LOCAL", if (activeProfile.isGoogleAccount) Color(0xFF4ADE80) else modalAccent)
+                                HudChip(if (activeProfile.isGoogleAccount) "GOOGLE" else "LOCAL", if (activeProfile.isGoogleAccount) Color(0xFF4ADE80) else modalAccent)
                             }
 
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            // 2. Connected Services Status Row
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                HudChip(if (hasGeminiLinked) "✦ GEMINI AI" else "LOCAL AI", if (hasGeminiLinked) Color(0xFFC084FC) else TextMuted)
+                                if (hasTmdbLinked) HudChip("✓ TMDB", theme.secondaryGlow)
+                                if (youtubeVideos.isNotEmpty()) HudChip("✓ YOUTUBE", Color(0xFFFF0033))
+                                if (weather.city.isNotBlank()) HudChip(weather.city, Color(0xFFFFB86C))
+                            }
+
+                            // 3. 4-Column KPI Metrics Strip
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Column(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(GlassCard)
-                                        .padding(12.dp),
+                                        .padding(10.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
-                                    Text("${homeState.totalApps}", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = theme.primaryGlow)
-                                    Text("Apps", fontSize = 11.sp, color = TextMuted)
+                                    Text("${homeState.totalApps}", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = theme.primaryGlow)
+                                    Text("Apps", fontSize = 10.sp, color = TextMuted)
                                 }
                                 Column(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(GlassCard)
-                                        .padding(12.dp),
+                                        .padding(10.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
-                                    Text("${homeState.playNext.size}", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = theme.secondaryGlow)
-                                    Text("Resume", fontSize = 11.sp, color = TextMuted)
+                                    Text(watchLbl, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF4ADE80))
+                                    Text("7d Watch", fontSize = 10.sp, color = TextMuted)
                                 }
                                 Column(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(GlassCard)
-                                        .padding(12.dp),
+                                        .padding(10.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
-                                    Text("${calendarEvents.size}", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF38BDF8))
-                                    Text("Events 36h", fontSize = 11.sp, color = TextMuted)
+                                    Text("${homeState.playNext.size}", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = theme.secondaryGlow)
+                                    Text("Resume", fontSize = 10.sp, color = TextMuted)
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(GlassCard)
+                                        .padding(10.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text("${calendarEvents.size}", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF38BDF8))
+                                    Text("Events", fontSize = 10.sp, color = TextMuted)
+                                }
+                            }
+
+                            // 4. Gemini AI Viewer Intelligence Panel (rich profile insights when Gemini is linked!)
+                            if (hasGeminiLinked) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color(0xFFC084FC).copy(alpha = 0.12f))
+                                        .border(1.dp, Color(0xFFC084FC).copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                        Text("✦ GEMINI VIEWER PROFILE", color = Color(0xFFC084FC), fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
+                                        Text("${aiPicksList.size} AI picks active", color = TextMuted, fontSize = 10.sp)
+                                    }
+                                    if (topGenres.isNotEmpty()) {
+                                        Text("Taste Affinity: ${topGenres.joinToString(" • ")}", color = TextBright, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                    if (telemetry.topPlatformThisWeek.isNotBlank()) {
+                                        Text("Primary Platform: ${telemetry.topPlatformThisWeek}", color = Color(0xFFCBD5E1), fontSize = 12.sp)
+                                    }
+                                    aiInsightCards.firstOrNull()?.let { aiCard ->
+                                        Text("${aiCard.title}: ${aiCard.body}", color = Color(0xFFE2E8F0), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            } else if (telemetry.topPlatformThisWeek.isNotBlank()) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(GlassCard)
+                                        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text("VIEWING SUMMARY", color = theme.secondaryGlow, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                                    Text("Top Platform: ${telemetry.topPlatformThisWeek}", color = TextBright, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    if (topGenres.isNotEmpty()) {
+                                        Text("Matched Genres: ${topGenres.joinToString(" • ")}", color = TextMuted, fontSize = 11.sp)
+                                    }
                                 }
                             }
                         }
