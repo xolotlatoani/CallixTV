@@ -4,6 +4,16 @@ A cozy-futuristic, ad-free, personalized **Android TV Home Launcher** built with
 
 Because the Blood engine compiles to portable 32-bit `wasm32` and runs inside the pure-JVM **Chicory** WebAssembly runtime, a **single universal APK** (`com.callixtv.launcher`) runs natively on both **32-bit (`armeabi-v7a`)** Android TVs and **64-bit (`arm64-v8a`)** Android TVs.
 
+## Screenshots
+
+| **For You — Rotating AI Hero Carousel & Smart-Ordered Apps** | **Discover — `✦ AI Recommendations`, Mood & Platform Filters** |
+| :---: | :---: |
+| ![CallixTV Home Hero Carousel](docs/screenshots/home-hero.png) | ![CallixTV Discover AI Recommendations](docs/screenshots/discover.png) |
+
+| **Full-Bleed Cinematic Title Modal — Ratings, Synopsis & Trailer** | **Apps — Clean Ad-Free Grid & Pin Favorites** |
+| :---: | :---: |
+| ![CallixTV Full-Bleed Cinematic Title Modal](docs/screenshots/title-modal.png) | ![CallixTV Apps Grid](docs/screenshots/apps.png) |
+
 ## Tech Stack
 
 - **Programming Languages:** **Kotlin** (Android TV UI, services, networking, OAuth, local HTTP setup server) + **Blood `v0.0.25`** (32-bit `wasm32-wasi` ranking & personalization core)
