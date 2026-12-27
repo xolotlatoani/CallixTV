@@ -2134,8 +2134,17 @@ private fun DiscoverTabContent(
         }
     }
 
-    val movies = filteredCatalog.filter { it.mediaType.equals("MOVIE", ignoreCase = true) }
-    val shows = filteredCatalog.filter { !it.mediaType.equals("MOVIE", ignoreCase = true) }
+    val aiTagged = filteredCatalog.filter { it.reason.startsWith("✦ AI") }
+    val aiRecommendations = if (aiTagged.isNotEmpty()) {
+        aiTagged
+    } else {
+        filteredCatalog.sortedByDescending { it.matchPct }.take(8)
+    }
+    val aiTitles = remember(aiTagged) { aiTagged.map { it.title.lowercase(Locale.US) }.toSet() }
+    val movies = filteredCatalog.filter { it.mediaType.equals("MOVIE", ignoreCase = true) && !aiTitles.contains(it.title.lowercase(Locale.US)) }
+        .ifEmpty { filteredCatalog.filter { it.mediaType.equals("MOVIE", ignoreCase = true) } }
+    val shows = filteredCatalog.filter { !it.mediaType.equals("MOVIE", ignoreCase = true) && !aiTitles.contains(it.title.lowercase(Locale.US)) }
+        .ifEmpty { filteredCatalog.filter { !it.mediaType.equals("MOVIE", ignoreCase = true) } }
     var showSearchDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
@@ -2241,7 +2250,33 @@ private fun DiscoverTabContent(
             }
         }
 
-        // Movies Rail
+        // 1. AI Recommendations Rail FIRST (Gemini AI when configured, smart ranked fallback otherwise)
+        if (aiRecommendations.isNotEmpty()) {
+            item {
+                Box(modifier = Modifier.padding(horizontal = 44.dp)) {
+                    SectionTitle(
+                        title = "✦ AI Recommendations",
+                        subtitle = if (aiTagged.isNotEmpty()) {
+                            "${aiTagged.size} Gemini AI picks tailored to your watch habits & $selectedMood mood"
+                        } else {
+                            "${aiRecommendations.size} top-matched smart picks • Connect Gemini via Phone QR for live AI curation"
+                        },
+                        accent = Color(0xFFC084FC)
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 44.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    items(aiRecommendations) { pick ->
+                        MoviePickCard(pick = pick, theme = theme, onClick = { onLaunchPick(pick) })
+                    }
+                }
+            }
+        }
+
+        // 2. Movies Rail
         if (movies.isNotEmpty()) {
             item {
                 Box(modifier = Modifier.padding(horizontal = 44.dp)) {
