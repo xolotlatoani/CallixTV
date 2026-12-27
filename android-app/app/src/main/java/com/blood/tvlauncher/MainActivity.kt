@@ -206,6 +206,7 @@ private fun FuturisticBloodTvApp(
     var rawWatchNext by remember { mutableStateOf<List<WatchNextItem>>(emptyList()) }
     var geminiCards by remember { mutableStateOf<List<InsightCard>>(emptyList()) }
     var geminiMoviePicks by remember { mutableStateOf<List<MoviePick>>(emptyList()) }
+    var geminiPersona by remember { mutableStateOf(GeminiViewerPersona()) }
     var appCategory by remember { mutableStateOf("ALL") }
     var pinMode by remember { mutableStateOf(false) }
     var clockText by remember { mutableStateOf("") }
@@ -317,8 +318,8 @@ private fun FuturisticBloodTvApp(
                 isGeminiLoading = loading,
                 geminiError = err
             )
-            // Enrich Top Picks with real HD movie/show thumbnails & synopses asynchronously
-            val enriched = TvDataProviders.enrichMoviePicksWithArtwork(personalizedPicks)
+            // Enrich Top Picks with real HD movie/show thumbnails & synopses asynchronously (uses TMDB when set!)
+            val enriched = TvDataProviders.enrichMoviePicksWithArtwork(personalizedPicks, prefs.getTmdbApiKey())
             homeState = homeState.copy(moviePicks = enriched)
         }
     }
@@ -390,6 +391,7 @@ private fun FuturisticBloodTvApp(
                 val aiTaggedCards = bundle.insights.map { it.copy(tag = "✦ AI • ${it.tag}") }
                 val mergedInsights = localCards + aiTaggedCards
                 val mergedPicks = (bundle.moviePicks + geminiMoviePicks).distinctBy { it.title.lowercase(Locale.US) }
+                geminiPersona = bundle.persona
                 geminiCards = mergedInsights
                 geminiMoviePicks = mergedPicks
                 recomputeWithBlood(apps, watchNext, wx, cal, mergedInsights, mergedPicks, loading = false, err = null)
@@ -576,7 +578,15 @@ private fun FuturisticBloodTvApp(
             // Active Tab Content
             when (activeTab) {
                 NavTab.HUB -> HubTabContent(
-                    homeState = homeState,
+                    homeState = homeState.copy(
+                        hero = if (geminiPersona.heroTitle.isNotBlank()) {
+                            homeState.hero.copy(
+                                title = geminiPersona.heroTitle,
+                                description = geminiPersona.heroSubtitle.ifBlank { geminiPersona.tonightPlan.ifBlank { homeState.hero.description } },
+                                badge = if (geminiPersona.archetype.isNotBlank()) "✦ ${geminiPersona.archetype.uppercase()}" else homeState.hero.badge
+                            )
+                        } else homeState.hero
+                    ),
                     youtubeVideos = youtubeVideos,
                     weather = weather,
                     usageHistory = usageHistory,
@@ -640,14 +650,15 @@ private fun FuturisticBloodTvApp(
                         discoverPageSeed = nextSeed
                         scope.launch {
                             isSearchingLive = true
-                            val base = TvDataProviders.discoverByGenre(mood, nextSeed, rawApps, prefs.getTmdbApiKey())
+                            val baseRaw = TvDataProviders.discoverByGenre(mood, nextSeed, rawApps, prefs.getTmdbApiKey())
+                            val base = TvDataProviders.enrichMoviePicksWithArtwork(baseRaw, prefs.getTmdbApiKey())
                             liveSearchResults = base
                             val gKey = prefs.getGeminiApiKey()
                             if (gKey.isNotBlank()) {
                                 gemini.generateDiscoverPicks(gKey, mood, nextSeed, activeProfile, weather, usageHistory, rawApps)
                                     .onSuccess { aiPicks ->
                                         if (aiPicks.isNotEmpty()) {
-                                            val enrichedAi = TvDataProviders.enrichMoviePicksWithArtwork(aiPicks)
+                                            val enrichedAi = TvDataProviders.enrichMoviePicksWithArtwork(aiPicks, prefs.getTmdbApiKey())
                                             liveSearchResults = (enrichedAi + base).distinctBy { "${it.mediaType}:${it.title.lowercase(Locale.US)}" }
                                         }
                                     }
@@ -661,16 +672,18 @@ private fun FuturisticBloodTvApp(
                         scope.launch {
                             isSearchingLive = true
                             if (discoverPrompt.isNotBlank()) {
-                                liveSearchResults = TvDataProviders.searchLiveCatalog(discoverPrompt.trim(), rawApps, prefs.getTmdbApiKey())
+                                val rawRes = TvDataProviders.searchLiveCatalog(discoverPrompt.trim(), rawApps, prefs.getTmdbApiKey())
+                                liveSearchResults = TvDataProviders.enrichMoviePicksWithArtwork(rawRes, prefs.getTmdbApiKey())
                             } else {
-                                val base = TvDataProviders.discoverByGenre(discoverMood, nextSeed, rawApps, prefs.getTmdbApiKey())
+                                val baseRaw = TvDataProviders.discoverByGenre(discoverMood, nextSeed, rawApps, prefs.getTmdbApiKey())
+                                val base = TvDataProviders.enrichMoviePicksWithArtwork(baseRaw, prefs.getTmdbApiKey())
                                 liveSearchResults = base
                                 val gKey = prefs.getGeminiApiKey()
                                 if (gKey.isNotBlank()) {
                                     gemini.generateDiscoverPicks(gKey, discoverMood, nextSeed, activeProfile, weather, usageHistory, rawApps)
                                         .onSuccess { aiPicks ->
                                             if (aiPicks.isNotEmpty()) {
-                                                val enrichedAi = TvDataProviders.enrichMoviePicksWithArtwork(aiPicks)
+                                                val enrichedAi = TvDataProviders.enrichMoviePicksWithArtwork(aiPicks, prefs.getTmdbApiKey())
                                                 liveSearchResults = (enrichedAi + base).distinctBy { "${it.mediaType}:${it.title.lowercase(Locale.US)}" }
                                             }
                                         }
@@ -1310,17 +1323,34 @@ private fun FuturisticBloodTvApp(
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                        Text("✦ GEMINI VIEWER PROFILE", color = Color(0xFFC084FC), fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
+                                        Text(
+                                            text = if (geminiPersona.archetype.isNotBlank()) "✦ ${geminiPersona.archetype.uppercase()}" else "✦ GEMINI VIEWER PROFILE",
+                                            color = Color(0xFFC084FC),
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            letterSpacing = 1.sp
+                                        )
                                         Text("${aiPicksList.size} AI picks active", color = TextMuted, fontSize = 10.sp)
                                     }
+                                    if (geminiPersona.summary.isNotBlank()) {
+                                        Text(geminiPersona.summary, color = TextBright, fontSize = 12.sp, lineHeight = 16.sp)
+                                    }
+                                    if (geminiPersona.tonightPlan.isNotBlank()) {
+                                        Text("Tonight: ${geminiPersona.tonightPlan}", color = Color(0xFFE2E8F0), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                    }
                                     if (topGenres.isNotEmpty()) {
-                                        Text("Taste Affinity: ${topGenres.joinToString(" • ")}", color = TextBright, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        Text("Taste Affinity: ${topGenres.joinToString(" • ")}", color = theme.primaryGlow, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                                     }
-                                    if (telemetry.topPlatformThisWeek.isNotBlank()) {
-                                        Text("Primary Platform: ${telemetry.topPlatformThisWeek}", color = Color(0xFFCBD5E1), fontSize = 12.sp)
+                                    if (usageHistory.isNotEmpty()) {
+                                        Text("Top TV Apps (7d): ${usageHistory.take(3).joinToString(" • ")}", color = Color(0xFFCBD5E1), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
-                                    aiInsightCards.firstOrNull()?.let { aiCard ->
-                                        Text("${aiCard.title}: ${aiCard.body}", color = Color(0xFFE2E8F0), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    if (calendarEvents.isNotEmpty()) {
+                                        Text("Next on Calendar: ${calendarEvents.first().title} (${calendarEvents.first().timeLabel})", color = Color(0xFF38BDF8), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    if (geminiPersona.summary.isBlank()) {
+                                        aiInsightCards.firstOrNull()?.let { aiCard ->
+                                            Text("${aiCard.title}: ${aiCard.body}", color = Color(0xFFE2E8F0), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        }
                                     }
                                 }
                             } else if (telemetry.topPlatformThisWeek.isNotBlank()) {
@@ -1477,7 +1507,7 @@ private fun FuturisticBloodTvApp(
         var resolvedOverview by remember(pick.title) { mutableStateOf(pick.overview) }
         LaunchedEffect(pick.title) {
             if (resolvedPoster.isBlank() || resolvedOverview.isBlank()) {
-                val (fetchedArt, fetchedDesc) = TvDataProviders.fetchMediaArtworkAndInfo(pick.title)
+                val (fetchedArt, fetchedDesc) = TvDataProviders.fetchMediaArtworkAndInfo(pick.title, prefs.getTmdbApiKey())
                 if (resolvedPoster.isBlank() && fetchedArt.isNotBlank()) resolvedPoster = fetchedArt
                 if (resolvedOverview.isBlank() && fetchedDesc.isNotBlank()) resolvedOverview = fetchedDesc
             }
@@ -2817,7 +2847,7 @@ private fun SystemTabContent(
         item {
             SectionTitle(
                 title = "Data Sources & Transparency",
-                subtitle = "Click any source for full details on what's collected, what stays local & how to control it",
+                subtitle = "Click any source to see what it reads locally, what stays on your TV & how to control it",
                 accent = theme.secondaryGlow
             )
             Spacer(modifier = Modifier.height(12.dp))
@@ -2900,7 +2930,7 @@ private fun SystemTabContent(
                             .padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
-                        Text("WHAT DATA IS COLLECTED", color = theme.primaryGlow, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
+                        Text("WHAT THIS FEATURE READS (ZERO CLOUD COLLECTION)", color = theme.primaryGlow, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
                         Text(src.collected, color = TextBright, fontSize = 12.sp, lineHeight = 17.sp)
                     }
 
@@ -3546,12 +3576,12 @@ private fun CozyWeatherBackground(
     val isNight = hour < 6 || hour >= 19
     val isGoldenHour = hour in 16..18 || hour in 6..8
 
-    // Rotate cozy weather scene variation on launch and every 2 minutes so it always feels fresh
-    var sceneVariant by remember { mutableIntStateOf((System.currentTimeMillis() / 120_000L % 3L).toInt()) }
+    // Rotate cozy weather scene variation on launch and every 45 seconds so the atmosphere evolves gently
+    var sceneVariant by remember { mutableIntStateOf((System.currentTimeMillis() / 45_000L % 4L).toInt()) }
     LaunchedEffect(Unit) {
         while (true) {
-            delay(120_000L)
-            sceneVariant = (sceneVariant + 1) % 3
+            delay(45_000L)
+            sceneVariant = (sceneVariant + 1) % 4
         }
     }
 
@@ -3575,48 +3605,61 @@ private fun CozyWeatherBackground(
         label = "hearthBreathe"
     )
 
-    val (skyTop, skyMid, skyBottom, warmGlow) = when {
+    val (rawSkyTop, rawSkyMid, rawSkyBottom, rawWarmGlow) = when {
         cond.contains("fog") -> when (sceneVariant) {
             0 -> listOf(Color(0xFF151B28), Color(0xFF1F2633), Color(0xFF121016), Color(0xFFFFB26B)) // Misty Cabin Hearth
             1 -> listOf(Color(0xFF111D24), Color(0xFF1A2930), Color(0xFF0E1316), Color(0xFFFF9E64)) // Twilight Pine Fog
-            else -> listOf(Color(0xFF1A1624), Color(0xFF24202E), Color(0xFF120F16), Color(0xFFFFC478)) // Warm Lantern Mist
+            2 -> listOf(Color(0xFF1A1624), Color(0xFF24202E), Color(0xFF120F16), Color(0xFFFFC478)) // Warm Lantern Mist
+            else -> listOf(Color(0xFF141822), Color(0xFF232533), Color(0xFF110E14), Color(0xFFFF8F5A)) // Ember Mist Loft
         }
         cond.contains("rain") || cond.contains("shower") || cond.contains("thunder") -> when (sceneVariant) {
             0 -> listOf(Color(0xFF0C1524), Color(0xFF142136), Color(0xFF0D0F18), Color(0xFFFFA952)) // Rainy Loft Window
             1 -> listOf(Color(0xFF0B1920), Color(0xFF12262E), Color(0xFF0C1116), Color(0xFFFF9650)) // Midnight Storm Hearth
-            else -> listOf(Color(0xFF141224), Color(0xFF1D1B32), Color(0xFF0D0C14), Color(0xFFFFB86C)) // Amber Cafe Rain
+            2 -> listOf(Color(0xFF141224), Color(0xFF1D1B32), Color(0xFF0D0C14), Color(0xFFFFB86C)) // Amber Cafe Rain
+            else -> listOf(Color(0xFF0D1420), Color(0xFF182438), Color(0xFF121018), Color(0xFFFFC982)) // Candlelit Drizzle
         }
         cond.contains("snow") -> when (sceneVariant) {
             0 -> listOf(Color(0xFF101B2E), Color(0xFF1C2C45), Color(0xFF111522), Color(0xFFFFC078)) // Snowy Chalet
             1 -> listOf(Color(0xFF0E1826), Color(0xFF16273B), Color(0xFF141118), Color(0xFFFF9D5C)) // Winter Fireplace
-            else -> listOf(Color(0xFF0C1E28), Color(0xFF142D38), Color(0xFF0D141C), Color(0xFF7CE8D8)) // Arctic Cozy Aurora
+            2 -> listOf(Color(0xFF0C1E28), Color(0xFF142D38), Color(0xFF0D141C), Color(0xFF7CE8D8)) // Arctic Cozy Aurora
+            else -> listOf(Color(0xFF16192C), Color(0xFF21263D), Color(0xFF121118), Color(0xFFFFB46E)) // Frost & Cedar Glow
         }
         cond.contains("cloud") || cond.contains("overcast") -> when (sceneVariant) {
             0 -> listOf(if (isNight) Color(0xFF101522) else Color(0xFF182235), Color(0xFF1B2333), Color(0xFF0E1018), Color(0xFFFFB870))
             1 -> listOf(Color(0xFF151926), Color(0xFF212432), Color(0xFF110F14), Color(0xFFFF9B6A))
-            else -> listOf(Color(0xFF111C24), Color(0xFF1B2830), Color(0xFF0E1115), Color(0xFFFFC680))
+            2 -> listOf(Color(0xFF111C24), Color(0xFF1B2830), Color(0xFF0E1115), Color(0xFFFFC680))
+            else -> listOf(Color(0xFF191624), Color(0xFF262030), Color(0xFF120F16), Color(0xFFFFA560))
         }
         isGoldenHour -> when (sceneVariant) {
             0 -> listOf(Color(0xFF1A1626), Color(0xFF2B1E2A), Color(0xFF100E16), Color(0xFFFF9E5E))
             1 -> listOf(Color(0xFF1F1622), Color(0xFF312126), Color(0xFF120E14), Color(0xFFFFB36B))
-            else -> listOf(Color(0xFF16192A), Color(0xFF282030), Color(0xFF100F18), Color(0xFFFF8E53))
+            2 -> listOf(Color(0xFF16192A), Color(0xFF282030), Color(0xFF100F18), Color(0xFFFF8E53))
+            else -> listOf(Color(0xFF211722), Color(0xFF342228), Color(0xFF130E14), Color(0xFFFFC074))
         }
         isNight -> when (sceneVariant) {
             0 -> listOf(Color(0xFF090D1A), Color(0xFF11192E), Color(0xFF0A0B12), Color(0xFFFFB067))
             1 -> listOf(Color(0xFF0C0A1C), Color(0xFF16132E), Color(0xFF0B0A12), Color(0xFFFF9C64))
-            else -> listOf(Color(0xFF08121B), Color(0xFF10202E), Color(0xFF090D12), Color(0xFFFFBE76))
+            2 -> listOf(Color(0xFF08121B), Color(0xFF10202E), Color(0xFF090D12), Color(0xFFFFBE76))
+            else -> listOf(Color(0xFF100C1A), Color(0xFF1C1628), Color(0xFF0C0A10), Color(0xFFFFA45C))
         }
         else -> when (sceneVariant) {
             0 -> listOf(Color(0xFF122036), Color(0xFF192840), Color(0xFF0E131D), Color(0xFFFFC178))
             1 -> listOf(Color(0xFF142230), Color(0xFF1C2D3B), Color(0xFF10151C), Color(0xFFFFAB68))
-            else -> listOf(Color(0xFF161E33), Color(0xFF20293E), Color(0xFF0F121A), Color(0xFFFFCC80))
+            2 -> listOf(Color(0xFF161E33), Color(0xFF20293E), Color(0xFF0F121A), Color(0xFFFFCC80))
+            else -> listOf(Color(0xFF121C2E), Color(0xFF1D283A), Color(0xFF101219), Color(0xFFFFB46E))
         }
     }
+
+    val skyTop by androidx.compose.animation.animateColorAsState(rawSkyTop, tween(3500), label = "skyTop")
+    val skyMid by androidx.compose.animation.animateColorAsState(rawSkyMid, tween(3500), label = "skyMid")
+    val skyBottom by androidx.compose.animation.animateColorAsState(rawSkyBottom, tween(3500), label = "skyBottom")
+    val warmGlow by androidx.compose.animation.animateColorAsState(rawWarmGlow, tween(3500), label = "warmGlow")
 
     val hearthX = when (sceneVariant) {
         0 -> 0.16f
         1 -> 0.82f
-        else -> 0.48f
+        2 -> 0.48f
+        else -> 0.28f
     }
 
     Canvas(

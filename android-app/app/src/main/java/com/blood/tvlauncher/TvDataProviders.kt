@@ -331,18 +331,57 @@ object TvDataProviders {
 
     private val posterCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String>>()
 
+    private fun buildTmdbRequest(path: String, tmdbKey: String): Request.Builder {
+        val k = tmdbKey.trim()
+        return if (k.startsWith("eyJ")) {
+            Request.Builder()
+                .url("https://api.themoviedb.org/3$path")
+                .header("Authorization", "Bearer $k")
+        } else {
+            val sep = if (path.contains("?")) "&" else "?"
+            Request.Builder()
+                .url("https://api.themoviedb.org/3$path${sep}api_key=${Uri.encode(k)}")
+        }
+    }
+
     /**
-     * Fetches official HD poster artwork and short synopsis for a movie/show title using
-     * keyless TVMaze + iTunes Search APIs (cached in memory).
+     * Fetches official HD poster artwork and synopsis for a movie/show title.
+     * Pipeline: TMDB multi-search (when configured, supports both v3 & v4 tokens)
+     * -> TVMaze -> iTunes Movies -> iTunes TV Shows. Never caches empty misses.
      */
-    suspend fun fetchMediaArtworkAndInfo(title: String): Pair<String, String> = withContext(Dispatchers.IO) {
+    suspend fun fetchMediaArtworkAndInfo(title: String, tmdbApiKey: String = ""): Pair<String, String> = withContext(Dispatchers.IO) {
         val key = title.trim().lowercase(Locale.US)
         if (key.isBlank()) return@withContext "" to ""
-        posterCache[key]?.let { return@withContext it }
+        posterCache[key]?.let { if (it.first.isNotBlank() && it.second.isNotBlank()) return@withContext it }
 
         val encoded = Uri.encode(title.trim())
 
-        // 1. Try TVMaze (great for series & anime, returns crisp image + summary)
+        // 1. TMDB multi-search when configured (highest coverage & crisp 780px backdrops + full synopsis)
+        if (tmdbApiKey.isNotBlank()) {
+            val fromTmdb = runCatching {
+                val req = buildTmdbRequest("/search/multi?query=$encoded&include_adult=false", tmdbApiKey).build()
+                httpClient.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) return@use null
+                    val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("results") ?: return@use null
+                    for (i in 0 until minOf(arr.length(), 4)) {
+                        val item = arr.getJSONObject(i)
+                        val mt = item.optString("media_type", "")
+                        if (mt != "movie" && mt != "tv") continue
+                        val imgPath = item.optString("backdrop_path", "").ifBlank { item.optString("poster_path", "") }
+                        val img = if (imgPath.isNotBlank()) "https://image.tmdb.org/t/p/w780$imgPath" else ""
+                        val overview = item.optString("overview", "").trim()
+                        if (img.isNotBlank() || overview.isNotBlank()) return@use img to overview
+                    }
+                    null
+                }
+            }.getOrNull()
+            if (fromTmdb != null && fromTmdb.first.isNotBlank() && fromTmdb.second.isNotBlank()) {
+                posterCache[key] = fromTmdb
+                return@withContext fromTmdb
+            }
+        }
+
+        // 2. TVMaze (series & anime)
         val fromTvMaze = runCatching {
             val req = Request.Builder().url("https://api.tvmaze.com/singlesearch/shows?q=$encoded").build()
             httpClient.newCall(req).execute().use { res ->
@@ -351,17 +390,17 @@ object TvDataProviders {
                 val imgObj = obj.optJSONObject("image")
                 val img = imgObj?.optString("original").orEmpty().ifBlank { imgObj?.optString("medium").orEmpty() }
                 val rawSummary = obj.optString("summary", "").replace(Regex("<[^>]*>"), "").trim()
-                if (img.isNotBlank()) img to rawSummary else null
+                if (img.isNotBlank() || rawSummary.isNotBlank()) img to rawSummary else null
             }
         }.getOrNull()
 
-        if (fromTvMaze != null) {
+        if (fromTvMaze != null && fromTvMaze.first.isNotBlank()) {
             posterCache[key] = fromTvMaze
             return@withContext fromTvMaze
         }
 
-        // 2. Fallback to iTunes Search API (official HD movie & TV artwork + description)
-        val fromItunes = runCatching {
+        // 3. iTunes Movies
+        val fromItunesMovie = runCatching {
             val req = Request.Builder()
                 .url("https://itunes.apple.com/search?term=$encoded&media=movie&limit=1")
                 .build()
@@ -372,25 +411,48 @@ object TvDataProviders {
                 val item = arr.getJSONObject(0)
                 val art = item.optString("artworkUrl100", "").replace("100x100bb", "600x600bb")
                 val desc = item.optString("longDescription", item.optString("shortDescription", "")).trim()
-                if (art.isNotBlank()) art to desc else null
+                if (art.isNotBlank() || desc.isNotBlank()) art to desc else null
             }
         }.getOrNull()
 
-        val finalPair = fromItunes ?: ("" to "")
-        posterCache[key] = finalPair
+        if (fromItunesMovie != null && fromItunesMovie.first.isNotBlank()) {
+            posterCache[key] = fromItunesMovie
+            return@withContext fromItunesMovie
+        }
+
+        // 4. iTunes TV Shows fallback (catches shows missing from TVMaze)
+        val fromItunesTv = runCatching {
+            val req = Request.Builder()
+                .url("https://itunes.apple.com/search?term=$encoded&media=tvShow&limit=1")
+                .build()
+            httpClient.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("results") ?: return@use null
+                if (arr.length() == 0) return@use null
+                val item = arr.getJSONObject(0)
+                val art = item.optString("artworkUrl100", "").replace("100x100bb", "600x600bb")
+                val desc = item.optString("longDescription", item.optString("shortDescription", "")).trim()
+                if (art.isNotBlank() || desc.isNotBlank()) art to desc else null
+            }
+        }.getOrNull()
+
+        val finalPair = fromItunesTv ?: fromTvMaze ?: fromItunesMovie ?: ("" to "")
+        if (finalPair.first.isNotBlank() || finalPair.second.isNotBlank()) {
+            posterCache[key] = finalPair
+        }
         finalPair
     }
 
-    suspend fun enrichMoviePicksWithArtwork(picks: List<MoviePick>): List<MoviePick> = withContext(Dispatchers.IO) {
+    suspend fun enrichMoviePicksWithArtwork(picks: List<MoviePick>, tmdbApiKey: String = ""): List<MoviePick> = withContext(Dispatchers.IO) {
         coroutineScope {
             picks.map { pick ->
                 async {
-                    if (pick.posterUrl.isNotBlank()) {
+                    if (pick.posterUrl.isNotBlank() && pick.overview.isNotBlank()) {
                         pick
                     } else {
-                        val (poster, overview) = fetchMediaArtworkAndInfo(pick.title)
+                        val (poster, overview) = fetchMediaArtworkAndInfo(pick.title, tmdbApiKey)
                         pick.copy(
-                            posterUrl = poster,
+                            posterUrl = pick.posterUrl.ifBlank { poster },
                             overview = pick.overview.ifBlank { overview }
                         )
                     }
@@ -830,11 +892,10 @@ object TvDataProviders {
         val ytPkg = installedApps.firstOrNull { it.packageName.contains("youtube.tv") }?.packageName.orEmpty()
         val fallbackPkg = installedApps.firstOrNull { it.isMedia }?.packageName ?: ytPkg
 
-        // Primary when configured: TMDB v3 Multi-Search (Movies, TV Shows & Anime)
+        // Primary when configured: TMDB Multi-Search (supports both v3 API Key & v4 Bearer Token)
         if (tmdbApiKey.isNotBlank()) {
             val fromTmdb = runCatching {
-                val url = "https://api.themoviedb.org/3/search/multi?api_key=${Uri.encode(tmdbApiKey.trim())}&query=$encoded&include_adult=false"
-                val req = Request.Builder().url(url).build()
+                val req = buildTmdbRequest("/search/multi?query=$encoded&include_adult=false", tmdbApiKey).build()
                 httpClient.newCall(req).execute().use { res ->
                     if (!res.isSuccessful) return@use emptyList<MoviePick>()
                     val results = JSONObject(res.body?.string().orEmpty()).optJSONArray("results") ?: return@use emptyList()
@@ -998,8 +1059,8 @@ object TvDataProviders {
                 val mDef = async {
                     runCatching {
                         val gParam = if (movieGenreId.isNotBlank()) "&with_genres=$movieGenreId" else ""
-                        val url = "https://api.themoviedb.org/3/discover/movie?api_key=$tmdbApiKey&sort_by=popularity.desc&page=$page$gParam"
-                        httpClient.newCall(Request.Builder().url(url).build()).execute().use { res ->
+                        val req = buildTmdbRequest("/discover/movie?sort_by=popularity.desc&page=$page$gParam", tmdbApiKey).build()
+                        httpClient.newCall(req).execute().use { res ->
                             if (!res.isSuccessful) return@use emptyList<MoviePick>()
                             val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("results") ?: return@use emptyList()
                             buildList {
@@ -1033,8 +1094,8 @@ object TvDataProviders {
                 val tDef = async {
                     runCatching {
                         val gParam = if (tvGenreId.isNotBlank()) "&with_genres=$tvGenreId" else ""
-                        val url = "https://api.themoviedb.org/3/discover/tv?api_key=$tmdbApiKey&sort_by=popularity.desc&page=$page$gParam"
-                        httpClient.newCall(Request.Builder().url(url).build()).execute().use { res ->
+                        val req = buildTmdbRequest("/discover/tv?sort_by=popularity.desc&page=$page$gParam", tmdbApiKey).build()
+                        httpClient.newCall(req).execute().use { res ->
                             if (!res.isSuccessful) return@use emptyList<MoviePick>()
                             val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("results") ?: return@use emptyList()
                             buildList {

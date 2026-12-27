@@ -17,9 +17,18 @@ import java.util.concurrent.TimeUnit
  * Automatically layers AI-curated Play Next recommendations, Discover mood picks, and
  * Personal Brief insights on top of local TV signals whenever an API key is configured.
  */
+data class GeminiViewerPersona(
+    val archetype: String = "",
+    val summary: String = "",
+    val tonightPlan: String = "",
+    val heroTitle: String = "",
+    val heroSubtitle: String = ""
+)
+
 data class GeminiHomeBundle(
     val insights: List<InsightCard>,
-    val moviePicks: List<MoviePick>
+    val moviePicks: List<MoviePick>,
+    val persona: GeminiViewerPersona = GeminiViewerPersona()
 )
 
 class GeminiPersonalizer {
@@ -79,8 +88,9 @@ class GeminiPersonalizer {
                 $userQuestion
 
                 Generate:
-                1. `cards` (3 concise, futuristic TV home brief cards tailored to the user's account, weather, schedule, and watch habits; titles <= 34 chars, bodies <= 92 chars).
-                2. `movie_picks` (12 diverse, fresh cross-platform movie and TV show recommendations specifically available across the user's INSTALLED streaming platforms above, inspired by their watch history, Continue Watching queue, time of day, and weather). Use Freshness Seed #$varietySeed to pick a DIFFERENT, varied mix every run — blend acclaimed hidden gems, cult favorites, and recent releases instead of repeating the same obvious top 5 titles. Spread recommendations across multiple installed platforms. For each pick, set `action_package` to the EXACT package name from Installed Streaming & Media Platforms above, `media_type` to "MOVIE" or "SERIES", and `match_pct` between 85 and 99.
+                1. `viewer_persona`: An object with `archetype` (a cool 3-5 word viewer persona like "Late-Night Sci-Fi Explorer"), `summary` (2 concise sentences summarizing ${profile.name}'s viewing taste across their Google account & 7-day app habits), `tonight_plan` (1 crisp sentence recommending tonight's watch vibe based on weather & schedule), `hero_title` (punchy <= 30 char futuristic home headline for ${profile.name}), and `hero_subtitle` (<= 85 char personalized subheadline referencing their weather or top app).
+                2. `cards` (4 concise, futuristic TV home brief cards tailored to the user's Google account, weather, schedule, and watch habits; titles <= 34 chars, bodies <= 92 chars).
+                3. `movie_picks` (12 diverse, fresh cross-platform movie and TV show recommendations specifically available across the user's INSTALLED streaming platforms above, inspired by their watch history, Continue Watching queue, time of day, and weather). Use Freshness Seed #$varietySeed to pick a DIFFERENT, varied mix every run — blend acclaimed hidden gems, cult favorites, and recent releases instead of repeating the same obvious top 5 titles. Spread recommendations across multiple installed platforms. For each pick, set `action_package` to the EXACT package name from Installed Streaming & Media Platforms above, `media_type` to "MOVIE" or "SERIES", and `match_pct` between 85 and 99.
             """.trimIndent()
 
             val schema = JSONObject()
@@ -88,6 +98,21 @@ class GeminiPersonalizer {
                 .put(
                     "properties",
                     JSONObject()
+                        .put(
+                            "viewer_persona",
+                            JSONObject()
+                                .put("type", "object")
+                                .put(
+                                    "properties",
+                                    JSONObject()
+                                        .put("archetype", JSONObject().put("type", "string"))
+                                        .put("summary", JSONObject().put("type", "string"))
+                                        .put("tonight_plan", JSONObject().put("type", "string"))
+                                        .put("hero_title", JSONObject().put("type", "string"))
+                                        .put("hero_subtitle", JSONObject().put("type", "string"))
+                                )
+                                .put("required", JSONArray().put("archetype").put("summary").put("tonight_plan").put("hero_title").put("hero_subtitle"))
+                        )
                         .put(
                             "cards",
                             JSONObject()
@@ -143,7 +168,7 @@ class GeminiPersonalizer {
                                 )
                         )
                 )
-                .put("required", JSONArray().put("cards").put("movie_picks"))
+                .put("required", JSONArray().put("viewer_persona").put("cards").put("movie_picks"))
 
             val payload = JSONObject()
                 .put("model", "gemini-3.5-flash-lite")
@@ -215,7 +240,18 @@ class GeminiPersonalizer {
                         )
                     }
                 }
-                GeminiHomeBundle(insights = cards, moviePicks = picks)
+                val personaObj = parsed.optJSONObject("viewer_persona")
+                val persona = if (personaObj != null) {
+                    GeminiViewerPersona(
+                        archetype = personaObj.optString("archetype", ""),
+                        summary = personaObj.optString("summary", ""),
+                        tonightPlan = personaObj.optString("tonight_plan", ""),
+                        heroTitle = personaObj.optString("hero_title", ""),
+                        heroSubtitle = personaObj.optString("hero_subtitle", "")
+                    )
+                } else GeminiViewerPersona()
+
+                GeminiHomeBundle(insights = cards, moviePicks = picks, persona = persona)
             }
         }
     }
