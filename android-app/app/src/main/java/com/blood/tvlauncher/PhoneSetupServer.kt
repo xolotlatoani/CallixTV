@@ -242,7 +242,7 @@ class PhoneSetupServer(
             <html>
             <head>
               <meta name="viewport" content="width=device-width, initial-scale=1" />
-              <title>TV Launcher Phone Setup</title>
+              <title>CallixTV • Phone Setup</title>
               <style>
                 * { box-sizing: border-box; }
                 body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background:#090d16; color:#f1f5f9; margin:0; padding:20px; }
@@ -270,7 +270,7 @@ class PhoneSetupServer(
             <body>
               <div class="wrap">
                 <div class="card">
-                  <h1>TV Launcher • Phone Setup</h1>
+                  <h1>CallixTV • Phone Setup</h1>
                   <p>Connect your accounts from your phone over Wi-Fi. Weather location is detected automatically by your TV.</p>
                   $banner
                 </div>

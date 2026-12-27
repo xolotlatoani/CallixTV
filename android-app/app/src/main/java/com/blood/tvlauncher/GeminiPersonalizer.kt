@@ -10,6 +10,13 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
+/**
+ * Optional background AI personalization client backed by the Google Gemini Interactions API
+ * (`v1/interactions`, `gemini-3.5-flash-lite`) with strict JSON schema output.
+ *
+ * Automatically layers AI-curated Play Next recommendations, Discover mood picks, and
+ * Personal Brief insights on top of local TV signals whenever an API key is configured.
+ */
 data class GeminiHomeBundle(
     val insights: List<InsightCard>,
     val moviePicks: List<MoviePick>

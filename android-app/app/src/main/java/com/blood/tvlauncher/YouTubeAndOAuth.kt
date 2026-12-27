@@ -13,6 +13,12 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
+/**
+ * YouTube Data API v3 OAuth integration and TMDB phone-approval OAuth Watchlist sync.
+ *
+ * Uses the TV's signed-in Google account via [AccountManager] for YouTube feeds and TMDB's
+ * request-token approval flow for phone-based Watchlist authentication.
+ */
 data class YouTubeVideoItem(
     val videoId: String,
     val title: String,

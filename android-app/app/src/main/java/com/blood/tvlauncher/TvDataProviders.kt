@@ -628,7 +628,7 @@ object TvDataProviders {
         val nwsResult = runCatching {
             val pointsReq = Request.Builder()
                 .url("https://api.weather.gov/points/$latStr,$lonStr")
-                .header("User-Agent", "BloodTVLauncher/1.0 (AndroidTV)")
+                .header("User-Agent", "CallixTV/1.0 (AndroidTV)")
                 .header("Accept", "application/geo+json")
                 .build()
             val (forecastUrl, nwsCity) = httpClient.newCall(pointsReq).execute().use { res ->
@@ -644,7 +644,7 @@ object TvDataProviders {
 
             val fcReq = Request.Builder()
                 .url(forecastUrl)
-                .header("User-Agent", "BloodTVLauncher/1.0 (AndroidTV)")
+                .header("User-Agent", "CallixTV/1.0 (AndroidTV)")
                 .header("Accept", "application/geo+json")
                 .build()
             httpClient.newCall(fcReq).execute().use { res ->

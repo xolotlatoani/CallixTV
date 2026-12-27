@@ -25,7 +25,7 @@
         android:allowBackup="true"
         android:banner="@drawable/tv_banner"
         android:icon="@drawable/tv_banner"
-        android:label="Blood TV"
+        android:label="CallixTV"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
 
@@ -51,7 +51,7 @@
         <service
             android:name=".MediaCaptureService"
             android:exported="true"
-            android:label="Blood TV Continue Watching Capture"
+            android:label="CallixTV Continue Watching Capture"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
