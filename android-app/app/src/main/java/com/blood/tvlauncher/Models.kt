@@ -66,6 +66,7 @@ data class MoviePick(
     val title: String,
     val year: String,
     val genre: String,
+    val mediaType: String = "MOVIE",
     val platform: String,
     val matchPct: Long,
     val reason: String,
@@ -237,6 +238,7 @@ object LauncherJson {
                     .put("title", m.title)
                     .put("year", m.year)
                     .put("genre", m.genre)
+                    .put("media_type", m.mediaType)
                     .put("platform", m.platform)
                     .put("match_pct", m.matchPct)
                     .put("reason", m.reason)
@@ -294,6 +296,7 @@ object LauncherJson {
                         title = item.optString("title", ""),
                         year = item.optString("year", ""),
                         genre = item.optString("genre", ""),
+                        mediaType = item.optString("media_type", "MOVIE"),
                         platform = item.optString("platform", ""),
                         matchPct = item.optLong("match_pct", 90L),
                         reason = item.optString("reason", ""),

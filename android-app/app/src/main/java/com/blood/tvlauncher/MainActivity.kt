@@ -181,6 +181,7 @@ private fun FuturisticBloodTvApp(
     var homeState by remember { mutableStateOf(HomeUiState()) }
     var discoverPrompt by remember { mutableStateOf("") }
     var selectedPick by remember { mutableStateOf<MoviePick?>(null) }
+    var selectedInsight by remember { mutableStateOf<InsightCard?>(null) }
     var oauthStatusMsg by remember { mutableStateOf<String?>(null) }
     var showSettings by remember { mutableStateOf(false) }
     var apiKeyDraft by remember { mutableStateOf(prefs.getGeminiApiKey()) }
@@ -225,6 +226,7 @@ private fun FuturisticBloodTvApp(
     BackHandler(enabled = true) {
         when {
             selectedPick != null -> selectedPick = null
+            selectedInsight != null -> selectedInsight = null
             showSettings -> showSettings = false
             activeTab != NavTab.HUB -> activeTab = NavTab.HUB
         }
@@ -347,10 +349,10 @@ private fun FuturisticBloodTvApp(
     LaunchedEffect(activeProfileIdx, appCategory) {
         // 1. Load local TV data immediately so apps, telemetry & hero appear in <200ms
         val loadedApps = withContext(Dispatchers.IO) { TvDataProviders.loadInstalledApps(context, prefs) }
+        // Continue Watching shows ACTUAL movie/show/video titles only (captured via MediaSession, WatchNext, or launched picks)
         val sysWatchNext = withContext(Dispatchers.IO) { TvDataProviders.loadWatchNext(context) }
         val savedWatchNext = prefs.getSavedWatchNext()
-        val recentWatched = withContext(Dispatchers.IO) { TvDataProviders.loadRecentlyWatchedContinueItems(context, loadedApps) }
-        val loadedWatchNext = (sysWatchNext + savedWatchNext + recentWatched).distinctBy { it.title.lowercase(Locale.US) }
+        val loadedWatchNext = (sysWatchNext + savedWatchNext).distinctBy { it.title.lowercase(Locale.US) }
         val loadedCal = withContext(Dispatchers.IO) { TvDataProviders.loadTodayCalendarEvents(context, activeProfile.email) }
         val loadedUsage = withContext(Dispatchers.IO) { TvDataProviders.loadRecentPlatformUsage(context, loadedApps) }
         val loadedTel = withContext(Dispatchers.IO) { TvDataProviders.loadTelemetry(context, loadedUsage) }
@@ -453,7 +455,13 @@ private fun FuturisticBloodTvApp(
                         rawApps = updated
                         recomputeWithBlood(apps = updated)
                     },
-                    onOpenSettings = { showSettings = true }
+                    onInsightClick = { card ->
+                        if (card.actionPackage.isNotBlank()) {
+                            TvDataProviders.launchApp(context, prefs, card.actionPackage)
+                        } else {
+                            selectedInsight = card
+                        }
+                    }
                 )
 
                 NavTab.DISCOVER -> DiscoverTabContent(
@@ -513,6 +521,117 @@ private fun FuturisticBloodTvApp(
                 )
             }
         }
+    }
+
+    // Contextual Modal for Personal Brief Cards (Weather / Watch Habits / Account / Calendar — NEVER Gemini key!)
+    selectedInsight?.let { card ->
+        val tag = card.tag.uppercase(Locale.US)
+        AlertDialog(
+            onDismissRequest = { selectedInsight = null },
+            containerColor = Color(0xFF121622),
+            title = {
+                Column {
+                    Text(tag, color = theme.secondaryGlow, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(card.title, color = TextBright, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    when {
+                        tag.contains("WEATHER") -> {
+                            Text(
+                                text = if (weather.condition.isNotBlank()) {
+                                    "${weather.city}: Currently ${weather.tempF}°F and ${weather.condition}.\nToday's range: High ${weather.highF}°F / Low ${weather.lowF}°F."
+                                } else {
+                                    card.body
+                                },
+                                color = TextBright,
+                                fontSize = 14.sp
+                            )
+                            Text(
+                                text = "Your launcher's cozy background automatically matches this weather in real time.",
+                                color = TextMuted,
+                                fontSize = 12.sp
+                            )
+                        }
+                        tag.contains("HABIT") -> {
+                            Text("Your 7-Day Streaming Breakdown:", color = theme.primaryGlow, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            if (usageHistory.isEmpty()) {
+                                Text("No viewing history recorded yet. Watch your favorite apps to populate weekly insights.", color = TextMuted, fontSize = 13.sp)
+                            } else {
+                                for (entry in usageHistory) {
+                                    Text("•  $entry", color = TextBright, fontSize = 14.sp)
+                                }
+                            }
+                        }
+                        tag.contains("ACCOUNT") -> {
+                            Text("Profile: ${activeProfile.name}", color = TextBright, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Email: ${activeProfile.email}", color = TextMuted, fontSize = 13.sp)
+                            Text("Apps indexed: ${homeState.totalApps}  •  Continue Watching titles: ${homeState.playNext.size}", color = TextMuted, fontSize = 13.sp)
+                            Text("Synced Calendar events (next 36h): ${calendarEvents.size}", color = TextMuted, fontSize = 13.sp)
+                        }
+                        tag.contains("CALENDAR") -> {
+                            if (calendarEvents.isEmpty()) {
+                                Text("No upcoming calendar events in the next 36 hours.", color = TextMuted, fontSize = 13.sp)
+                            } else {
+                                for (ev in calendarEvents) {
+                                    Text("•  ${ev.title} (${ev.timeLabel})", color = TextBright, fontSize = 14.sp)
+                                }
+                            }
+                        }
+                        else -> {
+                            Text(card.body, color = TextBright, fontSize = 14.sp)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                when {
+                    tag.contains("WEATHER") -> {
+                        Button(
+                            colors = ButtonDefaults.buttonColors(containerColor = theme.primaryGlow),
+                            onClick = {
+                                selectedInsight = null
+                                scope.launch {
+                                    val fresh = TvDataProviders.fetchWeather()
+                                    if (fresh.condition.isNotBlank()) {
+                                        weather = fresh
+                                        recomputeWithBlood(wx = fresh)
+                                    }
+                                }
+                            }
+                        ) {
+                            Text("Refresh Weather", color = Color.Black, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    tag.contains("ACCOUNT") -> {
+                        Button(
+                            colors = ButtonDefaults.buttonColors(containerColor = theme.primaryGlow),
+                            onClick = {
+                                selectedInsight = null
+                                launchTvGoogleAccountPicker()
+                            }
+                        ) {
+                            Text("Switch Google Account", color = Color.Black, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    else -> {
+                        Button(
+                            colors = ButtonDefaults.buttonColors(containerColor = theme.primaryGlow),
+                            onClick = { selectedInsight = null }
+                        ) {
+                            Text("Done", color = Color.Black, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { selectedInsight = null }) {
+                    Text("Close", color = TextMuted)
+                }
+            }
+        )
     }
 
     // Cinematic Detail Overlay for any Top Pick (HD poster + synopsis + Watch Now + Add to Play Next)
@@ -848,7 +967,7 @@ private fun HubTabContent(
     onLaunchPick: (MoviePick) -> Unit,
     onLaunchWatchNext: (WatchNextItem) -> Unit,
     onLaunchApp: (InstalledApp) -> Unit,
-    onOpenSettings: () -> Unit
+    onInsightClick: (InsightCard) -> Unit
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -1023,7 +1142,7 @@ private fun HubTabContent(
                         .padding(18.dp)
                 ) {
                     Text(
-                        text = "Watch any title or streaming app to populate Continue Watching.",
+                        text = "Play a video in YouTube / YouTube Music or launch any movie or show below — its exact title, left-off timestamp, and thumbnail will appear here automatically.",
                         color = TextMuted,
                         fontSize = 13.sp
                     )
@@ -1071,14 +1190,7 @@ private fun HubTabContent(
                     InsightCardTile(
                         card = card,
                         theme = theme,
-                        onClick = {
-                            if (card.actionPackage.isNotBlank()) {
-                                val target = homeState.apps.firstOrNull { it.packageName == card.actionPackage }
-                                if (target != null) onLaunchApp(target)
-                            } else {
-                                onOpenSettings()
-                            }
-                        }
+                        onClick = { onInsightClick(card) }
                     )
                 }
             }
@@ -1167,26 +1279,44 @@ private fun DiscoverTabContent(
             }
         }
 
-        item {
-            SectionTitle(
-                title = "Recommended For You",
-                subtitle = homeState.geminiError ?: "Click any card to launch its streaming platform",
-                accent = theme.primaryGlow
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-            val rows = homeState.moviePicks.chunked(3)
-            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                for (row in rows) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        for (pick in row) {
-                            MoviePickCard(
-                                pick = pick,
-                                theme = theme,
-                                modifier = Modifier.weight(1f),
-                                onClick = { onLaunchPick(pick) }
-                            )
-                        }
-                        repeat(3 - row.size) { Spacer(modifier = Modifier.weight(1f)) }
+        val movies = homeState.moviePicks.filter { it.mediaType.equals("MOVIE", ignoreCase = true) }
+        val shows = homeState.moviePicks.filter { !it.mediaType.equals("MOVIE", ignoreCase = true) }
+
+        if (movies.isNotEmpty()) {
+            item {
+                SectionTitle(
+                    title = "Movies For You",
+                    subtitle = "${movies.size} movies across your installed streaming platforms",
+                    accent = theme.primaryGlow
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    items(movies) { pick ->
+                        MoviePickCard(
+                            pick = pick,
+                            theme = theme,
+                            onClick = { onLaunchPick(pick) }
+                        )
+                    }
+                }
+            }
+        }
+
+        if (shows.isNotEmpty()) {
+            item {
+                SectionTitle(
+                    title = "TV Shows & Series For You",
+                    subtitle = "${shows.size} shows & anime across your installed streaming platforms",
+                    accent = theme.secondaryGlow
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    items(shows) { pick ->
+                        MoviePickCard(
+                            pick = pick,
+                            theme = theme,
+                            onClick = { onLaunchPick(pick) }
+                        )
                     }
                 }
             }
