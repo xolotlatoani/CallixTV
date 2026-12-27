@@ -2060,13 +2060,36 @@ private fun HubTabContent(
         contentPadding = PaddingValues(top = 4.dp, bottom = 36.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        // 1. Clean Stock Google TV-Inspired Hero Banner (Spacious & Uncluttered)
+        // 1. Welcome Back Hero Banner with 3 Rotating Instant-Watch Picks
         item {
+            val featuredPicks = remember(homeState.moviePicks) {
+                val withArt = homeState.moviePicks.filter { it.posterUrl.isNotBlank() }
+                (if (withArt.size >= 3) withArt else homeState.moviePicks).take(3)
+            }
+            var heroPickIdx by remember { mutableIntStateOf(0) }
+            LaunchedEffect(featuredPicks.size) {
+                if (featuredPicks.size > 1) {
+                    while (true) {
+                        delay(8_000L)
+                        heroPickIdx = (heroPickIdx + 1) % featuredPicks.size
+                    }
+                }
+            }
+            val safeIdx = if (featuredPicks.isNotEmpty()) heroPickIdx % featuredPicks.size else 0
+            val activePick = featuredPicks.getOrNull(safeIdx)
+            val firstName = profile.name.substringAfterLast(' ').ifBlank { profile.name }
+            val welcomeGreetings = listOf(
+                "Welcome back, $firstName",
+                "Glad you're back, $firstName",
+                "Ready to watch, $firstName"
+            )
+            val welcomeLine = welcomeGreetings[safeIdx % welcomeGreetings.size]
+
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 44.dp)
-                    .height(196.dp)
+                    .height(212.dp)
                     .clip(RoundedCornerShape(20.dp))
                     .background(
                         Brush.horizontalGradient(
@@ -2079,19 +2102,18 @@ private fun HubTabContent(
                     )
                     .border(
                         1.dp,
-                        Color.White.copy(alpha = 0.10f),
+                        Color.White.copy(alpha = 0.12f),
                         RoundedCornerShape(20.dp)
                     )
             ) {
-                val heroPoster = homeState.hero.posterUri.ifBlank {
-                    homeState.moviePicks.firstOrNull { it.posterUrl.isNotBlank() }?.posterUrl.orEmpty()
-                }
+                val heroPoster = activePick?.posterUrl?.ifBlank { homeState.hero.posterUri }
+                    ?: homeState.hero.posterUri
                 if (heroPoster.isNotBlank()) {
                     AsyncImage(
                         model = heroPoster,
-                        contentDescription = homeState.hero.title,
+                        contentDescription = activePick?.title ?: homeState.hero.title,
                         contentScale = ContentScale.Crop,
-                        alpha = 0.32f,
+                        alpha = 0.42f,
                         modifier = Modifier.fillMaxSize()
                     )
                     Box(
@@ -2100,9 +2122,9 @@ private fun HubTabContent(
                             .background(
                                 Brush.horizontalGradient(
                                     colors = listOf(
-                                        Color(0xF00D1018),
-                                        Color(0xCC0D1018),
-                                        Color(0x400D1018)
+                                        Color(0xF20B0E17),
+                                        Color(0xC80B0E17),
+                                        Color(0x400B0E17)
                                     )
                                 )
                             )
@@ -2112,23 +2134,44 @@ private fun HubTabContent(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 28.dp, vertical = 22.dp),
+                        .padding(horizontal = 28.dp, vertical = 20.dp),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
+                    // Top Row: Always-on Welcome Back Greeting + Progress Dots + Telemetry
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "${homeState.greeting}  •  ${homeState.hero.badge}",
-                            color = theme.primaryGlow,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 1.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "$welcomeLine  •  ${homeState.hero.badge}",
+                                color = theme.primaryGlow,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.9.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (featuredPicks.size > 1) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    for (i in featuredPicks.indices) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(if (i == safeIdx) 18.dp else 6.dp)
+                                                .height(5.dp)
+                                                .clip(RoundedCornerShape(3.dp))
+                                                .background(
+                                                    if (i == safeIdx) theme.primaryGlow else Color.White.copy(alpha = 0.28f)
+                                                )
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         val rightMeta = if (calendarEvents.isNotEmpty()) {
                             "Next: ${calendarEvents[0].title} (${calendarEvents[0].timeLabel})"
                         } else {
@@ -2143,43 +2186,61 @@ private fun HubTabContent(
                         )
                     }
 
+                    // Middle: Featured Instant-Watch Pick Headline & Match Details
                     Column {
                         Text(
-                            text = homeState.hero.title,
+                            text = activePick?.title ?: homeState.hero.title,
                             color = TextBright,
-                            fontSize = 28.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontSize = 30.sp,
+                            fontWeight = FontWeight.ExtraBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Spacer(modifier = Modifier.height(4.dp))
+                        val subtitleLine = if (activePick != null) {
+                            "${activePick.platform}  •  ${activePick.matchPct}% Match  •  ${activePick.year} ${activePick.genre}  —  ${activePick.reason}"
+                        } else {
+                            homeState.hero.description
+                        }
                         Text(
-                            text = homeState.hero.description,
+                            text = subtitleLine,
                             color = Color(0xFFCBD5E1),
-                            fontSize = 14.sp,
+                            fontSize = 13.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    // Bottom: Instant Watch + 3 Quick-Switch Rotating Picks + Discover
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         CyberPill(
-                            label = "▶  ${homeState.hero.actionLabel}",
+                            label = if (activePick != null) "▶  Watch Now" else "▶  ${homeState.hero.actionLabel}",
                             active = true,
                             accent = theme.primaryGlow,
-                            onClick = onHeroAction
+                            onClick = {
+                                if (activePick != null) onLaunchPick(activePick) else onHeroAction()
+                            }
                         )
+                        for ((idx, pick) in featuredPicks.withIndex()) {
+                            val shortTitle = if (pick.title.length > 16) pick.title.take(15) + "…" else pick.title
+                            CyberPill(
+                                label = "${idx + 1} · $shortTitle",
+                                active = idx == safeIdx,
+                                accent = theme.secondaryGlow,
+                                onClick = {
+                                    if (idx == safeIdx) onLaunchPick(pick) else heroPickIdx = idx
+                                }
+                            )
+                        }
                         CyberPill(
                             label = "✦  Discover",
                             active = false,
-                            accent = theme.secondaryGlow,
-                            onClick = onOpenDiscover
-                        )
-                        CyberPill(
-                            label = if (homeState.isGeminiLoading) "Syncing..." else "↻  Refresh",
-                            active = false,
                             accent = Color.White.copy(alpha = 0.28f),
-                            onClick = onRefreshGemini
+                            onClick = onOpenDiscover
                         )
                     }
                 }
