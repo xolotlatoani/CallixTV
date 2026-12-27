@@ -288,6 +288,7 @@ private fun FuturisticBloodTvApp(
     }
 
     LaunchedEffect(activeProfileIdx, appCategory) {
+        // 1. Load local TV data immediately so apps, telemetry & hero appear in <200ms
         val loadedApps = withContext(Dispatchers.IO) { TvDataProviders.loadInstalledApps(context, prefs) }
         val sysWatchNext = withContext(Dispatchers.IO) { TvDataProviders.loadWatchNext(context) }
         val savedWatchNext = prefs.getSavedWatchNext()
@@ -295,18 +296,29 @@ private fun FuturisticBloodTvApp(
         val loadedCal = withContext(Dispatchers.IO) { TvDataProviders.loadTodayCalendarEvents(context, activeProfile.email) }
         val loadedUsage = withContext(Dispatchers.IO) { TvDataProviders.loadRecentPlatformUsage(context, loadedApps) }
         val loadedTel = withContext(Dispatchers.IO) { TvDataProviders.loadTelemetry(context, loadedUsage) }
-        val loadedWx = if (weather.condition.isBlank()) TvDataProviders.fetchWeather() else weather
 
         rawApps = loadedApps
         rawWatchNext = loadedWatchNext
         calendarEvents = loadedCal
         usageHistory = loadedUsage
         telemetry = loadedTel
-        weather = loadedWx
 
-        recomputeWithBlood(loadedApps, loadedWatchNext, loadedWx, loadedCal, geminiCards, geminiMoviePicks)
+        recomputeWithBlood(loadedApps, loadedWatchNext, weather, loadedCal, geminiCards, geminiMoviePicks)
+
+        // 2. Fetch live weather asynchronously without blocking UI
+        if (weather.condition.isBlank()) {
+            scope.launch {
+                val loadedWx = TvDataProviders.fetchWeather()
+                if (loadedWx.condition.isNotBlank()) {
+                    weather = loadedWx
+                    recomputeWithBlood(loadedApps, loadedWatchNext, loadedWx, loadedCal, geminiCards, geminiMoviePicks)
+                }
+            }
+        }
+
+        // 3. Kick off Gemini personalization asynchronously
         if (geminiMoviePicks.isEmpty()) {
-            runGeminiPersonalization(null, false, loadedApps, loadedWatchNext, loadedWx, loadedCal, loadedUsage)
+            runGeminiPersonalization(null, false, loadedApps, loadedWatchNext, weather, loadedCal, loadedUsage)
         }
     }
 
