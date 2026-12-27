@@ -1,8 +1,15 @@
 # CallixTV
 
-A cozy-futuristic, ad-free, personalized **Android TV Home Launcher** powered by a **Blood (`v0.0.25`) 32-bit WebAssembly (`wasm32-wasi`) core engine** wrapped in a fast **Kotlin + Jetpack Compose** Android TV host.
+A cozy-futuristic, ad-free, personalized **Android TV Home Launcher** built with **Kotlin** (Jetpack Compose) and powered by a **Blood (`v0.0.25`) 32-bit WebAssembly (`wasm32-wasi`) core engine**.
 
-Because the Blood engine compiles to portable 32-bit `wasm32` and runs inside the pure-JVM **Chicory** WebAssembly runtime, a **single universal APK** runs natively on both **32-bit (`armeabi-v7a`)** Android TVs and **64-bit (`arm64-v8a`)** Android TVs.
+Because the Blood engine compiles to portable 32-bit `wasm32` and runs inside the pure-JVM **Chicory** WebAssembly runtime, a **single universal APK** (`com.callixtv.launcher`) runs natively on both **32-bit (`armeabi-v7a`)** Android TVs and **64-bit (`arm64-v8a`)** Android TVs.
+
+## Tech Stack
+
+- **Programming Languages:** **Kotlin** (Android TV UI, services, networking, OAuth, local HTTP setup server) + **Blood `v0.0.25`** (32-bit `wasm32-wasi` ranking & personalization core)
+- **UI Framework:** Jetpack Compose (Material 3, D-pad 10-foot TV focus navigation, Canvas ambient weather engine)
+- **WebAssembly Runtime:** Chicory (`1.7.5`, pure-JVM WASI interpreter)
+- **Networking & Media:** OkHttp, Coil, AndroidX `TvProvider`, ZXing QR Code generator, optional Google Gemini Interactions API (`gemini-3.5-flash-lite`)
 
 ## Features
 
