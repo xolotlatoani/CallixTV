@@ -13,7 +13,13 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -369,31 +375,14 @@ private fun FuturisticBloodTvApp(
     }
 
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(theme.bgTop, theme.bgBottom)))
+        modifier = Modifier.fillMaxSize()
     ) {
-        // Subtle stock-inspired ambient atmospheric glow
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(theme.primaryGlow.copy(alpha = 0.13f), Color.Transparent),
-                    center = Offset(size.width * 0.80f, size.height * 0.12f),
-                    radius = size.width * 0.48f
-                ),
-                radius = size.width * 0.48f,
-                center = Offset(size.width * 0.80f, size.height * 0.12f)
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(theme.secondaryGlow.copy(alpha = 0.08f), Color.Transparent),
-                    center = Offset(size.width * 0.15f, size.height * 0.85f),
-                    radius = size.width * 0.42f
-                ),
-                radius = size.width * 0.42f,
-                center = Offset(size.width * 0.15f, size.height * 0.85f)
-            )
-        }
+        // Live Cozy Weather Ambient Background (adapts to current weather + time of day)
+        CozyWeatherBackground(
+            weather = weather,
+            hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
+            theme = theme
+        )
 
         Column(modifier = Modifier.fillMaxSize()) {
             // Top Futuristic HUD Bar
@@ -1742,6 +1731,171 @@ private fun AppTile(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+    }
+}
+
+@Composable
+private fun CozyWeatherBackground(
+    weather: WeatherInfo,
+    hour: Int,
+    theme: LauncherTheme
+) {
+    val cond = weather.condition.lowercase(Locale.US)
+    val isNight = hour < 6 || hour >= 19
+    val isGoldenHour = hour in 16..18 || hour in 6..8
+
+    val infinite = rememberInfiniteTransition(label = "cozyWeather")
+    val drift by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 18000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "weatherDrift"
+    )
+    val breathe by infinite.animateFloat(
+        initialValue = 0.85f,
+        targetValue = 1.15f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 6500, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "hearthBreathe"
+    )
+
+    val (skyTop, skyMid, skyBottom, warmGlow) = when {
+        cond.contains("fog") -> listOf(
+            Color(0xFF151B28),
+            Color(0xFF1F2633),
+            Color(0xFF121016),
+            Color(0xFFFFB26B) // cozy amber hearth against cool mist
+        )
+        cond.contains("rain") || cond.contains("shower") || cond.contains("thunder") -> listOf(
+            Color(0xFF0C1524),
+            Color(0xFF142136),
+            Color(0xFF0D0F18),
+            Color(0xFFFFA952) // warm indoor lamp glow on a rainy evening
+        )
+        cond.contains("snow") -> listOf(
+            Color(0xFF101B2E),
+            Color(0xFF1C2C45),
+            Color(0xFF111522),
+            Color(0xFFFFC078) // cabin fireplace warmth
+        )
+        cond.contains("cloud") || cond.contains("overcast") -> listOf(
+            if (isNight) Color(0xFF101522) else Color(0xFF182235),
+            Color(0xFF1B2333),
+            Color(0xFF0E1018),
+            Color(0xFFFFB870)
+        )
+        isGoldenHour -> listOf(
+            Color(0xFF1A1626),
+            Color(0xFF2B1E2A),
+            Color(0xFF100E16),
+            Color(0xFFFF9E5E)
+        )
+        isNight -> listOf(
+            Color(0xFF090D1A),
+            Color(0xFF11192E),
+            Color(0xFF0A0B12),
+            Color(0xFFFFB067)
+        )
+        else -> listOf(
+            Color(0xFF122036),
+            Color(0xFF192840),
+            Color(0xFF0E131D),
+            Color(0xFFFFC178)
+        )
+    }
+
+    Canvas(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(skyTop, skyMid, skyBottom)))
+    ) {
+        val w = size.width
+        val h = size.height
+
+        // Cozy warm hearth / indoor lamp glow from bottom-left
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(warmGlow.copy(alpha = 0.20f * breathe), Color.Transparent),
+                center = Offset(w * 0.16f, h * 0.96f),
+                radius = w * 0.52f
+            ),
+            radius = w * 0.52f,
+            center = Offset(w * 0.16f, h * 0.96f)
+        )
+
+        // Subtle atmospheric moon / sky glow from top-right
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(theme.primaryGlow.copy(alpha = 0.14f), Color.Transparent),
+                center = Offset(w * 0.85f, h * 0.14f),
+                radius = w * 0.42f
+            ),
+            radius = w * 0.42f,
+            center = Offset(w * 0.85f, h * 0.14f)
+        )
+
+        when {
+            cond.contains("fog") || cond.contains("cloud") || cond.contains("overcast") -> {
+                // Soft drifting cozy mist / cloud layers
+                for (i in 0 until 6) {
+                    val shift = ((drift + i * 0.19f) % 1f) * (w * 1.4f) - w * 0.2f
+                    val cy = h * (0.18f + i * 0.14f)
+                    val radius = w * (0.28f + (i % 3) * 0.08f)
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color(0x22DCE6F7), Color.Transparent),
+                            center = Offset(shift, cy),
+                            radius = radius
+                        ),
+                        radius = radius,
+                        center = Offset(shift, cy)
+                    )
+                }
+            }
+            cond.contains("rain") || cond.contains("shower") || cond.contains("thunder") -> {
+                // Gentle diagonal cozy raindrops
+                for (i in 0 until 36) {
+                    val x = ((i * 73f) % w)
+                    val y = (((drift * 3f + i * 0.07f) % 1f) * h)
+                    drawLine(
+                        color = Color(0x38A5C8FF),
+                        start = Offset(x, y),
+                        end = Offset(x - 10f, y + 26f),
+                        strokeWidth = 1.6f
+                    )
+                }
+            }
+            cond.contains("snow") -> {
+                // Soft drifting winter snowflakes
+                for (i in 0 until 32) {
+                    val x = ((i * 89f + kotlin.math.sin((drift * 6.28f + i).toDouble()).toFloat() * 18f) % w)
+                    val y = (((drift + i * 0.09f) % 1f) * h)
+                    drawCircle(
+                        color = Color(0x55E2ECFF),
+                        radius = 2.5f + (i % 3) * 1.2f,
+                        center = Offset(x.coerceIn(0f, w), y)
+                    )
+                }
+            }
+            else -> {
+                // Cozy starry twilight / warm clear sky motes
+                for (i in 0 until 26) {
+                    val x = ((i * 97f) % w)
+                    val y = ((i * 53f) % (h * 0.55f))
+                    val alpha = if (isNight) 0.35f else 0.14f
+                    drawCircle(
+                        color = Color.White.copy(alpha = alpha),
+                        radius = 1.4f + (i % 2) * 1.0f,
+                        center = Offset(x, y)
+                    )
+                }
+            }
         }
     }
 }
