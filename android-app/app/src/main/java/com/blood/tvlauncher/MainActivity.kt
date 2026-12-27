@@ -2401,6 +2401,16 @@ private fun AppsTabContent(
     }
 }
 
+private data class DataSourceDetail(
+    val title: String,
+    val badge: String,
+    val summary: String,
+    val collected: String,
+    val staysLocal: String,
+    val externalEndpoints: String,
+    val controls: String
+)
+
 @Composable
 private fun SystemTabContent(
     theme: LauncherTheme,
@@ -2429,15 +2439,80 @@ private fun SystemTabContent(
     val stFrac = if (telemetry.storageTotalGb > 0f) (stUsed / telemetry.storageTotalGb).coerceIn(0f, 1f) else 0.4f
 
     val dataSources = listOf(
-        Triple("Location & Geocoding", "ON-DEVICE", "Native Android LocationManager + Google Geocoder (zero third-party IP trackers)"),
-        Triple("Live Weather & Backdrop", "NOAA LIVE", "Official U.S. National Weather Service (api.weather.gov) + Open-Meteo international fallback"),
-        Triple("Discover Movies & TV", if (hasTmdbSession) "TMDB SYNCED" else "HYBRID", "TMDB API when configured, plus Blood wasm32 local catalog & iTunes/TVMaze artwork"),
-        Triple("Continue Watching", "ON-DEVICE", "MediaCaptureService (MediaSessionManager) + TvContract WatchNext + launched titles"),
-        Triple("Watch Habits (7-Day)", "LOCAL ONLY", "Android UsageStatsManager — processed locally, never leaves your TV"),
-        Triple("Account & Calendar", "ON-DEVICE", "Android AccountManager + CalendarContract.Instances (next 36 hours)"),
-        Triple("Installed Apps & Search", "ON-DEVICE", "Android PackageManager (LEANBACK_LAUNCHER + LAUNCHER) + Global Google Assist"),
-        Triple("Optional Gemini AI", if (hasApiKey) "ACTIVE" else "OPTIONAL", "Google Gemini API (v1/interactions • gemini-3.5-flash-lite) via Phone QR setup")
+        DataSourceDetail(
+            title = "Location & Geocoding",
+            badge = "ON-DEVICE",
+            summary = "Native Android LocationManager + Google Geocoder (zero third-party IP trackers)",
+            collected = "Coarse TV coordinates (latitude/longitude) and city name via Android's built-in Network Location Provider & Geocoder.",
+            staysLocal = "Your exact coordinates and city are never stored in any cloud database or sent to analytics/IP-tracking services.",
+            externalEndpoints = "None for geolocation (handled natively by Android TV OS; coordinates are only sent to NOAA/Open-Meteo to fetch local weather).",
+            controls = "Toggle anytime in Android TV Settings → Location or revoke ACCESS_COARSE_LOCATION."
+        ),
+        DataSourceDetail(
+            title = "Live Weather & Backdrop",
+            badge = "NOAA LIVE",
+            summary = "Official U.S. National Weather Service (api.weather.gov) + Open-Meteo international fallback",
+            collected = "Current temperature, high/low forecast, and weather condition for your TV's local area.",
+            staysLocal = "Cozy weather scenes are rendered 100% locally on your TV GPU via Compose Canvas — no images or user IDs are tracked.",
+            externalEndpoints = "api.weather.gov (NOAA NWS) or api.open-meteo.com (outside U.S.) — anonymous lat/lon forecast lookup only.",
+            controls = "Refreshes automatically; tap Weather in Personal Brief to refresh manually."
+        ),
+        DataSourceDetail(
+            title = "Discover Movies & TV",
+            badge = if (hasTmdbSession) "TMDB SYNCED" else "HYBRID",
+            summary = "TMDB API when configured, plus Blood wasm32 local catalog & iTunes/TVMaze artwork",
+            collected = "Selected mood filters (e.g. Thriller, Sci-Fi), search queries, and optional TMDB Watchlist titles.",
+            staysLocal = "Catalog ranking and matching against your installed streaming apps happen locally inside the Blood wasm32 engine.",
+            externalEndpoints = "itunes.apple.com, api.tvmaze.com, and api.themoviedb.org (only when TMDB is configured).",
+            controls = "Configure or disconnect TMDB anytime in System → Setup From Phone (QR)."
+        ),
+        DataSourceDetail(
+            title = "Continue Watching",
+            badge = "ON-DEVICE",
+            summary = "MediaCaptureService (MediaSessionManager) + TvContract WatchNext + launched titles",
+            collected = "Active playback title, show/channel subtitle, left-off timestamp, progress %, and cached thumbnail artwork.",
+            staysLocal = "100% stored in private on-device SharedPreferences and app cache on your TV. Never uploaded anywhere.",
+            externalEndpoints = "None — 100% on-device Android MediaSession & TvProvider APIs.",
+            controls = "Manage Notification Access for CallixTV in Android TV Settings."
+        ),
+        DataSourceDetail(
+            title = "Watch Habits (7-Day)",
+            badge = "LOCAL ONLY",
+            summary = "Android UsageStatsManager — processed locally, never leaves your TV",
+            collected = "Aggregate 7-day foreground time per installed media app (e.g. YouTube, HBO Max, Prime Video).",
+            staysLocal = "Computed on-device to render your Personal Brief bar chart and rank Play Next picks. Only summarized app names are shared if you explicitly enable Gemini AI.",
+            externalEndpoints = "None — 100% on-device UsageStatsManager.",
+            controls = "Grant or revoke Usage Access anytime in Android TV Settings."
+        ),
+        DataSourceDetail(
+            title = "Account & Calendar",
+            badge = "ON-DEVICE",
+            summary = "Android AccountManager + CalendarContract.Instances (next 36 hours)",
+            collected = "Your TV's signed-in Google account display name/email and upcoming calendar event titles & times (next 36h).",
+            staysLocal = "Read strictly on-device to personalize your greeting, profile badge, and Calendar Brief card. Never transmitted to any third-party server.",
+            externalEndpoints = "None — 100% local Android AccountManager & CalendarContract.",
+            controls = "Switch accounts via Link TV Google Account or revoke READ_CALENDAR / GET_ACCOUNTS."
+        ),
+        DataSourceDetail(
+            title = "Installed Apps & Search",
+            badge = "ON-DEVICE",
+            summary = "Android PackageManager (LEANBACK_LAUNCHER + LAUNCHER) + Global Google Assist",
+            collected = "List of installed TV apps, banners/icons, pinned favorites, and local launch counts.",
+            staysLocal = "All app indexing, pinning, and sorting runs locally inside CallixTV's Blood wasm32 engine.",
+            externalEndpoints = "None — Global Search hands off directly to Android TV's built-in Google Assistant (Katniss).",
+            controls = "Pin/unpin favorites in the Apps tab; uninstall or manage apps in Android Settings."
+        ),
+        DataSourceDetail(
+            title = "Optional Gemini AI",
+            badge = if (hasApiKey) "ACTIVE" else "OPTIONAL",
+            summary = "Google Gemini API (v1/interactions • gemini-3.5-flash-lite) via Phone QR setup",
+            collected = "When enabled: your first name, local weather, installed streaming app names, and top 7-day app summary to generate tailored picks.",
+            staysLocal = "Your Gemini API key is stored locally on your TV only (`store: false` is sent on every API call so Google does not store interaction state).",
+            externalEndpoints = "generativelanguage.googleapis.com/v1/interactions (ONLY when you configure a Gemini API key).",
+            controls = "Completely optional — configure or clear anytime via Setup From Phone (QR)."
+        )
     )
+    var selectedDataSource by remember { mutableStateOf<DataSourceDetail?>(null) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -2621,14 +2696,17 @@ private fun SystemTabContent(
         item {
             SectionTitle(
                 title = "Data Sources & Transparency",
-                subtitle = "Where every signal on your launcher comes from — privacy-first & verifiable",
+                subtitle = "Click any source for full details on what's collected, what stays local & how to control it",
                 accent = theme.secondaryGlow
             )
             Spacer(modifier = Modifier.height(12.dp))
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 for (pair in dataSources.chunked(2)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        for ((title, badge, desc) in pair) {
+                        for (src in pair) {
+                            val title = src.title
+                            val badge = src.badge
+                            val desc = src.summary
                             val badgeColor = when (badge) {
                                 "ON-DEVICE", "LOCAL ONLY" -> Color(0xFF4ADE80)
                                 "NOAA LIVE" -> Color(0xFFFFB86C)
@@ -2644,6 +2722,7 @@ private fun SystemTabContent(
                                     .border(if (srcFocused) 2.dp else 1.dp, if (srcFocused) Color.White else badgeColor.copy(alpha = 0.22f), RoundedCornerShape(14.dp))
                                     .onFocusChanged { srcFocused = it.isFocused }
                                     .focusable()
+                                    .clickable { selectedDataSource = src }
                                     .padding(14.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
@@ -2670,6 +2749,78 @@ private fun SystemTabContent(
                 }
             }
         }
+    }
+
+    // Interactive Data Source & Privacy Inspector Modal
+    selectedDataSource?.let { src ->
+        val badgeColor = when (src.badge) {
+            "ON-DEVICE", "LOCAL ONLY" -> Color(0xFF4ADE80)
+            "NOAA LIVE" -> Color(0xFFFFB86C)
+            "TMDB SYNCED", "ACTIVE" -> theme.primaryGlow
+            else -> theme.secondaryGlow
+        }
+        AlertDialog(
+            onDismissRequest = { selectedDataSource = null },
+            containerColor = Color(0xFF0F1422),
+            title = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    HudChip(src.badge, badgeColor)
+                    Text(src.title, color = TextBright, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold)
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(GlassCard)
+                            .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(12.dp))
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text("WHAT DATA IS COLLECTED", color = theme.primaryGlow, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
+                        Text(src.collected, color = TextBright, fontSize = 12.sp, lineHeight = 17.sp)
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF4ADE80).copy(alpha = 0.10f))
+                            .border(1.dp, Color(0xFF4ADE80).copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text("WHAT STAYS 100% LOCAL ON YOUR TV", color = Color(0xFF4ADE80), fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
+                        Text(src.staysLocal, color = TextBright, fontSize = 12.sp, lineHeight = 17.sp)
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(GlassCard)
+                            .border(1.dp, badgeColor.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text("EXTERNAL REQUESTS", color = badgeColor, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
+                        Text(src.externalEndpoints, color = Color(0xFFCBD5E1), fontSize = 12.sp, lineHeight = 17.sp)
+                    }
+
+                    Text("Control: ${src.controls}", color = TextMuted, fontSize = 11.sp)
+                }
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = badgeColor),
+                    onClick = { selectedDataSource = null }
+                ) {
+                    Text("Got It", color = Color.Black, fontWeight = FontWeight.Bold)
+                }
+            }
+        )
     }
 }
 
