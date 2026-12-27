@@ -62,7 +62,7 @@ object YouTubeAndOAuth {
             }
             val token = future.result?.getString(AccountManager.KEY_AUTHTOKEN)
             if (!token.isNullOrBlank()) token to null
-            else null to "Register com.blood.tvlauncher SHA-1 in Google Cloud with YouTube Data API v3 enabled to authorize TV OAuth."
+            else null to "Register com.callixtv.launcher SHA-1 in Google Cloud with YouTube Data API v3 enabled to authorize TV OAuth."
         }.getOrElse { err ->
             null to (err.message ?: "YouTube OAuth failed")
         }
@@ -185,7 +185,7 @@ object YouTubeAndOAuth {
                                     year = date.take(4).ifBlank { mediaType },
                                     genre = "Your TMDB Watchlist",
                                     mediaType = mediaType,
-                                    platform = "TMDB",
+                                    platform = "Watchlist",
                                     matchPct = 99L,
                                     reason = "From your personal TMDB Watchlist",
                                     actionPackage = fallbackPkg,
