@@ -170,6 +170,8 @@ private fun FuturisticBloodTvApp(
     var dateText by remember { mutableStateOf("") }
     var homeState by remember { mutableStateOf(HomeUiState()) }
     var discoverPrompt by remember { mutableStateOf("") }
+    var selectedPick by remember { mutableStateOf<MoviePick?>(null) }
+    var oauthStatusMsg by remember { mutableStateOf<String?>(null) }
     var showSettings by remember { mutableStateOf(false) }
     var apiKeyDraft by remember { mutableStateOf(prefs.getGeminiApiKey()) }
     var profileNameDraft by remember { mutableStateOf(prefs.getCustomProfileName()) }
@@ -178,12 +180,12 @@ private fun FuturisticBloodTvApp(
         ProfileInfo(prefs.getCustomProfileName(), "tv.local", false)
     }
 
-    // Home launcher Back-button behavior: return to For You tab instead of exiting Home
+    // Home launcher Back-button behavior: dismiss overlays or return to For You tab
     BackHandler(enabled = true) {
-        if (showSettings) {
-            showSettings = false
-        } else if (activeTab != NavTab.HUB) {
-            activeTab = NavTab.HUB
+        when {
+            selectedPick != null -> selectedPick = null
+            showSettings -> showSettings = false
+            activeTab != NavTab.HUB -> activeTab = NavTab.HUB
         }
     }
 
@@ -227,11 +229,15 @@ private fun FuturisticBloodTvApp(
                 )
             }
             homeState = computed.copy(isGeminiLoading = loading, geminiError = err)
+            // Enrich Top Picks with real HD movie/show thumbnails & synopses asynchronously
+            val enriched = TvDataProviders.enrichMoviePicksWithArtwork(computed.moviePicks)
+            homeState = homeState.copy(moviePicks = enriched)
         }
     }
 
     fun runGeminiPersonalization(
         customPrompt: String? = null,
+        interactiveOAuth: Boolean = false,
         apps: List<InstalledApp> = rawApps,
         watchNext: List<WatchNextItem> = rawWatchNext,
         wx: WeatherInfo = weather,
@@ -241,16 +247,20 @@ private fun FuturisticBloodTvApp(
         scope.launch {
             homeState = homeState.copy(isGeminiLoading = true, geminiError = null)
             val key = prefs.getGeminiApiKey()
-            val oauth = if (key.isBlank() && activeProfile.isGoogleAccount) {
-                TvDataProviders.tryGetGoogleOAuthToken(context, activeProfile.email)
-            } else {
-                null
+            var oauth: String? = null
+            if (key.isBlank() && activeProfile.isGoogleAccount) {
+                val act = if (interactiveOAuth) context as? android.app.Activity else null
+                val (tok, errMsg) = TvDataProviders.tryGetGoogleOAuthToken(context, activeProfile.email, act)
+                oauth = tok
+                if (errMsg != null) oauthStatusMsg = errMsg
             }
             if (key.isBlank() && oauth.isNullOrBlank()) {
                 recomputeWithBlood(
                     apps, watchNext, wx, cal, geminiCards, geminiMoviePicks,
                     loading = false,
-                    err = if (customPrompt != null) "Add Gemini API key in System → Settings for live AI queries" else null
+                    err = if (customPrompt != null || interactiveOAuth) {
+                        oauthStatusMsg ?: "Add a Gemini API key in System → Configure Gemini for live AI queries"
+                    } else null
                 )
                 return@launch
             }
@@ -279,7 +289,9 @@ private fun FuturisticBloodTvApp(
 
     LaunchedEffect(activeProfileIdx, appCategory) {
         val loadedApps = withContext(Dispatchers.IO) { TvDataProviders.loadInstalledApps(context, prefs) }
-        val loadedWatchNext = withContext(Dispatchers.IO) { TvDataProviders.loadWatchNext(context) }
+        val sysWatchNext = withContext(Dispatchers.IO) { TvDataProviders.loadWatchNext(context) }
+        val savedWatchNext = prefs.getSavedWatchNext()
+        val loadedWatchNext = (sysWatchNext + savedWatchNext).distinctBy { it.title.lowercase(Locale.US) }
         val loadedCal = withContext(Dispatchers.IO) { TvDataProviders.loadTodayCalendarEvents(context, activeProfile.email) }
         val loadedUsage = withContext(Dispatchers.IO) { TvDataProviders.loadRecentPlatformUsage(context, loadedApps) }
         val loadedTel = withContext(Dispatchers.IO) { TvDataProviders.loadTelemetry(context, loadedUsage) }
@@ -294,7 +306,7 @@ private fun FuturisticBloodTvApp(
 
         recomputeWithBlood(loadedApps, loadedWatchNext, loadedWx, loadedCal, geminiCards, geminiMoviePicks)
         if (geminiMoviePicks.isEmpty()) {
-            runGeminiPersonalization(null, loadedApps, loadedWatchNext, loadedWx, loadedCal, loadedUsage)
+            runGeminiPersonalization(null, false, loadedApps, loadedWatchNext, loadedWx, loadedCal, loadedUsage)
         }
     }
 
@@ -367,12 +379,8 @@ private fun FuturisticBloodTvApp(
                         }
                     },
                     onOpenDiscover = { activeTab = NavTab.DISCOVER },
-                    onRefreshGemini = { runGeminiPersonalization() },
-                    onLaunchPick = { pick ->
-                        if (pick.actionPackage.isNotBlank()) {
-                            TvDataProviders.launchApp(context, prefs, pick.actionPackage)
-                        }
-                    },
+                    onRefreshGemini = { runGeminiPersonalization(interactiveOAuth = true) },
+                    onLaunchPick = { pick -> selectedPick = pick },
                     onLaunchWatchNext = { item -> TvDataProviders.launchWatchNext(context, prefs, item) },
                     onLaunchApp = { app ->
                         TvDataProviders.launchApp(context, prefs, app.packageName)
@@ -388,12 +396,8 @@ private fun FuturisticBloodTvApp(
                     theme = theme,
                     promptDraft = discoverPrompt,
                     onPromptChange = { discoverPrompt = it },
-                    onAskGemini = { q -> runGeminiPersonalization(customPrompt = q) },
-                    onLaunchPick = { pick ->
-                        if (pick.actionPackage.isNotBlank()) {
-                            TvDataProviders.launchApp(context, prefs, pick.actionPackage)
-                        }
-                    },
+                    onAskGemini = { q -> runGeminiPersonalization(customPrompt = q, interactiveOAuth = true) },
+                    onLaunchPick = { pick -> selectedPick = pick },
                     onOpenSettings = { showSettings = true }
                 )
 
@@ -438,11 +442,98 @@ private fun FuturisticBloodTvApp(
                     onOpenAndroidSettings = { TvDataProviders.openAndroidSettings(context) },
                     onRefreshAll = {
                         profiles = TvDataProviders.loadProfiles(context, prefs)
-                        runGeminiPersonalization()
+                        runGeminiPersonalization(interactiveOAuth = true)
                     }
                 )
             }
         }
+    }
+
+    // Cinematic Detail Overlay for any Top Pick (HD poster + synopsis + Watch Now + Add to Play Next)
+    selectedPick?.let { pick ->
+        AlertDialog(
+            onDismissRequest = { selectedPick = null },
+            containerColor = Color(0xFF121622),
+            title = {
+                Column {
+                    Text(
+                        text = "${pick.platform.uppercase()}  •  ${pick.matchPct}% MATCH  •  ${pick.year}",
+                        color = theme.secondaryGlow,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.sp
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(pick.title, color = TextBright, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+                }
+            },
+            text = {
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    if (pick.posterUrl.isNotBlank()) {
+                        AsyncImage(
+                            model = pick.posterUrl,
+                            contentDescription = pick.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .width(110.dp)
+                                .height(160.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(pick.genre, color = theme.primaryGlow, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = pick.overview.ifBlank { pick.reason },
+                            color = TextMuted,
+                            fontSize = 13.sp,
+                            maxLines = 6,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = theme.primaryGlow),
+                    onClick = {
+                        selectedPick = null
+                        if (pick.actionPackage.isNotBlank()) {
+                            TvDataProviders.launchApp(context, prefs, pick.actionPackage)
+                        }
+                    }
+                ) {
+                    Text("▶ Watch on ${pick.platform}", color = Color.Black, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(
+                        onClick = {
+                            val newItem = WatchNextItem(
+                                id = "saved_${System.currentTimeMillis()}",
+                                title = pick.title,
+                                subtitle = "${pick.platform} • ${pick.genre}",
+                                appPackage = pick.actionPackage,
+                                intentUri = "",
+                                posterUri = pick.posterUrl,
+                                progressPct = 10L,
+                                lastEngagedMs = System.currentTimeMillis()
+                            )
+                            prefs.addSavedWatchNext(newItem)
+                            val updatedWn = (rawWatchNext.filterNot { it.title.equals(pick.title, ignoreCase = true) } + newItem)
+                            rawWatchNext = updatedWn
+                            recomputeWithBlood(watchNext = updatedWn)
+                            selectedPick = null
+                        }
+                    ) {
+                        Text("+ Play Next", color = theme.secondaryGlow, fontWeight = FontWeight.SemiBold)
+                    }
+                    TextButton(onClick = { selectedPick = null }) {
+                        Text("Close", color = TextMuted)
+                    }
+                }
+            }
+        )
     }
 
     if (showSettings) {
@@ -518,71 +609,148 @@ private fun TopHudBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 36.dp, vertical = 18.dp),
+            .padding(horizontal = 44.dp, vertical = 16.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
+        // Left: Clean Stock Google TV-style navigation tabs
         Row(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Futuristic Brand Emblem
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Brush.horizontalGradient(listOf(theme.primaryGlow, theme.secondaryGlow)))
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
-            ) {
-                Text(
-                    text = "BLOOD OS",
-                    color = Color.Black,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 1.5.sp
-                )
-            }
-            Spacer(modifier = Modifier.width(6.dp))
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(theme.primaryGlow)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
             for (tab in NavTab.entries) {
                 val isSelected = tab == activeTab
-                CyberPill(
+                StockTabItem(
                     label = tab.label,
-                    active = isSelected,
+                    selected = isSelected,
                     accent = theme.primaryGlow,
                     onClick = { onTabSelect(tab) }
                 )
             }
         }
 
+        // Right: Uncluttered Weather + Profile Avatar + Crisp Single-Line Clock
         Row(
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (weather.condition.isNotBlank()) {
-                HudChip(
-                    text = "${weather.tempF}°F  ${weather.condition}",
-                    accent = theme.secondaryGlow
+                Text(
+                    text = "${weather.tempF}°  ${weather.condition}",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = TextMuted,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
-            HudChip(text = engineBadge, accent = theme.primaryGlow)
-            CyberPill(
-                label = "${profile.name.take(12)} ${if (profile.isGoogleAccount) "●" else ""}",
-                active = false,
-                accent = theme.secondaryGlow,
-                onClick = onProfileClick
-            )
+
+            // Compact Account Avatar Circle (like stock Google TV)
+            var avatarFocused by remember { mutableStateOf(false) }
+            val avatarScale by animateFloatAsState(if (avatarFocused) 1.12f else 1f, label = "avScale")
+            Box(
+                modifier = Modifier
+                    .scale(avatarScale)
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(theme.primaryGlow.copy(alpha = 0.25f))
+                    .border(
+                        width = if (avatarFocused) 2.dp else 1.dp,
+                        color = if (avatarFocused) Color.White else theme.primaryGlow.copy(alpha = 0.7f),
+                        shape = CircleShape
+                    )
+                    .onFocusChanged { avatarFocused = it.isFocused }
+                    .focusable()
+                    .clickable { onProfileClick() },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = profile.name.take(1).uppercase(),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextBright,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+
+            // Clean, crisp, non-wrapping TV Clock
             Column(horizontalAlignment = Alignment.End) {
                 Text(
                     text = clockText.ifBlank { "--:--" },
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextBright
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextBright,
+                    maxLines = 1,
+                    softWrap = false
                 )
                 Text(
                     text = dateText,
                     fontSize = 11.sp,
-                    color = TextMuted
+                    color = TextMuted,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun StockTabItem(
+    label: String,
+    selected: Boolean,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(if (focused) 1.06f else 1f, label = "tabScale")
+    Column(
+        modifier = Modifier
+            .scale(scale)
+            .clip(RoundedCornerShape(18.dp))
+            .background(
+                when {
+                    focused -> Color.White.copy(alpha = 0.18f)
+                    selected -> Color.White.copy(alpha = 0.08f)
+                    else -> Color.Transparent
+                }
+            )
+            .border(
+                width = if (focused) 1.5.dp else 0.dp,
+                color = if (focused) Color.White else Color.Transparent,
+                shape = RoundedCornerShape(18.dp)
+            )
+            .onFocusChanged { focused = it.isFocused }
+            .focusable()
+            .clickable { onClick() }
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = label,
+            fontSize = 14.sp,
+            fontWeight = if (selected || focused) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected || focused) TextBright else TextMuted,
+            maxLines = 1,
+            softWrap = false
+        )
+        if (selected) {
+            Spacer(modifier = Modifier.height(2.dp))
+            Box(
+                modifier = Modifier
+                    .width(20.dp)
+                    .height(2.dp)
+                    .clip(RoundedCornerShape(1.dp))
+                    .background(accent)
+            )
         }
     }
 }
@@ -603,168 +771,129 @@ private fun HubTabContent(
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 36.dp, end = 36.dp, bottom = 36.dp),
-        verticalArrangement = Arrangement.spacedBy(24.dp)
+        contentPadding = PaddingValues(start = 44.dp, end = 44.dp, bottom = 36.dp),
+        verticalArrangement = Arrangement.spacedBy(22.dp)
     ) {
-        // 1. Futuristic Hero Spotlight + Live Telemetry HUD
+        // 1. Clean Stock Google TV-Inspired Hero Banner (Spacious & Uncluttered)
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(18.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .weight(2.2f)
-                        .height(215.dp)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(
-                            Brush.linearGradient(
-                                listOf(
-                                    theme.primaryGlow.copy(alpha = 0.22f),
-                                    GlassCard,
-                                    theme.secondaryGlow.copy(alpha = 0.14f)
-                                )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(196.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                Color(0xFF171C29),
+                                Color(0xFF121724),
+                                theme.primaryGlow.copy(alpha = 0.14f)
                             )
                         )
-                        .border(
-                            1.5.dp,
-                            Brush.horizontalGradient(
-                                listOf(theme.primaryGlow.copy(alpha = 0.7f), theme.secondaryGlow.copy(alpha = 0.5f))
-                            ),
-                            RoundedCornerShape(22.dp)
-                        )
-                ) {
-                    if (homeState.hero.posterUri.isNotBlank()) {
-                        AsyncImage(
-                            model = homeState.hero.posterUri,
-                            contentDescription = homeState.hero.title,
-                            contentScale = ContentScale.Crop,
-                            alpha = 0.28f,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                    Column(
+                    )
+                    .border(
+                        1.dp,
+                        Color.White.copy(alpha = 0.10f),
+                        RoundedCornerShape(20.dp)
+                    )
+            ) {
+                val heroPoster = homeState.hero.posterUri.ifBlank {
+                    homeState.moviePicks.firstOrNull { it.posterUrl.isNotBlank() }?.posterUrl.orEmpty()
+                }
+                if (heroPoster.isNotBlank()) {
+                    AsyncImage(
+                        model = heroPoster,
+                        contentDescription = homeState.hero.title,
+                        contentScale = ContentScale.Crop,
+                        alpha = 0.32f,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(24.dp),
-                        verticalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column {
-                            Text(
-                                text = homeState.hero.badge,
-                                color = theme.secondaryGlow,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.8.sp
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(
+                                        Color(0xF00D1018),
+                                        Color(0xCC0D1018),
+                                        Color(0x400D1018)
+                                    )
+                                )
                             )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = homeState.hero.title,
-                                color = TextBright,
-                                fontSize = 30.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = homeState.hero.description,
-                                color = TextMuted,
-                                fontSize = 14.sp,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            CyberPill(
-                                label = "▶  ${homeState.hero.actionLabel}",
-                                active = true,
-                                accent = theme.primaryGlow,
-                                onClick = onHeroAction
-                            )
-                            CyberPill(
-                                label = "✦  Ask Gemini",
-                                active = false,
-                                accent = theme.secondaryGlow,
-                                onClick = onOpenDiscover
-                            )
-                            CyberPill(
-                                label = if (homeState.isGeminiLoading) "Syncing AI..." else "↻  Refresh Feed",
-                                active = false,
-                                accent = Color.White.copy(alpha = 0.35f),
-                                onClick = onRefreshGemini
-                            )
-                        }
-                    }
+                    )
                 }
 
-                // Right-side Live Telemetry & Calendar Mini-HUD
                 Column(
                     modifier = Modifier
-                        .weight(1f)
-                        .height(215.dp)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(GlassCard)
-                        .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(22.dp))
-                        .padding(18.dp),
+                        .fillMaxSize()
+                        .padding(horizontal = 28.dp, vertical = 22.dp),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(
-                        text = homeState.greeting.uppercase(),
-                        color = theme.primaryGlow,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.2.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            text = if (calendarEvents.isNotEmpty()) {
-                                "Next: ${calendarEvents[0].title}"
-                            } else {
-                                "Top Platform: ${telemetry.topPlatformThisWeek}"
-                            },
-                            color = TextBright,
-                            fontSize = 14.sp,
+                            text = "${homeState.greeting}  •  ${homeState.hero.badge}",
+                            color = theme.primaryGlow,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 1.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        val rightMeta = if (calendarEvents.isNotEmpty()) {
+                            "Next: ${calendarEvents[0].title} (${calendarEvents[0].timeLabel})"
+                        } else {
+                            String.format(Locale.US, "RAM %d/%d MB  •  %.1f GB free", telemetry.ramUsedMb, telemetry.ramTotalMb, telemetry.storageFreeGb)
+                        }
                         Text(
-                            text = if (calendarEvents.isNotEmpty()) {
-                                calendarEvents[0].timeLabel
-                            } else {
-                                homeState.subtitle
-                            },
+                            text = rightMeta,
                             color = TextMuted,
                             fontSize = 12.sp,
                             maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+
+                    Column {
+                        Text(
+                            text = homeState.hero.title,
+                            color = TextBright,
+                            fontSize = 28.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = homeState.hero.description,
+                            color = Color(0xFFCBD5E1),
+                            fontSize = 14.sp,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        val ramFrac = if (telemetry.ramTotalMb > 0) {
-                            (telemetry.ramUsedMb.toFloat() / telemetry.ramTotalMb.toFloat()).coerceIn(0f, 1f)
-                        } else 0f
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("RAM", fontSize = 11.sp, color = TextMuted)
-                            Text("${telemetry.ramUsedMb}/${telemetry.ramTotalMb} MB", fontSize = 11.sp, color = TextBright)
-                        }
-                        LinearProgressIndicator(
-                            progress = { ramFrac },
-                            modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
-                            color = theme.secondaryGlow,
-                            trackColor = Color.White.copy(alpha = 0.12f)
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        CyberPill(
+                            label = "▶  ${homeState.hero.actionLabel}",
+                            active = true,
+                            accent = theme.primaryGlow,
+                            onClick = onHeroAction
                         )
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("STORAGE FREE", fontSize = 11.sp, color = TextMuted)
-                            Text(
-                                String.format(Locale.US, "%.1f / %.1f GB", telemetry.storageFreeGb, telemetry.storageTotalGb),
-                                fontSize = 11.sp,
-                                color = TextBright
-                            )
-                        }
+                        CyberPill(
+                            label = "✦  Ask Gemini",
+                            active = false,
+                            accent = theme.secondaryGlow,
+                            onClick = onOpenDiscover
+                        )
+                        CyberPill(
+                            label = if (homeState.isGeminiLoading) "Syncing..." else "↻  Refresh",
+                            active = false,
+                            accent = Color.White.copy(alpha = 0.28f),
+                            onClick = onRefreshGemini
+                        )
                     }
                 }
             }
@@ -1225,79 +1354,108 @@ private fun MoviePickCard(
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (focused) 1.05f else 1f, label = "pickScale")
+    val scale by animateFloatAsState(if (focused) 1.06f else 1f, label = "pickScale")
     val platformColor = platformAccentColor(pick.platform, theme.secondaryGlow)
 
-    Column(
+    Box(
         modifier = modifier
             .scale(scale)
-            .width(275.dp)
-            .height(152.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(
-                Brush.linearGradient(
-                    listOf(
-                        platformColor.copy(alpha = if (focused) 0.28f else 0.14f),
-                        if (focused) GlassCardFocused else GlassCard
-                    )
-                )
-            )
+            .width(276.dp)
+            .height(164.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (focused) GlassCardFocused else GlassCard)
             .border(
                 width = if (focused) 2.5.dp else 1.dp,
-                color = if (focused) Color.White else platformColor.copy(alpha = 0.45f),
-                shape = RoundedCornerShape(18.dp)
+                color = if (focused) Color.White else Color.White.copy(alpha = 0.14f),
+                shape = RoundedCornerShape(16.dp)
             )
             .onFocusChanged { focused = it.isFocused }
             .focusable()
             .clickable { onClick() }
-            .padding(16.dp),
-        verticalArrangement = Arrangement.SpaceBetween
     ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(platformColor.copy(alpha = 0.28f))
-                    .padding(horizontal = 8.dp, vertical = 3.dp)
-            ) {
+        // Real HD movie/show thumbnail backdrop
+        if (pick.posterUrl.isNotBlank()) {
+            AsyncImage(
+                model = pick.posterUrl,
+                contentDescription = pick.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        // Stock-inspired dark cinematic gradient scrim for crisp couch readability
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Black.copy(alpha = 0.35f),
+                            Color.Black.copy(alpha = 0.55f),
+                            Color(0xEE0B0E17)
+                        )
+                    )
+                )
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(platformColor.copy(alpha = 0.85f))
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = pick.platform.uppercase(),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White,
+                        letterSpacing = 0.7.sp
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color.Black.copy(alpha = 0.65f))
+                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = "${pick.matchPct}% MATCH",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF4ADE80)
+                    )
+                }
+            }
+            Column {
                 Text(
-                    text = pick.platform.uppercase(),
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.ExtraBold,
+                    text = pick.title,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
                     color = TextBright,
-                    letterSpacing = 0.8.sp
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${pick.year} • ${pick.genre}",
+                    fontSize = 11.sp,
+                    color = theme.secondaryGlow,
+                    maxLines = 1
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = pick.reason,
+                    fontSize = 11.sp,
+                    color = Color(0xFFCBD5E1),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-            Text(
-                text = "${pick.matchPct}% MATCH",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color(0xFF4ADE80)
-            )
         }
-        Column {
-            Text(
-                text = pick.title,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                color = TextBright,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = "${pick.year}  •  ${pick.genre}",
-                fontSize = 12.sp,
-                color = theme.secondaryGlow,
-                maxLines = 1
-            )
-        }
-        Text(
-            text = pick.reason,
-            fontSize = 12.sp,
-            color = TextMuted,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
     }
 }
 
