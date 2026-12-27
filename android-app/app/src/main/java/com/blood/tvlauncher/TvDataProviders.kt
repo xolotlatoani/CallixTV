@@ -13,6 +13,9 @@ import android.provider.Settings
 import android.util.Log
 import androidx.tvprovider.media.tv.TvContractCompat
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -192,17 +195,65 @@ object TvDataProviders {
     }
 
     suspend fun enrichMoviePicksWithArtwork(picks: List<MoviePick>): List<MoviePick> = withContext(Dispatchers.IO) {
-        picks.map { pick ->
-            if (pick.posterUrl.isNotBlank()) {
-                pick
-            } else {
-                val (poster, overview) = fetchMediaArtworkAndInfo(pick.title)
-                pick.copy(
-                    posterUrl = poster,
-                    overview = pick.overview.ifBlank { overview }
-                )
-            }
+        coroutineScope {
+            picks.map { pick ->
+                async {
+                    if (pick.posterUrl.isNotBlank()) {
+                        pick
+                    } else {
+                        val (poster, overview) = fetchMediaArtworkAndInfo(pick.title)
+                        pick.copy(
+                            posterUrl = poster,
+                            overview = pick.overview.ifBlank { overview }
+                        )
+                    }
+                }
+            }.awaitAll()
         }
+    }
+
+    /**
+     * Builds real "Continue Watching" resume cards from the user's actual recent streaming
+     * app sessions via UsageStatsManager (when TvProvider is restricted to system apps).
+     */
+    fun loadRecentlyWatchedContinueItems(context: Context, apps: List<InstalledApp>): List<WatchNextItem> {
+        val items = mutableListOf<WatchNextItem>()
+        runCatching {
+            val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return emptyList()
+            val now = System.currentTimeMillis()
+            val start = now - TimeUnit.DAYS.toMillis(7)
+            val stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_WEEKLY, start, now)
+            val mediaMap = apps.filter { it.isMedia }.associateBy { it.packageName }
+            stats
+                .filter { it.lastTimeUsed > 0L && mediaMap.containsKey(it.packageName) }
+                .sortedByDescending { it.lastTimeUsed }
+                .take(8)
+                .forEach { st ->
+                    val app = mediaMap[st.packageName] ?: return@forEach
+                    val minsAgo = ((now - st.lastTimeUsed) / 60_000L).coerceAtLeast(1L)
+                    val agoLabel = when {
+                        minsAgo < 60L -> "Watched ${minsAgo}m ago"
+                        minsAgo < 1440L -> "Watched ${minsAgo / 60L}h ago"
+                        else -> "Watched ${minsAgo / 1440L}d ago"
+                    }
+                    val totalMins = (st.totalTimeInForeground / 60_000L).coerceAtLeast(1L)
+                    items.add(
+                        WatchNextItem(
+                            id = "recent_${app.packageName}",
+                            title = "Resume ${app.label}",
+                            subtitle = "$agoLabel • ${totalMins}m this week",
+                            appPackage = app.packageName,
+                            intentUri = "",
+                            posterUri = "",
+                            progressPct = 35L,
+                            lastEngagedMs = st.lastTimeUsed
+                        )
+                    )
+                }
+        }.onFailure { err ->
+            Log.w("TvDataProviders", "Recent continue-watching query skipped: ${err.message}")
+        }
+        return items
     }
 
     /**
