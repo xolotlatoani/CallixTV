@@ -1,5 +1,7 @@
 package com.blood.tvlauncher
 
+import android.accounts.AccountManager
+import android.app.Activity
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -8,7 +10,9 @@ import android.graphics.drawable.Drawable
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -180,6 +184,37 @@ private fun FuturisticBloodTvApp(
         ProfileInfo(prefs.getCustomProfileName(), "tv.local", false)
     }
 
+    // Native Android TV Google Account Picker (links already-signed-in TV Google account with 1 click)
+    val accountPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val pickedName = result.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME).orEmpty()
+            if (pickedName.isNotBlank()) {
+                prefs.setLinkedGoogleEmail(pickedName)
+                profiles = TvDataProviders.loadProfiles(context, prefs)
+                activeProfileIdx = 0
+                geminiCards = emptyList()
+                geminiMoviePicks = emptyList()
+            }
+        }
+    }
+
+    fun launchTvGoogleAccountPicker() {
+        runCatching {
+            val intent = AccountManager.newChooseAccountIntent(
+                null,
+                null,
+                arrayOf("com.google"),
+                null,
+                null,
+                null,
+                null
+            )
+            accountPickerLauncher.launch(intent)
+        }
+    }
+
     // Home launcher Back-button behavior: dismiss overlays or return to For You tab
     BackHandler(enabled = true) {
         when {
@@ -304,7 +339,12 @@ private fun FuturisticBloodTvApp(
         usageHistory = loadedUsage
         telemetry = loadedTel
 
-        recomputeWithBlood(loadedApps, loadedWatchNext, weather, loadedCal, geminiCards, geminiMoviePicks)
+        val localInsights = if (geminiCards.isEmpty()) {
+            TvDataProviders.buildLocalPersonalInsights(activeProfile, weather, loadedCal, loadedUsage, loadedWatchNext.size)
+        } else {
+            geminiCards
+        }
+        recomputeWithBlood(loadedApps, loadedWatchNext, weather, loadedCal, localInsights, geminiMoviePicks)
 
         // 2. Fetch live weather asynchronously without blocking UI
         if (weather.condition.isBlank()) {
@@ -312,7 +352,12 @@ private fun FuturisticBloodTvApp(
                 val loadedWx = TvDataProviders.fetchWeather()
                 if (loadedWx.condition.isNotBlank()) {
                     weather = loadedWx
-                    recomputeWithBlood(loadedApps, loadedWatchNext, loadedWx, loadedCal, geminiCards, geminiMoviePicks)
+                    val updatedInsights = if (geminiCards.isEmpty()) {
+                        TvDataProviders.buildLocalPersonalInsights(activeProfile, loadedWx, loadedCal, loadedUsage, loadedWatchNext.size)
+                    } else {
+                        geminiCards
+                    }
+                    recomputeWithBlood(loadedApps, loadedWatchNext, loadedWx, loadedCal, updatedInsights, geminiMoviePicks)
                 }
             }
         }
@@ -366,6 +411,8 @@ private fun FuturisticBloodTvApp(
                         activeProfileIdx = (activeProfileIdx + 1) % profiles.size
                         geminiCards = emptyList()
                         geminiMoviePicks = emptyList()
+                    } else if (!activeProfile.isGoogleAccount) {
+                        launchTvGoogleAccountPicker()
                     } else {
                         showSettings = true
                     }
@@ -453,6 +500,7 @@ private fun FuturisticBloodTvApp(
                     },
                     onOpenUsageAccess = { TvDataProviders.openUsageAccessSettings(context) },
                     onOpenAndroidSettings = { TvDataProviders.openAndroidSettings(context) },
+                    onLinkGoogleAccount = { launchTvGoogleAccountPicker() },
                     onRefreshAll = {
                         profiles = TvDataProviders.loadProfiles(context, prefs)
                         runGeminiPersonalization(interactiveOAuth = true)
@@ -1223,6 +1271,7 @@ private fun SystemTabContent(
     onOpenSettings: () -> Unit,
     onOpenUsageAccess: () -> Unit,
     onOpenAndroidSettings: () -> Unit,
+    onLinkGoogleAccount: () -> Unit,
     onRefreshAll: () -> Unit
 ) {
     LazyColumn(
@@ -1300,8 +1349,8 @@ private fun SystemTabContent(
 
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                CyberPill("Configure Gemini & Profile", true, theme.primaryGlow, onOpenSettings)
-                CyberPill("Grant Watch History Access", false, theme.secondaryGlow, onOpenUsageAccess)
+                CyberPill("Link TV Google Account", true, theme.primaryGlow, onLinkGoogleAccount)
+                CyberPill("Configure Gemini Key", false, theme.secondaryGlow, onOpenSettings)
                 CyberPill("↻ Resync Account & AI", false, theme.secondaryGlow, onRefreshAll)
                 CyberPill("Android TV Settings", false, Color.White.copy(alpha = 0.3f), onOpenAndroidSettings)
             }

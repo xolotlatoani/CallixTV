@@ -1,0 +1,176 @@
+package com.blood.tvlauncher
+
+import android.content.ComponentName
+import android.content.Context
+import android.graphics.Bitmap
+import android.media.MediaMetadata
+import android.media.session.MediaController
+import android.media.session.MediaSessionManager
+import android.media.session.PlaybackState
+import android.service.notification.NotificationListenerService
+import android.util.Log
+import java.io.File
+import java.io.FileOutputStream
+import java.util.Locale
+
+class MediaCaptureService : NotificationListenerService() {
+    private var sessionManager: MediaSessionManager? = null
+    private val activeCallbacks = mutableMapOf<String, Pair<MediaController, MediaController.Callback>>()
+    private lateinit var prefs: LauncherPrefs
+
+    private val sessionsListener = MediaSessionManager.OnActiveSessionsChangedListener { controllers ->
+        syncControllers(controllers.orEmpty())
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        prefs = LauncherPrefs(this)
+    }
+
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        Log.i("MediaCaptureService", "Notification/MediaSession listener connected")
+        val sm = getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager ?: return
+        sessionManager = sm
+        val cn = ComponentName(this, MediaCaptureService::class.java)
+        runCatching {
+            sm.addOnActiveSessionsChangedListener(sessionsListener, cn)
+            syncControllers(sm.getActiveSessions(cn))
+        }.onFailure { err ->
+            Log.e("MediaCaptureService", "Failed to attach session listener", err)
+        }
+    }
+
+    override fun onListenerDisconnected() {
+        super.onListenerDisconnected()
+        cleanupControllers()
+        runCatching { sessionManager?.removeOnActiveSessionsChangedListener(sessionsListener) }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        cleanupControllers()
+        runCatching { sessionManager?.removeOnActiveSessionsChangedListener(sessionsListener) }
+    }
+
+    private fun cleanupControllers() {
+        for ((_, pair) in activeCallbacks) {
+            runCatching { pair.first.unregisterCallback(pair.second) }
+        }
+        activeCallbacks.clear()
+    }
+
+    private fun syncControllers(controllers: List<MediaController>) {
+        val currentTokens = controllers.map { it.sessionToken.toString() }.toSet()
+        val toRemove = activeCallbacks.keys.filter { it !in currentTokens }
+        for (key in toRemove) {
+            activeCallbacks.remove(key)?.let { (ctrl, cb) ->
+                runCatching { ctrl.unregisterCallback(cb) }
+            }
+        }
+
+        for (ctrl in controllers) {
+            val tokenKey = ctrl.sessionToken.toString()
+            captureSnapshot(ctrl)
+            if (!activeCallbacks.containsKey(tokenKey)) {
+                val cb = object : MediaController.Callback() {
+                    override fun onMetadataChanged(metadata: MediaMetadata?) {
+                        captureSnapshot(ctrl)
+                    }
+
+                    override fun onPlaybackStateChanged(state: PlaybackState?) {
+                        captureSnapshot(ctrl)
+                    }
+                }
+                ctrl.registerCallback(cb)
+                activeCallbacks[tokenKey] = ctrl to cb
+            }
+        }
+    }
+
+    private fun captureSnapshot(ctrl: MediaController) {
+        val meta = ctrl.metadata ?: return
+        val title = meta.getString(MediaMetadata.METADATA_KEY_TITLE)?.trim().orEmpty()
+        if (title.isBlank()) return
+
+        val pkg = ctrl.packageName.orEmpty()
+        if (pkg == packageName) return
+
+        val subtitleRaw = meta.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)?.trim().orEmpty()
+            .ifBlank { meta.getString(MediaMetadata.METADATA_KEY_ARTIST)?.trim().orEmpty() }
+            .ifBlank { meta.getString(MediaMetadata.METADATA_KEY_ALBUM)?.trim().orEmpty() }
+
+        val durationMs = meta.getLong(MediaMetadata.METADATA_KEY_DURATION).coerceAtLeast(0L)
+        val posMs = ctrl.playbackState?.position?.coerceAtLeast(0L) ?: 0L
+        val pct = if (durationMs > 0L) ((posMs * 100L) / durationMs).coerceIn(1L, 99L) else 15L
+
+        val timePart = when {
+            posMs > 0L && durationMs > 0L -> "Left off at ${formatTime(posMs)} / ${formatTime(durationMs)}"
+            posMs > 0L -> "Left off at ${formatTime(posMs)}"
+            else -> "Recently played"
+        }
+        val appShort = runCatching {
+            packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+        }.getOrDefault(pkg.substringAfterLast('.'))
+
+        val fullSubtitle = buildString {
+            append(appShort)
+            if (subtitleRaw.isNotBlank()) {
+                append(" • ")
+                append(subtitleRaw.take(28))
+            }
+            append(" • ")
+            append(timePart)
+        }
+
+        // Exact thumbnail: prefer URI, else persist the exact MediaMetadata Bitmap locally
+        var posterUri = meta.getString(MediaMetadata.METADATA_KEY_ART_URI)?.trim().orEmpty()
+            .ifBlank { meta.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI)?.trim().orEmpty() }
+            .ifBlank { meta.getString(MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI)?.trim().orEmpty() }
+
+        if (posterUri.isBlank()) {
+            val bmp = meta.getBitmap(MediaMetadata.METADATA_KEY_ART)
+                ?: meta.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+                ?: meta.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+            if (bmp != null) {
+                posterUri = saveThumbBitmap(pkg, title, bmp)
+            }
+        }
+
+        val item = WatchNextItem(
+            id = "media_${pkg}_${title.hashCode()}",
+            title = title,
+            subtitle = fullSubtitle,
+            appPackage = pkg,
+            intentUri = "",
+            posterUri = posterUri,
+            progressPct = pct,
+            lastEngagedMs = System.currentTimeMillis()
+        )
+        prefs.addSavedWatchNext(item)
+        Log.i("MediaCaptureService", "Captured: $title ($fullSubtitle) thumb=${posterUri.isNotBlank()}")
+    }
+
+    private fun saveThumbBitmap(pkg: String, title: String, bmp: Bitmap): String {
+        return runCatching {
+            val dir = File(filesDir, "thumbs").apply { mkdirs() }
+            val file = File(dir, "thumb_${(pkg + title).hashCode().toUInt()}.jpg")
+            FileOutputStream(file).use { out ->
+                bmp.compress(Bitmap.CompressFormat.JPEG, 88, out)
+            }
+            file.toURI().toString()
+        }.getOrDefault("")
+    }
+
+    private fun formatTime(ms: Long): String {
+        val totalSec = ms / 1000L
+        val h = totalSec / 3600L
+        val m = (totalSec % 3600L) / 60L
+        val s = totalSec % 60L
+        return if (h > 0L) {
+            String.format(Locale.US, "%d:%02d:%02d", h, m, s)
+        } else {
+            String.format(Locale.US, "%d:%02d", m, s)
+        }
+    }
+}

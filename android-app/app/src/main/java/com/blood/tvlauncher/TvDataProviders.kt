@@ -35,6 +35,9 @@ class LauncherPrefs(context: Context) {
     fun getCustomProfileName(): String = prefs.getString("custom_profile_name", "Living Room") ?: "Living Room"
     fun setCustomProfileName(name: String) = prefs.edit().putString("custom_profile_name", name.trim()).apply()
 
+    fun getLinkedGoogleEmail(): String = prefs.getString("linked_google_email", "") ?: ""
+    fun setLinkedGoogleEmail(email: String) = prefs.edit().putString("linked_google_email", email.trim()).apply()
+
     fun getTheme(): LauncherTheme {
         val raw = prefs.getString("theme_name", LauncherTheme.STOCK_FUTURE.name)
         return runCatching { LauncherTheme.valueOf(raw ?: "") }.getOrDefault(LauncherTheme.STOCK_FUTURE)
@@ -136,10 +139,77 @@ object TvDataProviders {
         }.onFailure { err ->
             Log.w("TvDataProviders", "AccountManager lookup failed: ${err.message}")
         }
+        val linked = prefs.getLinkedGoogleEmail()
+        if (linked.isNotBlank() && found.none { it.email.equals(linked, ignoreCase = true) }) {
+            val display = linked.substringBefore("@")
+                .replace('.', ' ')
+                .split(' ')
+                .joinToString(" ") { part -> part.replaceFirstChar { it.uppercase() } }
+            found.add(0, ProfileInfo(name = display, email = linked, isGoogleAccount = true))
+        }
         if (found.isEmpty()) {
             found.add(ProfileInfo(name = prefs.getCustomProfileName(), email = "tv.local", isGoogleAccount = false))
         }
         return found
+    }
+
+    /**
+     * Builds genuine personalized user brief cards locally from real TV account,
+     * 7-day viewing stats, live weather, and synced calendar — works even without a Gemini key.
+     */
+    fun buildLocalPersonalInsights(
+        profile: ProfileInfo,
+        weather: WeatherInfo,
+        calendar: List<CalendarEvent>,
+        usageHistory: List<String>,
+        watchNextCount: Int
+    ): List<InsightCard> {
+        val cards = mutableListOf<InsightCard>()
+        if (usageHistory.isNotEmpty()) {
+            cards.add(
+                InsightCard(
+                    tag = "YOUR WATCH HABITS",
+                    title = "Most Watched: ${usageHistory.first().substringBefore(" (")}",
+                    body = usageHistory.take(3).joinToString(" • "),
+                    actionPackage = ""
+                )
+            )
+        }
+        if (weather.condition.isNotBlank()) {
+            cards.add(
+                InsightCard(
+                    tag = "LOCAL WEATHER",
+                    title = "${weather.tempF}°F • ${weather.condition}",
+                    body = "${weather.city} — High ${weather.highF}°F, Low ${weather.lowF}°F today.",
+                    actionPackage = ""
+                )
+            )
+        }
+        if (calendar.isNotEmpty()) {
+            val ev = calendar.first()
+            cards.add(
+                InsightCard(
+                    tag = "YOUR CALENDAR",
+                    title = ev.title,
+                    body = "${ev.timeLabel} • ${ev.location}",
+                    actionPackage = ""
+                )
+            )
+        } else {
+            cards.add(
+                InsightCard(
+                    tag = "ACCOUNT",
+                    title = if (profile.isGoogleAccount) profile.name else "Link Your Google Account",
+                    body = if (profile.isGoogleAccount) {
+                        "${profile.email} • $watchNextCount items in Continue Watching"
+                    } else {
+                        "Click your avatar or System → Link TV Google Account for personal sync."
+                    },
+                    actionPackage = ""
+                )
+            )
+        }
+        return cards
     }
 
     private val posterCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String>>()
