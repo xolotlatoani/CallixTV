@@ -954,17 +954,56 @@ object TvDataProviders {
         return fallback
     }
 
+    private val directTitleUrls = mapOf(
+        "3 body problem" to "https://www.netflix.com/title/81024821",
+        "dark" to "https://www.netflix.com/title/80100172",
+        "glass onion" to "https://www.netflix.com/title/81458416",
+        "dune: part two" to "https://play.max.com/search?q=Dune%3A%20Part%20Two",
+        "the batman" to "https://play.max.com/search?q=The%20Batman",
+        "the last of us" to "https://play.max.com/search?q=The%20Last%20of%20Us",
+        "shogun" to "https://www.hulu.com/search?q=Shogun",
+        "the bear" to "https://www.hulu.com/search?q=The%20Bear",
+        "prey" to "https://www.hulu.com/search?q=Prey",
+        "andor" to "https://www.disneyplus.com/search?q=Andor",
+        "inside out 2" to "https://www.disneyplus.com/search?q=Inside%20Out%202",
+        "solo leveling" to "https://www.crunchyroll.com/search?q=Solo%20Leveling",
+        "frieren: beyond journey's end" to "https://www.crunchyroll.com/search?q=Frieren",
+        "fallout" to "https://app.primevideo.com/search?phrase=Fallout",
+        "interstellar" to "https://app.primevideo.com/search?phrase=Interstellar",
+        "oppenheimer" to "https://www.peacocktv.com/watch/search?q=Oppenheimer"
+    )
+
     fun launchTitleOrSearch(context: Context, prefs: LauncherPrefs, pick: MoviePick) {
-        if (pick.actionPackage.contains("youtube.tv", ignoreCase = true) && pick.title.isNotBlank()) {
-            val ytSearch = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=${Uri.encode(pick.title)}"))
-                .setPackage(pick.actionPackage)
+        val pkg = pick.actionPackage
+        val title = pick.title.trim()
+        if (pkg.isBlank()) return
+
+        val encoded = Uri.encode(title)
+        val directUrl = directTitleUrls[title.lowercase(Locale.US)]
+        val appSearchUrl = when {
+            pkg.contains("youtube.tv", true) -> "https://www.youtube.com/results?search_query=$encoded"
+            pkg.contains("netflix", true) -> "https://www.netflix.com/search?q=$encoded"
+            pkg.contains("wbd.stream", true) -> "https://play.max.com/search?q=$encoded"
+            pkg.contains("hulu", true) -> "https://www.hulu.com/search?q=$encoded"
+            pkg.contains("disney", true) -> "https://www.disneyplus.com/search?q=$encoded"
+            pkg.contains("amazonvideo", true) -> "https://app.primevideo.com/search?phrase=$encoded"
+            pkg.contains("crunchyroll", true) -> "https://www.crunchyroll.com/search?q=$encoded"
+            pkg.contains("peacock", true) -> "https://www.peacocktv.com/watch/search?q=$encoded"
+            else -> null
+        }
+
+        // Try direct title deep link first, then app-scoped search deep link, then fallback to app launch
+        val candidates = listOfNotNull(directUrl, appSearchUrl).distinct()
+        for (url in candidates) {
+            val deepIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                .setPackage(pkg)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (runCatching { context.startActivity(ytSearch) }.isSuccess) {
-                prefs.recordLaunch(pick.actionPackage)
+            if (runCatching { context.startActivity(deepIntent) }.isSuccess) {
+                prefs.recordLaunch(pkg)
                 return
             }
         }
-        launchApp(context, prefs, pick.actionPackage)
+        launchApp(context, prefs, pkg)
     }
 
     fun launchApp(context: Context, prefs: LauncherPrefs, packageName: String) {

@@ -61,4 +61,7 @@ dependencies {
     // Pure-JVM WebAssembly runtime to run Blood's 32-bit wasm32 engine on BOTH 32-bit & 64-bit TVs
     implementation("com.dylibso.chicory:runtime:1.7.5")
     implementation("com.dylibso.chicory:wasi:1.7.5")
+
+    // Pure-Java QR code generator for zero-typing Phone Setup & OAuth approval
+    implementation("com.google.zxing:core:3.5.3")
 }
