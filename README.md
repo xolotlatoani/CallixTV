@@ -6,13 +6,28 @@ Because the Blood engine compiles to portable 32-bit `wasm32` and runs inside th
 
 ## Screenshots
 
-| **For You — Rotating AI Hero Carousel & Smart-Ordered Apps** | **Discover — `✦ AI Recommendations`, Mood & Platform Filters** |
-| :---: | :---: |
-| ![CallixTV Home Hero Carousel](docs/screenshots/home-hero.png) | ![CallixTV Discover AI Recommendations](docs/screenshots/discover.png) |
-
-| **Full-Bleed Cinematic Title Modal — Ratings, Synopsis & Trailer** | **Apps — Clean Ad-Free Grid & Pin Favorites** |
-| :---: | :---: |
-| ![CallixTV Full-Bleed Cinematic Title Modal](docs/screenshots/title-modal.png) | ![CallixTV Apps Grid](docs/screenshots/apps.png) |
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <strong>For You — Rotating AI Hero Carousel &amp; Smart-Ordered Apps</strong><br/>
+      <img src="https://raw.githubusercontent.com/xolotlatoani/CallixTV/main/docs/screenshots/home-hero.png" alt="CallixTV Home Hero Carousel" width="100%" />
+    </td>
+    <td align="center" width="50%">
+      <strong>Discover — ✦ AI Recommendations, Mood &amp; Platform Filters</strong><br/>
+      <img src="https://raw.githubusercontent.com/xolotlatoani/CallixTV/main/docs/screenshots/discover.png" alt="CallixTV Discover AI Recommendations" width="100%" />
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <strong>Full-Bleed Cinematic Title Modal — Ratings, Synopsis &amp; Trailer</strong><br/>
+      <img src="https://raw.githubusercontent.com/xolotlatoani/CallixTV/main/docs/screenshots/title-modal.png" alt="CallixTV Full-Bleed Cinematic Title Modal" width="100%" />
+    </td>
+    <td align="center" width="50%">
+      <strong>Apps — Clean Ad-Free Grid &amp; Pin Favorites</strong><br/>
+      <img src="https://raw.githubusercontent.com/xolotlatoani/CallixTV/main/docs/screenshots/apps.png" alt="CallixTV Apps Grid" width="100%" />
+    </td>
+  </tr>
+</table>
 
 ## Tech Stack
 
