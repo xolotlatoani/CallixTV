@@ -527,12 +527,16 @@ object TvDataProviders {
             val stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_WEEKLY, start, end)
             val labelMap = apps.associate { it.packageName to it.label }
             stats
-                .filter { it.totalTimeInForeground > 60_000L && labelMap.containsKey(it.packageName) }
-                .sortedByDescending { it.totalTimeInForeground }
+                .filter { it.totalTimeInForeground > 0L && labelMap.containsKey(it.packageName) }
+                .groupBy { it.packageName }
+                .mapValues { (_, list) -> list.sumOf { it.totalTimeInForeground } }
+                .filterValues { it > 60_000L }
+                .entries
+                .sortedByDescending { it.value }
                 .take(6)
-                .forEach { st ->
-                    val mins = st.totalTimeInForeground / 60_000L
-                    results.add("${labelMap[st.packageName]} (${mins}m this week)")
+                .forEach { (pkg, totalMs) ->
+                    val mins = totalMs / 60_000L
+                    results.add("${labelMap[pkg]} (${mins}m this week)")
                 }
         }.onFailure { err ->
             Log.w("TvDataProviders", "UsageStats unavailable: ${err.message}")
@@ -934,6 +938,220 @@ object TvDataProviders {
                 .distinctBy { "${it.mediaType}:${it.title.lowercase(Locale.US)}" }
         }
     }
+
+    /**
+     * Fetches fresh, rotating Movies & TV Shows for a Discover mood/genre (e.g. Thriller, Sci-Fi, Anime).
+     * Uses TMDB Discover (rotating pages) when configured, or parallel iTunes + TVMaze rotating pools
+     * so every mood selection and Refresh click yields plenty of varied movies & shows.
+     */
+    suspend fun discoverByGenre(
+        mood: String,
+        pageSeed: Int,
+        installedApps: List<InstalledApp>,
+        tmdbApiKey: String = ""
+    ): List<MoviePick> = withContext(Dispatchers.IO) {
+        val fallbackPkg = installedApps.firstOrNull { it.isMedia }?.packageName.orEmpty()
+        val ytPkg = installedApps.firstOrNull { it.packageName.contains("youtube.tv") }?.packageName ?: fallbackPkg
+        val page = (pageSeed % 6) + 1
+
+        // 1. TMDB Discover API (rotating pages 1..6) when API key is configured
+        if (tmdbApiKey.isNotBlank()) {
+            val movieGenreId = when (mood.lowercase(Locale.US)) {
+                "sci-fi" -> "878"
+                "thriller" -> "53"
+                "anime" -> "16"
+                "action" -> "28"
+                "comedy" -> "35"
+                "drama" -> "18"
+                "family" -> "10751"
+                else -> ""
+            }
+            val tvGenreId = when (mood.lowercase(Locale.US)) {
+                "sci-fi" -> "10765"
+                "thriller" -> "9648"
+                "anime" -> "16"
+                "action" -> "10759"
+                "comedy" -> "35"
+                "drama" -> "18"
+                "family" -> "10751"
+                else -> ""
+            }
+            val fromTmdb = coroutineScope {
+                val mDef = async {
+                    runCatching {
+                        val gParam = if (movieGenreId.isNotBlank()) "&with_genres=$movieGenreId" else ""
+                        val url = "https://api.themoviedb.org/3/discover/movie?api_key=$tmdbApiKey&sort_by=popularity.desc&page=$page$gParam"
+                        httpClient.newCall(Request.Builder().url(url).build()).execute().use { res ->
+                            if (!res.isSuccessful) return@use emptyList<MoviePick>()
+                            val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("results") ?: return@use emptyList()
+                            buildList {
+                                for (i in 0 until minOf(arr.length(), 12)) {
+                                    val item = arr.getJSONObject(i)
+                                    val title = item.optString("title", "").trim()
+                                    if (title.isBlank()) continue
+                                    val posterPath = item.optString("backdrop_path", "").ifBlank { item.optString("poster_path", "") }
+                                    val poster = if (posterPath.isNotBlank()) "https://image.tmdb.org/t/p/w780$posterPath" else ""
+                                    val overview = item.optString("overview", "").trim()
+                                    val vote = item.optDouble("vote_average", 7.8)
+                                    add(
+                                        MoviePick(
+                                            title = title,
+                                            year = item.optString("release_date", "").take(4).ifBlank { "Movie" },
+                                            genre = if (mood == "All") "Trending Movie" else mood,
+                                            mediaType = "MOVIE",
+                                            platform = "TMDB",
+                                            matchPct = (vote * 10.0).toLong().coerceIn(75L, 99L),
+                                            reason = overview.take(85).ifBlank { "$mood pick via TMDB" },
+                                            actionPackage = fallbackPkg,
+                                            posterUrl = poster,
+                                            overview = overview
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }.getOrDefault(emptyList())
+                }
+                val tDef = async {
+                    runCatching {
+                        val gParam = if (tvGenreId.isNotBlank()) "&with_genres=$tvGenreId" else ""
+                        val url = "https://api.themoviedb.org/3/discover/tv?api_key=$tmdbApiKey&sort_by=popularity.desc&page=$page$gParam"
+                        httpClient.newCall(Request.Builder().url(url).build()).execute().use { res ->
+                            if (!res.isSuccessful) return@use emptyList<MoviePick>()
+                            val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("results") ?: return@use emptyList()
+                            buildList {
+                                for (i in 0 until minOf(arr.length(), 12)) {
+                                    val item = arr.getJSONObject(i)
+                                    val title = item.optString("name", "").trim()
+                                    if (title.isBlank()) continue
+                                    val posterPath = item.optString("backdrop_path", "").ifBlank { item.optString("poster_path", "") }
+                                    val poster = if (posterPath.isNotBlank()) "https://image.tmdb.org/t/p/w780$posterPath" else ""
+                                    val overview = item.optString("overview", "").trim()
+                                    val vote = item.optDouble("vote_average", 7.8)
+                                    add(
+                                        MoviePick(
+                                            title = title,
+                                            year = item.optString("first_air_date", "").take(4).ifBlank { "TV" },
+                                            genre = if (mood == "All") "Trending Series" else mood,
+                                            mediaType = "SERIES",
+                                            platform = "TMDB",
+                                            matchPct = (vote * 10.0).toLong().coerceIn(75L, 99L),
+                                            reason = overview.take(85).ifBlank { "$mood series via TMDB" },
+                                            actionPackage = fallbackPkg,
+                                            posterUrl = poster,
+                                            overview = overview
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }.getOrDefault(emptyList())
+                }
+                (mDef.await() + tDef.await()).shuffled(java.util.Random(pageSeed.toLong()))
+            }
+            if (fromTmdb.isNotEmpty()) return@withContext fromTmdb
+        }
+
+        // 2. Keyless rotating live pools (iTunes Movies + TVMaze Shows) — fresh set on every Refresh/click
+        val seedPools = mapOf(
+            "sci-fi" to listOf("sci-fi", "space", "cyberpunk", "alien", "galaxy", "future", "quantum", "dystopia"),
+            "thriller" to listOf("thriller", "mystery", "crime", "detective", "suspense", "heist", "spy", "conspiracy"),
+            "anime" to listOf("anime", "samurai", "dragon", "tokyo", "shonen", "demon", "mecha", "spirit"),
+            "action" to listOf("action", "mission", "warrior", "agent", "assassin", "vengeance", "tactical", "hero"),
+            "comedy" to listOf("comedy", "funny", "buddy", "wedding", "vacation", "office", "superbad", "party"),
+            "drama" to listOf("drama", "crown", "empire", "dynasty", "justice", "legend", "story", "brotherhood"),
+            "family" to listOf("pixar", "disney", "adventure", "magic", "princess", "dreamworks", "animal", "wonder"),
+            "all" to listOf("award", "epic", "journey", "shadow", "star", "chronicles", "midnight", "horizon")
+        )
+        val pool = seedPools[mood.lowercase(Locale.US)] ?: seedPools["all"]!!
+        val term1 = pool[pageSeed % pool.size]
+        val term2 = pool[(pageSeed + 3) % pool.size]
+
+        coroutineScope {
+            val m1 = async { fetchItunesMoviesByTerm(term1, mood, ytPkg, fallbackPkg) }
+            val m2 = async { fetchItunesMoviesByTerm(term2, mood, ytPkg, fallbackPkg) }
+            val t1 = async { fetchTvMazeShowsByTerm(term1, mood, installedApps, fallbackPkg) }
+            val t2 = async { fetchTvMazeShowsByTerm(term2, mood, installedApps, fallbackPkg) }
+            (m1.await() + m2.await() + t1.await() + t2.await())
+                .distinctBy { "${it.mediaType}:${it.title.lowercase(Locale.US)}" }
+                .shuffled(java.util.Random(pageSeed.toLong() + System.currentTimeMillis() / 1000L))
+        }
+    }
+
+    private fun fetchItunesMoviesByTerm(term: String, mood: String, ytPkg: String, fallbackPkg: String): List<MoviePick> = runCatching {
+        val enc = Uri.encode(term)
+        val req = Request.Builder().url("https://itunes.apple.com/search?term=$enc&media=movie&limit=10").build()
+        httpClient.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) return@use emptyList()
+            val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("results") ?: return@use emptyList()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val item = arr.getJSONObject(i)
+                    val name = item.optString("trackName", "").trim()
+                    if (name.isBlank()) continue
+                    val year = item.optString("releaseDate", "").take(4).ifBlank { "Movie" }
+                    val genre = item.optString("primaryGenreName", if (mood == "All") "Movie" else mood)
+                    val poster = item.optString("artworkUrl100", "").replace("100x100bb", "600x600bb")
+                    val desc = item.optString("longDescription", item.optString("shortDescription", "")).trim()
+                    add(
+                        MoviePick(
+                            title = name,
+                            year = year,
+                            genre = genre,
+                            mediaType = "MOVIE",
+                            platform = if (ytPkg.isNotBlank()) "YouTube" else "Movies",
+                            matchPct = (86L + (i % 13)).coerceAtMost(98L),
+                            reason = desc.take(85).ifBlank { "$mood • $year" },
+                            actionPackage = fallbackPkg,
+                            posterUrl = poster,
+                            overview = desc
+                        )
+                    )
+                }
+            }
+        }
+    }.getOrDefault(emptyList())
+
+    private fun fetchTvMazeShowsByTerm(term: String, mood: String, installedApps: List<InstalledApp>, fallbackPkg: String): List<MoviePick> = runCatching {
+        val enc = Uri.encode(term)
+        val req = Request.Builder().url("https://api.tvmaze.com/search/shows?q=$enc").build()
+        httpClient.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) return@use emptyList()
+            val arr = org.json.JSONArray(res.body?.string().orEmpty())
+            buildList {
+                for (i in 0 until minOf(arr.length(), 10)) {
+                    val show = arr.getJSONObject(i).optJSONObject("show") ?: continue
+                    val name = show.optString("name", "").trim()
+                    if (name.isBlank()) continue
+                    val premiered = show.optString("premiered", "").take(4).ifBlank { "TV" }
+                    val genresArr = show.optJSONArray("genres")
+                    val genre = if (genresArr != null && genresArr.length() > 0) genresArr.optString(0) else if (mood == "All") "Series" else mood
+                    val net = show.optJSONObject("webChannel")?.optString("name").orEmpty()
+                        .ifBlank { show.optJSONObject("network")?.optString("name").orEmpty() }
+                        .ifBlank { "TV Series" }
+                    val matchedPkg = matchPlatformPackage(net, installedApps, fallbackPkg)
+                    val imgObj = show.optJSONObject("image")
+                    val poster = imgObj?.optString("original").orEmpty().ifBlank { imgObj?.optString("medium").orEmpty() }
+                    val summary = show.optString("summary", "").replace(Regex("<[^>]*>"), "").trim()
+                    val rating = show.optJSONObject("rating")?.optDouble("average", 8.1) ?: 8.1
+                    add(
+                        MoviePick(
+                            title = name,
+                            year = premiered,
+                            genre = genre,
+                            mediaType = "SERIES",
+                            platform = net,
+                            matchPct = (rating * 10.0).toLong().coerceIn(78L, 98L),
+                            reason = summary.take(85).ifBlank { "$mood series on $net" },
+                            actionPackage = matchedPkg,
+                            posterUrl = poster,
+                            overview = summary
+                        )
+                    )
+                }
+            }
+        }
+    }.getOrDefault(emptyList())
 
     private fun matchPlatformPackage(networkName: String, apps: List<InstalledApp>, fallback: String): String {
         val n = networkName.lowercase(Locale.US)

@@ -2,17 +2,25 @@ package com.blood.tvlauncher
 
 import android.content.Context
 import android.util.Log
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.MediaType.Companion.toMediaType
+import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.URLDecoder
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /**
  * Lightweight local-Wi-Fi HTTP setup server running on the TV so the user can configure
- * Weather City, TMDB key/OAuth, and optional Gemini key from their phone browser—zero remote typing!
+ * Weather City and 1-tap OAuth logins (TMDB / Google) from their phone browser—
+ * automatically redirecting back to the TV with zero manual key copying!
  */
 class PhoneSetupServer(
     private val context: Context,
@@ -23,6 +31,11 @@ class PhoneSetupServer(
     private var running = false
     private var serverSocket: ServerSocket? = null
     val port: Int = 8765
+
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .build()
 
     fun getLocalUrl(): String {
         val ip = findLanIpv4() ?: "127.0.0.1"
@@ -62,6 +75,10 @@ class PhoneSetupServer(
             val requestLine = reader.readLine() ?: return
             val parts = requestLine.split(" ")
             val method = parts.getOrNull(0) ?: "GET"
+            val rawTarget = parts.getOrNull(1) ?: "/"
+            val path = rawTarget.substringBefore("?")
+            val queryStr = rawTarget.substringAfter("?", "")
+            val query = parseForm(queryStr)
 
             var contentLength = 0
             while (true) {
@@ -72,6 +89,50 @@ class PhoneSetupServer(
                 }
             }
 
+            // 1. 1-Tap TMDB OAuth Start -> redirects phone straight to TMDB Approve with automatic callback back to TV
+            if (path == "/tmdb-start") {
+                val tmdbKey = prefs.getTmdbApiKey().trim()
+                if (tmdbKey.isBlank()) {
+                    sendHtml(
+                        s,
+                        buildHtml(
+                            "<div class='warn'>TMDB needs a one-time app API key before 1-tap login can run. " +
+                                "Open <b>Developer / Custom Keys</b> below to save your free TMDB key once — after that, TMDB login is 1-tap automatic!</div>"
+                        )
+                    )
+                    return
+                }
+                val token = fetchTmdbRequestTokenSync(tmdbKey)
+                if (token.isNullOrBlank()) {
+                    sendHtml(s, buildHtml("<div class='warn'>Could not start TMDB login. Check your TMDB API key or Wi-Fi connection.</div>"))
+                    return
+                }
+                val callbackUrl = "${getLocalUrl()}/tmdb-callback"
+                val encodedCb = URLEncoder.encode(callbackUrl, "UTF-8")
+                val approveUrl = "https://www.themoviedb.org/authenticate/$token?redirect_to=$encodedCb"
+                sendRedirect(s, approveUrl)
+                return
+            }
+
+            // 2. Automatic TMDB OAuth Callback -> TMDB bounces phone right back here after tapping Approve!
+            if (path == "/tmdb-callback") {
+                val approved = query["approved"] == "true"
+                val token = query["request_token"].orEmpty()
+                val tmdbKey = prefs.getTmdbApiKey().trim()
+                if (approved && token.isNotBlank() && tmdbKey.isNotBlank()) {
+                    val sid = completeTmdbSessionSync(tmdbKey, token)
+                    if (!sid.isNullOrBlank()) {
+                        prefs.setTmdbSessionId(sid)
+                        onConfigUpdated()
+                        sendHtml(s, buildHtml("<div class='ok'>✓ TMDB Watchlist connected automatically! Your TV just updated live.</div>"))
+                        return
+                    }
+                }
+                sendHtml(s, buildHtml("<div class='warn'>TMDB login was cancelled or expired. Tap Connect TMDB to try again.</div>"))
+                return
+            }
+
+            // 3. POST form save (Weather City / Profile / Optional Keys)
             var savedBanner = ""
             if (method.equals("POST", ignoreCase = true) && contentLength > 0) {
                 val buf = CharArray(contentLength.coerceAtMost(16_384))
@@ -82,21 +143,56 @@ class PhoneSetupServer(
                 form["tmdb_key"]?.let { if (it.isNotBlank()) prefs.setTmdbApiKey(it) }
                 form["gemini_key"]?.let { if (it.isNotBlank()) prefs.setGeminiApiKey(it) }
                 form["profile_name"]?.let { if (it.isNotBlank()) prefs.setCustomProfileName(it) }
-                savedBanner = "<div class='ok'>Saved! Your TV launcher just updated live.</div>"
+                savedBanner = "<div class='ok'>✓ Saved! Your TV launcher just updated live.</div>"
                 onConfigUpdated()
             }
 
-            val html = buildHtml(savedBanner)
-            val bytes = html.toByteArray(Charsets.UTF_8)
-            val out = s.getOutputStream()
-            val headers = "HTTP/1.1 200 OK\r\n" +
-                "Content-Type: text/html; charset=utf-8\r\n" +
-                "Content-Length: ${bytes.size}\r\n" +
-                "Connection: close\r\n\r\n"
-            out.write(headers.toByteArray(Charsets.UTF_8))
-            out.write(bytes)
-            out.flush()
+            sendHtml(s, buildHtml(savedBanner))
         }
+    }
+
+    private fun fetchTmdbRequestTokenSync(apiKey: String): String? = runCatching {
+        val req = Request.Builder()
+            .url("https://api.themoviedb.org/3/authentication/token/new?api_key=$apiKey")
+            .build()
+        http.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) return@use null
+            JSONObject(res.body?.string().orEmpty()).optString("request_token", "").ifBlank { null }
+        }
+    }.getOrNull()
+
+    private fun completeTmdbSessionSync(apiKey: String, requestToken: String): String? = runCatching {
+        val payload = JSONObject().put("request_token", requestToken).toString()
+        val req = Request.Builder()
+            .url("https://api.themoviedb.org/3/authentication/session/new?api_key=$apiKey")
+            .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+        http.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) return@use null
+            JSONObject(res.body?.string().orEmpty()).optString("session_id", "").ifBlank { null }
+        }
+    }.getOrNull()
+
+    private fun sendRedirect(s: java.net.Socket, location: String) {
+        val out = s.getOutputStream()
+        val headers = "HTTP/1.1 302 Found\r\n" +
+            "Location: $location\r\n" +
+            "Content-Length: 0\r\n" +
+            "Connection: close\r\n\r\n"
+        out.write(headers.toByteArray(Charsets.UTF_8))
+        out.flush()
+    }
+
+    private fun sendHtml(s: java.net.Socket, html: String) {
+        val bytes = html.toByteArray(Charsets.UTF_8)
+        val out = s.getOutputStream()
+        val headers = "HTTP/1.1 200 OK\r\n" +
+            "Content-Type: text/html; charset=utf-8\r\n" +
+            "Content-Length: ${bytes.size}\r\n" +
+            "Connection: close\r\n\r\n"
+        out.write(headers.toByteArray(Charsets.UTF_8))
+        out.write(bytes)
+        out.flush()
     }
 
     private fun parseForm(body: String): Map<String, String> {
@@ -120,9 +216,18 @@ class PhoneSetupServer(
 
     private fun buildHtml(banner: String): String {
         val city = esc(prefs.getCityOverride())
-        val hasTmdb = if (prefs.getTmdbApiKey().isNotBlank()) "Configured (leave blank to keep)" else "Paste free TMDB v3 API key"
-        val hasGemini = if (prefs.getGeminiApiKey().isNotBlank()) "Configured (leave blank to keep)" else "Optional Gemini API key"
+        val hasTmdbKey = prefs.getTmdbApiKey().isNotBlank()
+        val hasTmdbSession = prefs.getTmdbSessionId().isNotBlank()
+        val hasGemini = prefs.getGeminiApiKey().isNotBlank()
         val prof = esc(prefs.getCustomProfileName())
+
+        val tmdbStatus = when {
+            hasTmdbSession -> "<span class='badge green'>CONNECTED</span>"
+            hasTmdbKey -> "<span class='badge blue'>READY FOR 1-TAP</span>"
+            else -> "<span class='badge muted'>NEEDS APP KEY</span>"
+        }
+        val geminiStatus = if (hasGemini) "<span class='badge green'>CONNECTED</span>" else "<span class='badge muted'>OPTIONAL</span>"
+
         return """
             <!doctype html>
             <html>
@@ -130,41 +235,87 @@ class PhoneSetupServer(
               <meta name="viewport" content="width=device-width, initial-scale=1" />
               <title>TV Launcher Phone Setup</title>
               <style>
-                body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; background:#0b0f1a; color:#f1f5f9; margin:0; padding:24px; }
-                .card { max-width:460px; margin:0 auto; background:#141b2d; border:1px solid #26314d; border-radius:18px; padding:22px; }
-                h1 { font-size:20px; margin:0 0 6px; color:#8ab4f8; }
-                p { font-size:13px; color:#94a3b8; margin:0 0 18px; }
-                label { display:block; font-size:12px; color:#cbd5e1; margin:14px 0 6px; font-weight:600; }
-                input { width:100%; box-sizing:border-box; padding:12px; border-radius:10px; border:1px solid #334155; background:#0b1020; color:#fff; font-size:15px; }
-                button { width:100%; margin-top:20px; padding:14px; border:0; border-radius:12px; background:#8ab4f8; color:#0b0f1a; font-size:16px; font-weight:700; cursor:pointer; }
-                .ok { background:#064e3b; border:1px solid #34d399; color:#ecfdf5; padding:12px; border-radius:10px; margin-bottom:14px; font-size:13px; }
-                .hint { font-size:11px; color:#64748b; margin-top:4px; }
+                * { box-sizing: border-box; }
+                body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background:#090d16; color:#f1f5f9; margin:0; padding:20px; }
+                .wrap { max-width:460px; margin:0 auto; display:flex; flex-direction:column; gap:16px; }
+                .card { background:#12192b; border:1px solid #24314f; border-radius:18px; padding:20px; }
+                h1 { font-size:21px; margin:0 0 4px; color:#8ab4f8; }
+                h2 { font-size:14px; margin:0 0 10px; color:#cbd5e1; text-transform:uppercase; letter-spacing:0.8px; display:flex; justify-content:space-between; align-items:center; }
+                p { font-size:13px; color:#94a3b8; margin:0 0 12px; line-height:1.45; }
+                label { display:block; font-size:12px; color:#cbd5e1; margin:12px 0 6px; font-weight:600; }
+                input { width:100%; padding:12px; border-radius:10px; border:1px solid #334155; background:#0a0f1d; color:#fff; font-size:15px; }
+                .btn { display:block; width:100%; text-align:center; text-decoration:none; margin-top:12px; padding:13px 16px; border:0; border-radius:12px; background:#8ab4f8; color:#090d16; font-size:15px; font-weight:700; cursor:pointer; }
+                .btn-tmdb { background:linear-gradient(135deg,#01b4e4,#90cea1); color:#05141f; }
+                .btn-sec { background:#1e293b; color:#e2e8f0; border:1px solid #334155; }
+                .ok { background:#064e3b; border:1px solid #34d399; color:#ecfdf5; padding:12px 14px; border-radius:12px; font-size:13px; }
+                .warn { background:#451a03; border:1px solid #f59e0b; color:#fef3c7; padding:12px 14px; border-radius:12px; font-size:13px; }
+                .badge { font-size:10px; padding:3px 8px; border-radius:99px; font-weight:800; letter-spacing:0.6px; }
+                .green { background:#064e3b; color:#4ade80; }
+                .blue { background:#172554; color:#60a5fa; }
+                .muted { background:#1e293b; color:#94a3b8; }
+                .chips { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }
+                .chip { background:#1e293b; color:#cbd5e1; border:1px solid #334155; border-radius:99px; padding:6px 12px; font-size:12px; cursor:pointer; }
+                details { margin-top:4px; }
+                summary { font-size:13px; color:#94a3b8; cursor:pointer; font-weight:600; }
+                .hint { font-size:11px; color:#64748b; margin-top:6px; line-height:1.4; }
                 a { color:#38bdf8; }
               </style>
             </head>
             <body>
-              <div class="card">
-                <h1>TV Launcher • Phone Setup</h1>
-                <p>Configure your TV from your phone over local Wi-Fi — no remote typing needed.</p>
-                $banner
-                <form method="POST" action="/">
-                  <label>Weather City (NOAA / Open-Meteo)</label>
-                  <input name="city" value="$city" placeholder="e.g. Atlanta, GA" />
+              <div class="wrap">
+                <div class="card">
+                  <h1>TV Launcher • Phone Setup</h1>
+                  <p>1-tap setup over your home Wi-Fi. Changes sync straight to your TV instantly.</p>
+                  $banner
+                </div>
 
-                  <label>TMDB API Key (Movies, TV &amp; Watchlist OAuth)</label>
-                  <input name="tmdb_key" placeholder="$hasTmdb" />
-                  <div class="hint">Free key: <a href="https://www.themoviedb.org/settings/api" target="_blank">themoviedb.org/settings/api</a></div>
+                <div class="card">
+                  <h2>Weather &amp; Cozy Backdrop</h2>
+                  <form method="POST" action="/" id="cityForm">
+                    <input name="city" id="cityInput" value="$city" placeholder="e.g. Atlanta, GA" />
+                    <div class="chips">
+                      <button type="button" class="chip" onclick="setCity('Atlanta, GA')">Atlanta</button>
+                      <button type="button" class="chip" onclick="setCity('New York, NY')">New York</button>
+                      <button type="button" class="chip" onclick="setCity('Miami, FL')">Miami</button>
+                      <button type="button" class="chip" onclick="setCity('Chicago, IL')">Chicago</button>
+                      <button type="button" class="chip" onclick="setCity('Los Angeles, CA')">LA</button>
+                    </div>
+                    <button type="submit" class="btn">Save City to TV</button>
+                  </form>
+                </div>
 
-                  <label>Display Name (Fallback)</label>
-                  <input name="profile_name" value="$prof" placeholder="Living Room" />
+                <div class="card">
+                  <h2>TMDB Watchlist $tmdbStatus</h2>
+                  <p>Sign in with your TMDB account — redirects straight back to your TV automatically after you tap Approve.</p>
+                  <a href="/tmdb-start" class="btn btn-tmdb">${if (hasTmdbSession) "↻ Reconnect TMDB (1-Tap)" else "▶ Sign In with TMDB (1-Tap)"}</a>
+                </div>
 
-                  <label>Gemini API Key (Optional)</label>
-                  <input name="gemini_key" placeholder="$hasGemini" />
-                  <div class="hint">Free key: <a href="https://aistudio.google.com/apikey" target="_blank">aistudio.google.com/apikey</a></div>
-
-                  <button type="submit">Send &amp; Save to TV</button>
-                </form>
+                <div class="card">
+                  <h2>Developer / Custom Keys $geminiStatus</h2>
+                  <details>
+                    <summary>Tap to manage optional TMDB / Gemini API keys</summary>
+                    <form method="POST" action="/" id="keysForm">
+                      <label>TMDB App API Key (one-time for 1-tap OAuth)</label>
+                      <input name="tmdb_key" placeholder="${if (hasTmdbKey) "Saved (leave blank to keep)" else "Paste TMDB v3 key"}" onpaste="autoSubmitLater()" />
+                      <label>Gemini API Key (optional cloud AI)</label>
+                      <input name="gemini_key" placeholder="${if (hasGemini) "Saved (leave blank to keep)" else "Paste Gemini key"}" onpaste="autoSubmitLater()" />
+                      <label>Display Name (Fallback)</label>
+                      <input name="profile_name" value="$prof" placeholder="Living Room" />
+                      <button type="submit" class="btn btn-sec">Save Keys to TV</button>
+                      <div class="hint">Note: Google AI Studio &amp; TMDB require creating a personal developer key once on their site (<a href="https://www.themoviedb.org/settings/api" target="_blank">TMDB</a> / <a href="https://aistudio.google.com/apikey" target="_blank">Gemini</a>). When you publish this app with your own bundled OAuth Client ID, end users won't see this section at all.</div>
+                    </form>
+                  </details>
+                </div>
               </div>
+              <script>
+                function setCity(c) {
+                  document.getElementById('cityInput').value = c;
+                  document.getElementById('cityForm').submit();
+                }
+                function autoSubmitLater() {
+                  setTimeout(function() { document.getElementById('keysForm').submit(); }, 250);
+                }
+              </script>
             </body>
             </html>
         """.trimIndent()

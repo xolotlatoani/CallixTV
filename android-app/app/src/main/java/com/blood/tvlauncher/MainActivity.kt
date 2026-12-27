@@ -188,6 +188,7 @@ private fun FuturisticBloodTvApp(
     var discoverPrompt by remember { mutableStateOf("") }
     var discoverMood by remember { mutableStateOf("All") }
     var discoverPlatform by remember { mutableStateOf("All") }
+    var discoverPageSeed by remember { mutableIntStateOf(0) }
     var liveSearchResults by remember { mutableStateOf<List<MoviePick>>(emptyList()) }
     var isSearchingLive by remember { mutableStateOf(false) }
     var selectedPick by remember { mutableStateOf<MoviePick?>(null) }
@@ -477,6 +478,15 @@ private fun FuturisticBloodTvApp(
                 clockText = clockText,
                 dateText = dateText,
                 engineBadge = homeState.engineBadge,
+                onGlobalSearchClick = {
+                    val assist = Intent(Intent.ACTION_ASSIST).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    val search = Intent(Intent.ACTION_SEARCH).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    val launched = runCatching { context.startActivity(assist) }.isSuccess ||
+                        runCatching { context.startActivity(search) }.isSuccess
+                    if (!launched) {
+                        activeTab = NavTab.DISCOVER
+                    }
+                },
                 onProfileClick = {
                     selectedInsight = InsightCard(
                         tag = "ACCOUNT",
@@ -547,9 +557,27 @@ private fun FuturisticBloodTvApp(
                     onPromptChange = { discoverPrompt = it },
                     onMoodSelect = { mood ->
                         discoverMood = mood
-                        if (mood == "All") {
-                            discoverPrompt = ""
-                            liveSearchResults = emptyList()
+                        discoverPrompt = ""
+                        discoverPlatform = "All"
+                        val nextSeed = discoverPageSeed + 1
+                        discoverPageSeed = nextSeed
+                        scope.launch {
+                            isSearchingLive = true
+                            liveSearchResults = TvDataProviders.discoverByGenre(mood, nextSeed, rawApps, prefs.getTmdbApiKey())
+                            isSearchingLive = false
+                        }
+                    },
+                    onRefreshDiscover = {
+                        val nextSeed = discoverPageSeed + 1
+                        discoverPageSeed = nextSeed
+                        scope.launch {
+                            isSearchingLive = true
+                            liveSearchResults = if (discoverPrompt.isNotBlank()) {
+                                TvDataProviders.searchLiveCatalog(discoverPrompt.trim(), rawApps, prefs.getTmdbApiKey())
+                            } else {
+                                TvDataProviders.discoverByGenre(discoverMood, nextSeed, rawApps, prefs.getTmdbApiKey())
+                            }
+                            isSearchingLive = false
                         }
                     },
                     onPlatformSelect = { plat -> discoverPlatform = plat },
@@ -793,66 +821,412 @@ private fun FuturisticBloodTvApp(
         )
     }
 
-    // Contextual Modal for Personal Brief Cards (Weather / Watch Habits / Account / Calendar — NEVER Gemini key!)
+    // Feature-Rich Contextual Modal for Personal Brief Cards (Weather / Watch Habits / Vibe / Calendar / Health / Account)
     selectedInsight?.let { card ->
         val tag = card.tag.uppercase(Locale.US)
+        val modalAccent = when {
+            tag.contains("WEATHER") -> Color(0xFFFFB86C)
+            tag.contains("HABIT") -> theme.primaryGlow
+            tag.contains("HEALTH") -> Color(0xFF4ADE80)
+            tag.contains("CALENDAR") -> Color(0xFF38BDF8)
+            else -> theme.secondaryGlow
+        }
         AlertDialog(
             onDismissRequest = { selectedInsight = null },
-            containerColor = Color(0xFF121622),
+            containerColor = Color(0xFF0F1422),
             title = {
-                Column {
-                    Text(tag, color = theme.secondaryGlow, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(card.title, color = TextBright, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(modalAccent)
+                            )
+                            Text(
+                                text = tag,
+                                color = modalAccent,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 1.4.sp
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(card.title, color = TextBright, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     when {
                         tag.contains("WEATHER") -> {
+                            // Hero Temperature & Condition Glass Card
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(modalAccent.copy(alpha = 0.12f))
+                                    .border(1.dp, modalAccent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                                    .padding(16.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(
+                                        text = if (weather.condition.isNotBlank()) "${weather.tempF}°" else "--°",
+                                        fontSize = 46.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = TextBright
+                                    )
+                                    Column(modifier = Modifier.padding(bottom = 6.dp)) {
+                                        Text(
+                                            text = weather.condition.ifBlank { "Loading..." },
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = TextBright
+                                        )
+                                        Text(
+                                            text = weather.city.ifBlank { "Local Area" },
+                                            fontSize = 12.sp,
+                                            color = modalAccent,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    HudChip("LIVE NOAA", modalAccent)
+                                }
+                            }
+
+                            // Visual Low / High Temperature Range Bar
+                            if (weather.condition.isNotBlank()) {
+                                val span = (weather.highF - weather.lowF).coerceAtLeast(1)
+                                val pos = ((weather.tempF - weather.lowF).toFloat() / span.toFloat()).coerceIn(0.12f, 0.95f)
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(GlassCard)
+                                        .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(12.dp))
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("TODAY'S RANGE", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = TextMuted, letterSpacing = 1.sp)
+                                        Text("Low ${weather.lowF}°F  •  High ${weather.highF}°F", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TextBright)
+                                    }
+                                    LinearProgressIndicator(
+                                        progress = { pos },
+                                        modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)),
+                                        color = modalAccent,
+                                        trackColor = Color.White.copy(alpha = 0.14f)
+                                    )
+                                }
+                            }
+
+                            // Ambient Backdrop Status Strip
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(GlassCard)
+                                        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+                                        .padding(12.dp)
+                                ) {
+                                    Text("COZY BACKDROP", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = modalAccent)
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text("Live-Synced & Rotating", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextBright)
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(GlassCard)
+                                        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+                                        .padding(12.dp)
+                                ) {
+                                    Text("CUSTOM CITY", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = theme.secondaryGlow)
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(prefs.getCityOverride().ifBlank { "Auto (Scan QR to set)" }, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextBright, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+
+                        tag.contains("HABIT") -> {
+                            val parsed = usageHistory.map { line ->
+                                val name = line.substringBefore(" (")
+                                val mins = Regex("\\((\\d+)m").find(line)?.groupValues?.get(1)?.toLongOrNull() ?: 1L
+                                name to mins
+                            }
+                            val totalMins = parsed.sumOf { it.second }.coerceAtLeast(1L)
+                            val maxMins = (parsed.maxOfOrNull { it.second } ?: 1L).coerceAtLeast(1L)
+                            val totalLbl = if (totalMins >= 60L) "${totalMins / 60}h ${totalMins % 60}m" else "${totalMins}m"
+
+                            if (parsed.isEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(GlassCard)
+                                        .padding(16.dp)
+                                ) {
+                                    Text("No viewing history recorded yet. Watch your favorite apps to populate live 7-day charts.", color = TextMuted, fontSize = 13.sp)
+                                }
+                            } else {
+                                // KPI Summary Row
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(modalAccent.copy(alpha = 0.14f))
+                                            .border(1.dp, modalAccent.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                                            .padding(12.dp)
+                                    ) {
+                                        Text("7-DAY TOTAL", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = modalAccent, letterSpacing = 1.sp)
+                                        Text(totalLbl, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = TextBright)
+                                    }
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(GlassCard)
+                                            .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(12.dp))
+                                            .padding(12.dp)
+                                    ) {
+                                        Text("#1 FAVORITE", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = theme.secondaryGlow, letterSpacing = 1.sp)
+                                        Text(parsed.first().first, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextBright, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+
+                                // Proportional Bar Chart
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(GlassCard)
+                                        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    for ((appName, mins) in parsed.take(5)) {
+                                        val frac = (mins.toFloat() / maxMins.toFloat()).coerceIn(0.08f, 1f)
+                                        val sharePct = ((mins * 100L) / totalMins).coerceIn(1L, 100L)
+                                        val timeLbl = if (mins >= 60L) "${mins / 60}h ${mins % 60}m" else "${mins}m"
+                                        val barColor = platformAccentColor(appName, modalAccent)
+                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                Text(appName, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextBright)
+                                                Text("$timeLbl  ($sharePct%)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = barColor)
+                                            }
+                                            LinearProgressIndicator(
+                                                progress = { frac },
+                                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                                                color = barColor,
+                                                trackColor = Color.White.copy(alpha = 0.12f)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        tag.contains("HEALTH") -> {
+                            val ramFrac = if (telemetry.ramTotalMb > 0) (telemetry.ramUsedMb.toFloat() / telemetry.ramTotalMb.toFloat()).coerceIn(0f, 1f) else 0.5f
+                            val ramPct = (ramFrac * 100).toInt()
+                            val stUsed = (telemetry.storageTotalGb - telemetry.storageFreeGb).coerceAtLeast(0f)
+                            val stFrac = if (telemetry.storageTotalGb > 0f) (stUsed / telemetry.storageTotalGb).coerceIn(0f, 1f) else 0.4f
+                            val stFreePct = ((1f - stFrac) * 100).toInt()
+
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(GlassCard)
+                                    .border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.3f), RoundedCornerShape(12.dp))
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("MEMORY (RAM)", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF38BDF8), letterSpacing = 1.sp)
+                                    Text("${telemetry.ramUsedMb} / ${telemetry.ramTotalMb} MB ($ramPct%)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TextBright)
+                                }
+                                LinearProgressIndicator(
+                                    progress = { ramFrac },
+                                    modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)),
+                                    color = Color(0xFF38BDF8),
+                                    trackColor = Color.White.copy(alpha = 0.12f)
+                                )
+                            }
+
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(GlassCard)
+                                    .border(1.dp, modalAccent.copy(alpha = 0.3f), RoundedCornerShape(12.dp))
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("INTERNAL STORAGE", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = modalAccent, letterSpacing = 1.sp)
+                                    Text(String.format(Locale.US, "%.1f / %.1f GB free (%d%%)", telemetry.storageFreeGb, telemetry.storageTotalGb, stFreePct), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TextBright)
+                                }
+                                LinearProgressIndicator(
+                                    progress = { stFrac },
+                                    modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)),
+                                    color = modalAccent,
+                                    trackColor = Color.White.copy(alpha = 0.12f)
+                                )
+                            }
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                HudChip("AD-FREE OS", modalAccent)
+                                HudChip("FAST MODE", theme.primaryGlow)
+                                HudChip("BLOOD WASM", theme.secondaryGlow)
+                            }
+                        }
+
+                        tag.contains("ACCOUNT") -> {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(modalAccent.copy(alpha = 0.12f))
+                                    .border(1.dp, modalAccent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                                    .padding(14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(50.dp)
+                                        .clip(CircleShape)
+                                        .background(modalAccent.copy(alpha = 0.25f))
+                                        .border(2.dp, modalAccent, CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(activeProfile.name.take(1).uppercase(), fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = TextBright)
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(activeProfile.name, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextBright)
+                                    Text(activeProfile.email, fontSize = 12.sp, color = TextMuted)
+                                }
+                                HudChip(if (activeProfile.isGoogleAccount) "LINKED" else "LOCAL", if (activeProfile.isGoogleAccount) Color(0xFF4ADE80) else modalAccent)
+                            }
+
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(GlassCard)
+                                        .padding(12.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text("${homeState.totalApps}", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = theme.primaryGlow)
+                                    Text("Apps", fontSize = 11.sp, color = TextMuted)
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(GlassCard)
+                                        .padding(12.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text("${homeState.playNext.size}", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = theme.secondaryGlow)
+                                    Text("Resume", fontSize = 11.sp, color = TextMuted)
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(GlassCard)
+                                        .padding(12.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text("${calendarEvents.size}", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF38BDF8))
+                                    Text("Events 36h", fontSize = 11.sp, color = TextMuted)
+                                }
+                            }
+                        }
+
+                        tag.contains("CALENDAR") -> {
+                            if (calendarEvents.isEmpty()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color(0xFF4ADE80).copy(alpha = 0.12f))
+                                        .border(1.dp, Color(0xFF4ADE80).copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                                        .padding(16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    HudChip("36H CLEAR", Color(0xFF4ADE80))
+                                    Text("No upcoming events — uninterrupted movie & show time ahead.", color = TextBright, fontSize = 13.sp)
+                                }
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    for (ev in calendarEvents) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(GlassCard)
+                                                .border(1.dp, modalAccent.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+                                                .padding(12.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(ev.title, color = TextBright, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                                if (ev.location.isNotBlank()) {
+                                                    Text(ev.location, color = TextMuted, fontSize = 11.sp)
+                                                }
+                                            }
+                                            HudChip(ev.timeLabel, modalAccent)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        else -> {
+                            // Morning / Afternoon / Evening Vibe rich panel
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (weather.condition.isNotBlank()) {
+                                    HudChip("${weather.tempF}°F ${weather.condition}", Color(0xFFFFB86C))
+                                }
+                                if (telemetry.topPlatformThisWeek.isNotBlank()) {
+                                    HudChip("TOP: ${telemetry.topPlatformThisWeek}", theme.primaryGlow)
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(modalAccent.copy(alpha = 0.10f))
+                                    .border(1.dp, modalAccent.copy(alpha = 0.3f), RoundedCornerShape(12.dp))
+                                    .padding(14.dp)
+                            ) {
+                                Text(card.body, color = TextBright, fontSize = 14.sp)
+                            }
                             Text(
-                                text = if (weather.condition.isNotBlank()) {
-                                    "${weather.city}: Currently ${weather.tempF}°F and ${weather.condition}.\nToday's range: High ${weather.highF}°F / Low ${weather.lowF}°F."
-                                } else {
-                                    card.body
-                                },
-                                color = TextBright,
-                                fontSize = 14.sp
-                            )
-                            Text(
-                                text = "Your launcher's cozy background automatically matches this weather in real time.",
+                                text = "Play Next & Discover are automatically ranked for this vibe.",
                                 color = TextMuted,
                                 fontSize = 12.sp
                             )
-                        }
-                        tag.contains("HABIT") -> {
-                            Text("Your 7-Day Streaming Breakdown:", color = theme.primaryGlow, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                            if (usageHistory.isEmpty()) {
-                                Text("No viewing history recorded yet. Watch your favorite apps to populate weekly insights.", color = TextMuted, fontSize = 13.sp)
-                            } else {
-                                for (entry in usageHistory) {
-                                    Text("•  $entry", color = TextBright, fontSize = 14.sp)
-                                }
-                            }
-                        }
-                        tag.contains("ACCOUNT") -> {
-                            Text("Profile: ${activeProfile.name}", color = TextBright, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                            Text("Account: ${activeProfile.email}", color = TextMuted, fontSize = 13.sp)
-                            Text("Top Platform This Week: ${telemetry.topPlatformThisWeek}", color = theme.secondaryGlow, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                            Text("Apps indexed: ${homeState.totalApps}  •  Continue Watching titles: ${homeState.playNext.size}", color = TextMuted, fontSize = 13.sp)
-                            Text("Synced Calendar events (next 36h): ${calendarEvents.size}", color = TextMuted, fontSize = 13.sp)
-                        }
-                        tag.contains("CALENDAR") -> {
-                            if (calendarEvents.isEmpty()) {
-                                Text("No upcoming calendar events in the next 36 hours.", color = TextMuted, fontSize = 13.sp)
-                            } else {
-                                for (ev in calendarEvents) {
-                                    Text("•  ${ev.title} (${ev.timeLabel})", color = TextBright, fontSize = 14.sp)
-                                }
-                            }
-                        }
-                        else -> {
-                            Text(card.body, color = TextBright, fontSize = 14.sp)
                         }
                     }
                 }
@@ -860,36 +1234,57 @@ private fun FuturisticBloodTvApp(
             confirmButton = {
                 when {
                     tag.contains("WEATHER") -> {
-                        Button(
-                            colors = ButtonDefaults.buttonColors(containerColor = theme.primaryGlow),
-                            onClick = {
-                                selectedInsight = null
-                                scope.launch {
-                                    val fresh = TvDataProviders.fetchWeather(context, prefs)
-                                    if (fresh.condition.isNotBlank()) {
-                                        weather = fresh
-                                        recomputeWithBlood(wx = fresh)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(
+                                onClick = {
+                                    selectedInsight = null
+                                    phoneSetupUrl = phoneSetupServer.start()
+                                }
+                            ) {
+                                Text("Set City (QR)", color = theme.secondaryGlow, fontWeight = FontWeight.SemiBold)
+                            }
+                            Button(
+                                colors = ButtonDefaults.buttonColors(containerColor = modalAccent),
+                                onClick = {
+                                    selectedInsight = null
+                                    scope.launch {
+                                        val fresh = TvDataProviders.fetchWeather(context, prefs)
+                                        if (fresh.condition.isNotBlank()) {
+                                            weather = fresh
+                                            recomputeWithBlood(wx = fresh)
+                                        }
                                     }
                                 }
+                            ) {
+                                Text("Refresh", color = Color.Black, fontWeight = FontWeight.Bold)
                             }
-                        ) {
-                            Text("Refresh Weather", color = Color.Black, fontWeight = FontWeight.Bold)
                         }
                     }
                     tag.contains("ACCOUNT") -> {
                         Button(
-                            colors = ButtonDefaults.buttonColors(containerColor = theme.primaryGlow),
+                            colors = ButtonDefaults.buttonColors(containerColor = modalAccent),
                             onClick = {
                                 selectedInsight = null
                                 launchTvGoogleAccountPicker()
                             }
                         ) {
-                            Text("Switch Google Account", color = Color.Black, fontWeight = FontWeight.Bold)
+                            Text("Switch Account", color = Color.Black, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    tag.contains("VIBE") -> {
+                        Button(
+                            colors = ButtonDefaults.buttonColors(containerColor = modalAccent),
+                            onClick = {
+                                selectedInsight = null
+                                activeTab = NavTab.DISCOVER
+                            }
+                        ) {
+                            Text("Explore Discover", color = Color.Black, fontWeight = FontWeight.Bold)
                         }
                     }
                     else -> {
                         Button(
-                            colors = ButtonDefaults.buttonColors(containerColor = theme.primaryGlow),
+                            colors = ButtonDefaults.buttonColors(containerColor = modalAccent),
                             onClick = { selectedInsight = null }
                         ) {
                             Text("Done", color = Color.Black, fontWeight = FontWeight.Bold)
@@ -1076,6 +1471,7 @@ private fun TopHudBar(
     clockText: String,
     dateText: String,
     engineBadge: String,
+    onGlobalSearchClick: () -> Unit,
     onProfileClick: () -> Unit
 ) {
     Row(
@@ -1085,17 +1481,38 @@ private fun TopHudBar(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Left: Clean Stock Google TV-style navigation tabs
+        // Left: Stock Google TV-style Global Search icon + clean navigation tabs
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            var searchFocused by remember { mutableStateOf(false) }
+            val searchScale by animateFloatAsState(if (searchFocused) 1.12f else 1f, label = "gsScale")
             Box(
                 modifier = Modifier
-                    .size(10.dp)
+                    .scale(searchScale)
+                    .size(34.dp)
                     .clip(CircleShape)
-                    .background(theme.primaryGlow)
-            )
+                    .background(if (searchFocused) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f))
+                    .border(
+                        width = if (searchFocused) 2.dp else 1.dp,
+                        color = if (searchFocused) Color.White else Color.White.copy(alpha = 0.18f),
+                        shape = CircleShape
+                    )
+                    .onFocusChanged { searchFocused = it.isFocused }
+                    .focusable()
+                    .clickable { onGlobalSearchClick() },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "⌕",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextBright,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
             Spacer(modifier = Modifier.width(4.dp))
             for (tab in NavTab.entries) {
                 val isSelected = tab == activeTab
@@ -1549,6 +1966,7 @@ private fun DiscoverTabContent(
     isSearching: Boolean,
     onPromptChange: (String) -> Unit,
     onMoodSelect: (String) -> Unit,
+    onRefreshDiscover: () -> Unit,
     onPlatformSelect: (String) -> Unit,
     onRunSearch: (String) -> Unit,
     onClearSearch: () -> Unit,
@@ -1566,10 +1984,10 @@ private fun DiscoverTabContent(
         else allApps.filter { it.label.contains(q, ignoreCase = true) || it.packageName.contains(q, ignoreCase = true) }
     }
 
-    val sourceCatalog = if (q.isNotBlank() && liveSearchResults.isNotEmpty()) liveSearchResults else homeState.moviePicks
+    val sourceCatalog = if (liveSearchResults.isNotEmpty()) liveSearchResults else homeState.moviePicks
     val filteredCatalog = remember(sourceCatalog, selectedMood, selectedPlatform, q) {
         sourceCatalog.filter { p ->
-            val moodOk = selectedMood == "All" ||
+            val moodOk = liveSearchResults.isNotEmpty() || selectedMood == "All" ||
                 p.genre.contains(selectedMood, ignoreCase = true) ||
                 p.reason.contains(selectedMood, ignoreCase = true) ||
                 (selectedMood == "Thriller" && p.genre.contains("Mystery", ignoreCase = true))
@@ -1635,13 +2053,19 @@ private fun DiscoverTabContent(
                 ) {
                     CyberPill(
                         label = when {
-                            isSearching -> "⌕  Searching \"$q\"..."
+                            isSearching -> "⌕  Loading fresh picks..."
                             q.isNotBlank() -> "⌕  Search: \"$q\" (click to edit)"
                             else -> "⌕  Search movies, TV shows, or your apps..."
                         },
                         active = q.isNotBlank(),
                         accent = theme.primaryGlow,
                         onClick = { showSearchDialog = true }
+                    )
+                    CyberPill(
+                        label = if (isSearching) "↻  Refreshing..." else "↻  Refresh Picks",
+                        active = false,
+                        accent = theme.secondaryGlow,
+                        onClick = onRefreshDiscover
                     )
                     if (promptDraft.isNotBlank() || selectedMood != "All" || selectedPlatform != "All") {
                         CyberPill(
@@ -1866,11 +2290,27 @@ private fun SystemTabContent(
     onOpenPhoneSetup: () -> Unit,
     onRefreshAll: () -> Unit
 ) {
+    val ramFrac = if (telemetry.ramTotalMb > 0) (telemetry.ramUsedMb.toFloat() / telemetry.ramTotalMb.toFloat()).coerceIn(0f, 1f) else 0.5f
+    val stUsed = (telemetry.storageTotalGb - telemetry.storageFreeGb).coerceAtLeast(0f)
+    val stFrac = if (telemetry.storageTotalGb > 0f) (stUsed / telemetry.storageTotalGb).coerceIn(0f, 1f) else 0.4f
+
+    val dataSources = listOf(
+        Triple("Location & Geocoding", "ON-DEVICE", "Native Android LocationManager + Google Geocoder (zero third-party IP trackers)"),
+        Triple("Live Weather & Backdrop", "NOAA LIVE", "Official U.S. National Weather Service (api.weather.gov) + Open-Meteo international fallback"),
+        Triple("Discover Movies & TV", if (hasTmdbSession) "TMDB SYNCED" else "HYBRID", "TMDB API when configured, plus Blood wasm32 local catalog & iTunes/TVMaze artwork"),
+        Triple("Continue Watching", "ON-DEVICE", "MediaCaptureService (MediaSessionManager) + TvContract WatchNext + launched titles"),
+        Triple("Watch Habits (7-Day)", "LOCAL ONLY", "Android UsageStatsManager — processed locally, never leaves your TV"),
+        Triple("Account & Calendar", "ON-DEVICE", "Android AccountManager + CalendarContract.Instances (next 36 hours)"),
+        Triple("Installed Apps & Search", "ON-DEVICE", "Android PackageManager (LEANBACK_LAUNCHER + LAUNCHER) + Global Google Assist"),
+        Triple("Optional Gemini AI", if (hasApiKey) "ACTIVE" else "OPTIONAL", "Google Gemini API (v1/interactions • gemini-3.5-flash-lite) via Phone QR setup")
+    )
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 36.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
+        contentPadding = PaddingValues(horizontal = 44.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(22.dp)
     ) {
+        // 1. CLICKABLE CONTROLS FIRST: Visual Theme Picker
         item {
             SectionTitle(
                 title = "Futuristic Visual Theme",
@@ -1890,122 +2330,20 @@ private fun SystemTabContent(
             }
         }
 
+        // 2. CLICKABLE CONTROLS: Phone Setup, OAuth & System Actions
         item {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(GlassCard)
-                        .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(18.dp))
-                        .padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text("ACCOUNT & PERSONALIZATION", color = theme.secondaryGlow, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    Text("Active: ${profile.name} (${profile.email})", color = TextBright, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Text("Signed-in TV accounts detected: $profilesCount", color = TextMuted, fontSize = 13.sp)
-                    Text("Synced Calendar events (next 36h): $calendarCount", color = TextMuted, fontSize = 13.sp)
-                    Text(
-                        text = "Gemini Auth: ${if (hasApiKey) "API Key Active" else "Google Account OAuth / Setup Needed"}",
-                        color = TextMuted,
-                        fontSize = 13.sp
-                    )
-                    Text(
-                        text = "7-Day Watch History: ${if (usageHistory.isEmpty()) "Grant Usage Access below" else usageHistory.take(3).joinToString(", ")}",
-                        color = TextMuted,
-                        fontSize = 13.sp
-                    )
-                }
-
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(GlassCard)
-                        .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(18.dp))
-                        .padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text("DEVICE TELEMETRY & ENGINE", color = theme.primaryGlow, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    Text("Engine: $engineBadge", color = TextBright, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Text("RAM: ${telemetry.ramUsedMb} / ${telemetry.ramTotalMb} MB", color = TextMuted, fontSize = 13.sp)
-                    Text(
-                        String.format(Locale.US, "Internal Storage Free: %.2f / %.2f GB", telemetry.storageFreeGb, telemetry.storageTotalGb),
-                        color = TextMuted,
-                        fontSize = 13.sp
-                    )
-                    Text("Top App This Week: ${telemetry.topPlatformThisWeek}", color = TextMuted, fontSize = 13.sp)
-                }
-            }
-        }
-
-        item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(GlassCard)
-                    .border(1.dp, theme.secondaryGlow.copy(alpha = 0.25f), RoundedCornerShape(18.dp))
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = "DATA SOURCES & TRANSPARENCY",
-                    color = theme.secondaryGlow,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.2.sp
-                )
-                Text(
-                    text = "•  Location: Native Android LocationManager + Google Geocoder (TimeZone/city fallback; zero third-party IP trackers)",
-                    color = TextBright,
-                    fontSize = 13.sp
-                )
-                Text(
-                    text = "•  Weather & Cozy Background: Official U.S. National Weather Service (api.weather.gov / NOAA), Open-Meteo international fallback",
-                    color = TextBright,
-                    fontSize = 13.sp
-                )
-                Text(
-                    text = "•  Discover — Movies, TV Shows & Anime: TMDB API (when key configured) or Blood wasm32 local catalog + iTunes/TVMaze fallback",
-                    color = TextBright,
-                    fontSize = 13.sp
-                )
-                Text(
-                    text = "•  Continue Watching: On-device Android MediaSessionManager (MediaCaptureService) + TvContract WatchNext + locally launched titles",
-                    color = TextBright,
-                    fontSize = 13.sp
-                )
-                Text(
-                    text = "•  Personal Brief — Watch Habits: On-device Android UsageStatsManager (7-day local stats; never leaves your TV)",
-                    color = TextBright,
-                    fontSize = 13.sp
-                )
-                Text(
-                    text = "•  Personal Brief — Account & Calendar: On-device Android AccountManager + CalendarContract.Instances",
-                    color = TextBright,
-                    fontSize = 13.sp
-                )
-                Text(
-                    text = "•  Installed Apps & Search: On-device Android PackageManager (LEANBACK_LAUNCHER + LAUNCHER)",
-                    color = TextBright,
-                    fontSize = 13.sp
-                )
-                Text(
-                    text = "•  Optional AI (when API key is set): Google Gemini API (v1/interactions • gemini-3.5-flash-lite)",
-                    color = TextMuted,
-                    fontSize = 12.sp
-                )
-            }
-        }
-
-        item {
+            SectionTitle(
+                title = "Connections & Setup",
+                subtitle = "Configure keys from your phone via QR code or manage TV accounts",
+                accent = theme.secondaryGlow
+            )
+            Spacer(modifier = Modifier.height(10.dp))
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (!oauthStatusMsg.isNullOrBlank()) {
                     Text(oauthStatusMsg, color = theme.secondaryGlow, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    CyberPill("Setup From Phone (Wi-Fi)", true, theme.primaryGlow, onOpenPhoneSetup)
+                    CyberPill("Setup From Phone (QR)", true, theme.primaryGlow, onOpenPhoneSetup)
                     CyberPill("Link TV Google Account", false, theme.secondaryGlow, onLinkGoogleAccount)
                     CyberPill(
                         if (hasYouTubeConnected) "✓ YouTube Connected" else "Connect YouTube",
@@ -2020,6 +2358,172 @@ private fun SystemTabContent(
                         onConnectTmdbOAuth
                     )
                     CyberPill("Android Settings", false, Color.White.copy(alpha = 0.25f), onOpenAndroidSettings)
+                }
+            }
+        }
+
+        // 3. INFO-ONLY AT BOTTOM (FEATURE-RICH): Live Account & Hardware Telemetry Dashboards
+        item {
+            SectionTitle(
+                title = "Live System & Account Telemetry",
+                subtitle = "Real-time hardware health, profile sync & runtime engine",
+                accent = Color(0xFF4ADE80)
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                // Account & Sync Status Dashboard Card
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(theme.secondaryGlow.copy(alpha = 0.10f), GlassCard)
+                            )
+                        )
+                        .border(1.dp, theme.secondaryGlow.copy(alpha = 0.25f), RoundedCornerShape(18.dp))
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("ACCOUNT & PERSONALIZATION", color = theme.secondaryGlow, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp)
+                        HudChip(if (profile.isGoogleAccount) "GOOGLE LINKED" else "LOCAL", if (profile.isGoogleAccount) Color(0xFF4ADE80) else theme.secondaryGlow)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(theme.secondaryGlow.copy(alpha = 0.22f))
+                                .border(1.5.dp, theme.secondaryGlow, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(profile.name.take(1).uppercase(), fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = TextBright)
+                        }
+                        Column {
+                            Text(profile.name, color = TextBright, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            Text(profile.email, color = TextMuted, fontSize = 12.sp)
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        HudChip("$profilesCount TV Acct", theme.primaryGlow)
+                        HudChip("$calendarCount Events", Color(0xFF38BDF8))
+                        HudChip(if (hasApiKey) "Gemini ON" else "Local AI", if (hasApiKey) Color(0xFF4ADE80) else TextMuted)
+                    }
+                    Text(
+                        text = "Top 7-Day Apps: ${if (usageHistory.isEmpty()) "None recorded yet" else usageHistory.take(3).joinToString(" • ")}",
+                        color = TextMuted,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                // Hardware Telemetry & Blood WASM Engine Card
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(theme.primaryGlow.copy(alpha = 0.10f), GlassCard)
+                            )
+                        )
+                        .border(1.dp, theme.primaryGlow.copy(alpha = 0.25f), RoundedCornerShape(18.dp))
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(11.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("HARDWARE & ENGINE", color = theme.primaryGlow, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp)
+                        HudChip(engineBadge, theme.primaryGlow)
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("RAM USAGE", fontSize = 11.sp, color = TextMuted, fontWeight = FontWeight.SemiBold)
+                            Text("${telemetry.ramUsedMb} / ${telemetry.ramTotalMb} MB (${(ramFrac * 100).toInt()}%)", fontSize = 12.sp, color = TextBright, fontWeight = FontWeight.Bold)
+                        }
+                        LinearProgressIndicator(
+                            progress = { ramFrac },
+                            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                            color = Color(0xFF38BDF8),
+                            trackColor = Color.White.copy(alpha = 0.12f)
+                        )
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("INTERNAL STORAGE", fontSize = 11.sp, color = TextMuted, fontWeight = FontWeight.SemiBold)
+                            Text(String.format(Locale.US, "%.2f / %.2f GB free", telemetry.storageFreeGb, telemetry.storageTotalGb), fontSize = 12.sp, color = Color(0xFF4ADE80), fontWeight = FontWeight.Bold)
+                        }
+                        LinearProgressIndicator(
+                            progress = { stFrac },
+                            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                            color = Color(0xFF4ADE80),
+                            trackColor = Color.White.copy(alpha = 0.12f)
+                        )
+                    }
+
+                    Text("Most Watched App This Week: ${telemetry.topPlatformThisWeek}", color = TextMuted, fontSize = 12.sp)
+                }
+            }
+        }
+
+        // 4. INFO-ONLY AT VERY BOTTOM (FEATURE-RICH): Data Sources & Transparency Grid
+        item {
+            SectionTitle(
+                title = "Data Sources & Transparency",
+                subtitle = "Where every signal on your launcher comes from — privacy-first & verifiable",
+                accent = theme.secondaryGlow
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                for (pair in dataSources.chunked(2)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        for ((title, badge, desc) in pair) {
+                            val badgeColor = when (badge) {
+                                "ON-DEVICE", "LOCAL ONLY" -> Color(0xFF4ADE80)
+                                "NOAA LIVE" -> Color(0xFFFFB86C)
+                                "TMDB SYNCED", "ACTIVE" -> theme.primaryGlow
+                                else -> theme.secondaryGlow
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(GlassCard)
+                                    .border(1.dp, badgeColor.copy(alpha = 0.22f), RoundedCornerShape(14.dp))
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(title, color = TextBright, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(badgeColor.copy(alpha = 0.16f))
+                                            .border(1.dp, badgeColor.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(badge, color = badgeColor, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.8.sp)
+                                    }
+                                }
+                                Text(desc, color = TextMuted, fontSize = 12.sp, lineHeight = 16.sp)
+                            }
+                        }
+                    }
                 }
             }
         }
