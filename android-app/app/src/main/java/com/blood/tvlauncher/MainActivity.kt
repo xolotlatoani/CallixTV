@@ -2100,6 +2100,15 @@ private fun CozyWeatherBackground(
     val isNight = hour < 6 || hour >= 19
     val isGoldenHour = hour in 16..18 || hour in 6..8
 
+    // Rotate cozy weather scene variation on launch and every 2 minutes so it always feels fresh
+    var sceneVariant by remember { mutableIntStateOf((System.currentTimeMillis() / 120_000L % 3L).toInt()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(120_000L)
+            sceneVariant = (sceneVariant + 1) % 3
+        }
+    }
+
     val infinite = rememberInfiniteTransition(label = "cozyWeather")
     val drift by infinite.animateFloat(
         initialValue = 0f,
@@ -2121,48 +2130,47 @@ private fun CozyWeatherBackground(
     )
 
     val (skyTop, skyMid, skyBottom, warmGlow) = when {
-        cond.contains("fog") -> listOf(
-            Color(0xFF151B28),
-            Color(0xFF1F2633),
-            Color(0xFF121016),
-            Color(0xFFFFB26B) // cozy amber hearth against cool mist
-        )
-        cond.contains("rain") || cond.contains("shower") || cond.contains("thunder") -> listOf(
-            Color(0xFF0C1524),
-            Color(0xFF142136),
-            Color(0xFF0D0F18),
-            Color(0xFFFFA952) // warm indoor lamp glow on a rainy evening
-        )
-        cond.contains("snow") -> listOf(
-            Color(0xFF101B2E),
-            Color(0xFF1C2C45),
-            Color(0xFF111522),
-            Color(0xFFFFC078) // cabin fireplace warmth
-        )
-        cond.contains("cloud") || cond.contains("overcast") -> listOf(
-            if (isNight) Color(0xFF101522) else Color(0xFF182235),
-            Color(0xFF1B2333),
-            Color(0xFF0E1018),
-            Color(0xFFFFB870)
-        )
-        isGoldenHour -> listOf(
-            Color(0xFF1A1626),
-            Color(0xFF2B1E2A),
-            Color(0xFF100E16),
-            Color(0xFFFF9E5E)
-        )
-        isNight -> listOf(
-            Color(0xFF090D1A),
-            Color(0xFF11192E),
-            Color(0xFF0A0B12),
-            Color(0xFFFFB067)
-        )
-        else -> listOf(
-            Color(0xFF122036),
-            Color(0xFF192840),
-            Color(0xFF0E131D),
-            Color(0xFFFFC178)
-        )
+        cond.contains("fog") -> when (sceneVariant) {
+            0 -> listOf(Color(0xFF151B28), Color(0xFF1F2633), Color(0xFF121016), Color(0xFFFFB26B)) // Misty Cabin Hearth
+            1 -> listOf(Color(0xFF111D24), Color(0xFF1A2930), Color(0xFF0E1316), Color(0xFFFF9E64)) // Twilight Pine Fog
+            else -> listOf(Color(0xFF1A1624), Color(0xFF24202E), Color(0xFF120F16), Color(0xFFFFC478)) // Warm Lantern Mist
+        }
+        cond.contains("rain") || cond.contains("shower") || cond.contains("thunder") -> when (sceneVariant) {
+            0 -> listOf(Color(0xFF0C1524), Color(0xFF142136), Color(0xFF0D0F18), Color(0xFFFFA952)) // Rainy Loft Window
+            1 -> listOf(Color(0xFF0B1920), Color(0xFF12262E), Color(0xFF0C1116), Color(0xFFFF9650)) // Midnight Storm Hearth
+            else -> listOf(Color(0xFF141224), Color(0xFF1D1B32), Color(0xFF0D0C14), Color(0xFFFFB86C)) // Amber Cafe Rain
+        }
+        cond.contains("snow") -> when (sceneVariant) {
+            0 -> listOf(Color(0xFF101B2E), Color(0xFF1C2C45), Color(0xFF111522), Color(0xFFFFC078)) // Snowy Chalet
+            1 -> listOf(Color(0xFF0E1826), Color(0xFF16273B), Color(0xFF141118), Color(0xFFFF9D5C)) // Winter Fireplace
+            else -> listOf(Color(0xFF0C1E28), Color(0xFF142D38), Color(0xFF0D141C), Color(0xFF7CE8D8)) // Arctic Cozy Aurora
+        }
+        cond.contains("cloud") || cond.contains("overcast") -> when (sceneVariant) {
+            0 -> listOf(if (isNight) Color(0xFF101522) else Color(0xFF182235), Color(0xFF1B2333), Color(0xFF0E1018), Color(0xFFFFB870))
+            1 -> listOf(Color(0xFF151926), Color(0xFF212432), Color(0xFF110F14), Color(0xFFFF9B6A))
+            else -> listOf(Color(0xFF111C24), Color(0xFF1B2830), Color(0xFF0E1115), Color(0xFFFFC680))
+        }
+        isGoldenHour -> when (sceneVariant) {
+            0 -> listOf(Color(0xFF1A1626), Color(0xFF2B1E2A), Color(0xFF100E16), Color(0xFFFF9E5E))
+            1 -> listOf(Color(0xFF1F1622), Color(0xFF312126), Color(0xFF120E14), Color(0xFFFFB36B))
+            else -> listOf(Color(0xFF16192A), Color(0xFF282030), Color(0xFF100F18), Color(0xFFFF8E53))
+        }
+        isNight -> when (sceneVariant) {
+            0 -> listOf(Color(0xFF090D1A), Color(0xFF11192E), Color(0xFF0A0B12), Color(0xFFFFB067))
+            1 -> listOf(Color(0xFF0C0A1C), Color(0xFF16132E), Color(0xFF0B0A12), Color(0xFFFF9C64))
+            else -> listOf(Color(0xFF08121B), Color(0xFF10202E), Color(0xFF090D12), Color(0xFFFFBE76))
+        }
+        else -> when (sceneVariant) {
+            0 -> listOf(Color(0xFF122036), Color(0xFF192840), Color(0xFF0E131D), Color(0xFFFFC178))
+            1 -> listOf(Color(0xFF142230), Color(0xFF1C2D3B), Color(0xFF10151C), Color(0xFFFFAB68))
+            else -> listOf(Color(0xFF161E33), Color(0xFF20293E), Color(0xFF0F121A), Color(0xFFFFCC80))
+        }
+    }
+
+    val hearthX = when (sceneVariant) {
+        0 -> 0.16f
+        1 -> 0.82f
+        else -> 0.48f
     }
 
     Canvas(
@@ -2173,33 +2181,33 @@ private fun CozyWeatherBackground(
         val w = size.width
         val h = size.height
 
-        // Cozy warm hearth / indoor lamp glow from bottom-left
+        // Cozy warm hearth / indoor lamp glow that shifts smoothly across variants
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(warmGlow.copy(alpha = 0.20f * breathe), Color.Transparent),
-                center = Offset(w * 0.16f, h * 0.96f),
-                radius = w * 0.52f
+                colors = listOf(warmGlow.copy(alpha = 0.22f * breathe), Color.Transparent),
+                center = Offset(w * hearthX, h * 0.96f),
+                radius = w * 0.54f
             ),
-            radius = w * 0.52f,
-            center = Offset(w * 0.16f, h * 0.96f)
+            radius = w * 0.54f,
+            center = Offset(w * hearthX, h * 0.96f)
         )
 
-        // Subtle atmospheric moon / sky glow from top-right
+        // Subtle atmospheric moon / sky glow from opposite upper corner
+        val skyGlowX = if (hearthX > 0.5f) 0.16f else 0.85f
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(theme.primaryGlow.copy(alpha = 0.14f), Color.Transparent),
-                center = Offset(w * 0.85f, h * 0.14f),
+                center = Offset(w * skyGlowX, h * 0.14f),
                 radius = w * 0.42f
             ),
             radius = w * 0.42f,
-            center = Offset(w * 0.85f, h * 0.14f)
+            center = Offset(w * skyGlowX, h * 0.14f)
         )
 
         when {
             cond.contains("fog") || cond.contains("cloud") || cond.contains("overcast") -> {
-                // Soft drifting cozy mist / cloud layers
                 for (i in 0 until 6) {
-                    val shift = ((drift + i * 0.19f) % 1f) * (w * 1.4f) - w * 0.2f
+                    val shift = ((drift + i * 0.19f + sceneVariant * 0.13f) % 1f) * (w * 1.4f) - w * 0.2f
                     val cy = h * (0.18f + i * 0.14f)
                     val radius = w * (0.28f + (i % 3) * 0.08f)
                     drawCircle(
@@ -2214,9 +2222,8 @@ private fun CozyWeatherBackground(
                 }
             }
             cond.contains("rain") || cond.contains("shower") || cond.contains("thunder") -> {
-                // Gentle diagonal cozy raindrops
                 for (i in 0 until 36) {
-                    val x = ((i * 73f) % w)
+                    val x = ((i * 73f + sceneVariant * 41f) % w)
                     val y = (((drift * 3f + i * 0.07f) % 1f) * h)
                     drawLine(
                         color = Color(0x38A5C8FF),
@@ -2227,9 +2234,8 @@ private fun CozyWeatherBackground(
                 }
             }
             cond.contains("snow") -> {
-                // Soft drifting winter snowflakes
                 for (i in 0 until 32) {
-                    val x = ((i * 89f + kotlin.math.sin((drift * 6.28f + i).toDouble()).toFloat() * 18f) % w)
+                    val x = ((i * 89f + sceneVariant * 37f + kotlin.math.sin((drift * 6.28f + i).toDouble()).toFloat() * 18f) % w)
                     val y = (((drift + i * 0.09f) % 1f) * h)
                     drawCircle(
                         color = Color(0x55E2ECFF),
@@ -2239,10 +2245,9 @@ private fun CozyWeatherBackground(
                 }
             }
             else -> {
-                // Cozy starry twilight / warm clear sky motes
                 for (i in 0 until 26) {
-                    val x = ((i * 97f) % w)
-                    val y = ((i * 53f) % (h * 0.55f))
+                    val x = ((i * 97f + sceneVariant * 53f) % w)
+                    val y = ((i * 53f + sceneVariant * 29f) % (h * 0.55f))
                     val alpha = if (isNight) 0.35f else 0.14f
                     drawCircle(
                         color = Color.White.copy(alpha = alpha),
