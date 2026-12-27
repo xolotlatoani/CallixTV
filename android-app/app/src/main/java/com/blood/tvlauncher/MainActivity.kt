@@ -7,6 +7,7 @@ import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
@@ -75,16 +76,16 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-private val GlassCard = Color(0xCC111729)
-private val GlassCardFocused = Color(0xEE1A2542)
-private val TextBright = Color(0xFFF8FAFC)
-private val TextMuted = Color(0xFF94A3B8)
+private val GlassCard = Color(0xD9161922)
+private val GlassCardFocused = Color(0xF2222736)
+private val TextBright = Color(0xFFF1F5F9)
+private val TextMuted = Color(0xFF9AA4B2)
 
 private enum class NavTab(val label: String) {
-    HUB("HUB"),
-    DISCOVER("DISCOVER"),
-    APPS("APPS"),
-    SYSTEM("SYSTEM")
+    HUB("For You"),
+    DISCOVER("Ask Gemini"),
+    APPS("Apps"),
+    SYSTEM("System")
 }
 
 class MainActivity : ComponentActivity() {
@@ -175,6 +176,15 @@ private fun FuturisticBloodTvApp(
 
     val activeProfile = profiles.getOrElse(activeProfileIdx) {
         ProfileInfo(prefs.getCustomProfileName(), "tv.local", false)
+    }
+
+    // Home launcher Back-button behavior: return to For You tab instead of exiting Home
+    BackHandler(enabled = true) {
+        if (showSettings) {
+            showSettings = false
+        } else if (activeTab != NavTab.HUB) {
+            activeTab = NavTab.HUB
+        }
     }
 
     // Live clock ticker
@@ -293,25 +303,25 @@ private fun FuturisticBloodTvApp(
             .fillMaxSize()
             .background(Brush.verticalGradient(listOf(theme.bgTop, theme.bgBottom)))
     ) {
-        // Futuristic ambient dual-orb neon glow backdrop
+        // Subtle stock-inspired ambient atmospheric glow
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(theme.primaryGlow.copy(alpha = 0.20f), Color.Transparent),
-                    center = Offset(size.width * 0.84f, size.height * 0.14f),
-                    radius = size.width * 0.45f
+                    colors = listOf(theme.primaryGlow.copy(alpha = 0.13f), Color.Transparent),
+                    center = Offset(size.width * 0.80f, size.height * 0.12f),
+                    radius = size.width * 0.48f
                 ),
-                radius = size.width * 0.45f,
-                center = Offset(size.width * 0.84f, size.height * 0.14f)
+                radius = size.width * 0.48f,
+                center = Offset(size.width * 0.80f, size.height * 0.12f)
             )
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(theme.secondaryGlow.copy(alpha = 0.15f), Color.Transparent),
-                    center = Offset(size.width * 0.12f, size.height * 0.82f),
+                    colors = listOf(theme.secondaryGlow.copy(alpha = 0.08f), Color.Transparent),
+                    center = Offset(size.width * 0.15f, size.height * 0.85f),
                     radius = size.width * 0.42f
                 ),
                 radius = size.width * 0.42f,
-                center = Offset(size.width * 0.12f, size.height * 0.82f)
+                center = Offset(size.width * 0.15f, size.height * 0.85f)
             )
         }
 
@@ -760,17 +770,23 @@ private fun HubTabContent(
             }
         }
 
-        // 2. Cross-Platform AI Movie & Show Picks
+        // 2. Favorite Apps Row (Stock Android TV layout right under Hero)
         item {
             SectionTitle(
-                title = "AI Movie & Show Picks Across Your Platforms",
-                subtitle = homeState.geminiError ?: "Personalized from your installed apps, watch history & account context",
+                title = "Your Apps",
+                subtitle = "Pinned favorites • customize in Apps",
                 accent = theme.primaryGlow
             )
             Spacer(modifier = Modifier.height(12.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                items(homeState.moviePicks) { pick ->
-                    MoviePickCard(pick = pick, theme = theme, onClick = { onLaunchPick(pick) })
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                items(homeState.pinnedApps, key = { it.packageName }) { app ->
+                    AppTile(
+                        app = app,
+                        theme = theme,
+                        pinMode = false,
+                        modifier = Modifier.width(164.dp),
+                        onClick = { onLaunchApp(app) }
+                    )
                 }
             }
         }
@@ -811,23 +827,17 @@ private fun HubTabContent(
             }
         }
 
-        // 4. Quick-Dock Pinned Apps
+        // 4. Cross-Platform AI Movie & Show Picks
         item {
             SectionTitle(
-                title = "Quick-Dock Favorites",
-                subtitle = "Pin or unpin any app in the APPS tab",
+                title = "Top Picks For You",
+                subtitle = homeState.geminiError ?: "Personalized across your installed platforms & watch history",
                 accent = theme.primaryGlow
             )
             Spacer(modifier = Modifier.height(12.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                items(homeState.pinnedApps, key = { it.packageName }) { app ->
-                    AppTile(
-                        app = app,
-                        theme = theme,
-                        pinMode = false,
-                        modifier = Modifier.width(156.dp),
-                        onClick = { onLaunchApp(app) }
-                    )
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                items(homeState.moviePicks) { pick ->
+                    MoviePickCard(pick = pick, theme = theme, onClick = { onLaunchPick(pick) })
                 }
             }
         }

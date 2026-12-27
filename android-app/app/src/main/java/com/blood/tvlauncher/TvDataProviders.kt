@@ -33,8 +33,8 @@ class LauncherPrefs(context: Context) {
     fun setCustomProfileName(name: String) = prefs.edit().putString("custom_profile_name", name.trim()).apply()
 
     fun getTheme(): LauncherTheme {
-        val raw = prefs.getString("theme_name", LauncherTheme.NEON_CRIMSON.name)
-        return runCatching { LauncherTheme.valueOf(raw ?: "") }.getOrDefault(LauncherTheme.NEON_CRIMSON)
+        val raw = prefs.getString("theme_name", LauncherTheme.STOCK_FUTURE.name)
+        return runCatching { LauncherTheme.valueOf(raw ?: "") }.getOrDefault(LauncherTheme.STOCK_FUTURE)
     }
 
     fun setTheme(theme: LauncherTheme) = prefs.edit().putString("theme_name", theme.name).apply()

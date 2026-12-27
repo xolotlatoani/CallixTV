@@ -105,6 +105,13 @@ enum class LauncherTheme(
     val primaryGlow: Color,
     val secondaryGlow: Color
 ) {
+    STOCK_FUTURE(
+        "Stock Future",
+        Color(0xFF131722),
+        Color(0xFF0A0C12),
+        Color(0xFF8AB4F8),
+        Color(0xFFA5F3FC)
+    ),
     NEON_CRIMSON(
         "Neon Crimson",
         Color(0xFF130816),
