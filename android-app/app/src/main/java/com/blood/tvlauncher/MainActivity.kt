@@ -192,7 +192,9 @@ private fun FuturisticBloodTvApp(
     var isSearchingLive by remember { mutableStateOf(false) }
     var selectedPick by remember { mutableStateOf<MoviePick?>(null) }
     var selectedInsight by remember { mutableStateOf<InsightCard?>(null) }
+    var youtubeVideos by remember { mutableStateOf<List<YouTubeVideoItem>>(emptyList()) }
     var oauthStatusMsg by remember { mutableStateOf<String?>(null) }
+    var tmdbPendingAuth by remember { mutableStateOf<TmdbAuthStart?>(null) }
     var showSettings by remember { mutableStateOf(false) }
     var apiKeyDraft by remember { mutableStateOf(prefs.getGeminiApiKey()) }
     var tmdbKeyDraft by remember { mutableStateOf(prefs.getTmdbApiKey()) }
@@ -409,9 +411,27 @@ private fun FuturisticBloodTvApp(
             }
         }
 
-        // 3. Kick off Gemini personalization asynchronously
-        if (geminiMoviePicks.isEmpty()) {
-            runGeminiPersonalization(null, false, loadedApps, loadedWatchNext, weather, loadedCal, loadedUsage)
+        // 3. Silently refresh YouTube OAuth feed or TMDB Watchlist if already authorized
+        scope.launch {
+            if (activeProfile.isGoogleAccount) {
+                val (ytTok, _) = YouTubeAndOAuth.getYouTubeOAuthToken(context, activeProfile.email, null)
+                if (!ytTok.isNullOrBlank()) {
+                    YouTubeAndOAuth.fetchYouTubePersonalFeed(ytTok).onSuccess { vids ->
+                        youtubeVideos = vids
+                    }
+                }
+            }
+            val tmdbKey = prefs.getTmdbApiKey()
+            val tmdbSid = prefs.getTmdbSessionId()
+            if (tmdbKey.isNotBlank() && tmdbSid.isNotBlank()) {
+                val fbPkg = loadedApps.firstOrNull { it.isMedia }?.packageName.orEmpty()
+                YouTubeAndOAuth.fetchTmdbWatchlist(tmdbKey, tmdbSid, fbPkg).onSuccess { wl ->
+                    if (wl.isNotEmpty()) {
+                        geminiMoviePicks = (wl + geminiMoviePicks).distinctBy { it.title.lowercase(Locale.US) }
+                        recomputeWithBlood(loadedApps, loadedWatchNext, weather, loadedCal, localInsights, geminiMoviePicks)
+                    }
+                }
+            }
         }
     }
 
@@ -449,6 +469,7 @@ private fun FuturisticBloodTvApp(
             when (activeTab) {
                 NavTab.HUB -> HubTabContent(
                     homeState = homeState,
+                    youtubeVideos = youtubeVideos,
                     theme = theme,
                     telemetry = telemetry,
                     calendarEvents = calendarEvents,
@@ -473,6 +494,13 @@ private fun FuturisticBloodTvApp(
                         val updated = TvDataProviders.loadInstalledApps(context, prefs)
                         rawApps = updated
                         recomputeWithBlood(apps = updated)
+                    },
+                    onLaunchYouTubeVideo = { vid ->
+                        val ytPkg = rawApps.firstOrNull { it.packageName.contains("youtube.tv") }?.packageName
+                        val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://www.youtube.com/watch?v=${vid.videoId}"))
+                            .apply { if (!ytPkg.isNullOrBlank()) setPackage(ytPkg) }
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        runCatching { context.startActivity(intent) }
                     },
                     onInsightClick = { card ->
                         if (card.actionPackage.isNotBlank()) {
@@ -570,6 +598,36 @@ private fun FuturisticBloodTvApp(
                     onOpenUsageAccess = { TvDataProviders.openUsageAccessSettings(context) },
                     onOpenAndroidSettings = { TvDataProviders.openAndroidSettings(context) },
                     onLinkGoogleAccount = { launchTvGoogleAccountPicker() },
+                    oauthStatusMsg = oauthStatusMsg,
+                    hasYouTubeConnected = youtubeVideos.isNotEmpty(),
+                    hasTmdbSession = prefs.getTmdbSessionId().isNotBlank(),
+                    onConnectYouTube = {
+                        scope.launch {
+                            oauthStatusMsg = "Connecting YouTube via TV Google Account..."
+                            val (tok, err) = YouTubeAndOAuth.getYouTubeOAuthToken(context, activeProfile.email, context as? Activity)
+                            if (!tok.isNullOrBlank()) {
+                                YouTubeAndOAuth.fetchYouTubePersonalFeed(tok).onSuccess { vids ->
+                                    youtubeVideos = vids
+                                    oauthStatusMsg = "YouTube connected! Loaded ${vids.size} personal videos."
+                                }.onFailure { e ->
+                                    oauthStatusMsg = e.message
+                                }
+                            } else {
+                                oauthStatusMsg = err
+                            }
+                        }
+                    },
+                    onConnectTmdbOAuth = {
+                        scope.launch {
+                            oauthStatusMsg = "Starting TMDB phone-approval OAuth..."
+                            YouTubeAndOAuth.startTmdbPhoneOAuth(prefs.getTmdbApiKey()).onSuccess { start ->
+                                tmdbPendingAuth = start
+                                oauthStatusMsg = null
+                            }.onFailure { e ->
+                                oauthStatusMsg = e.message
+                            }
+                        }
+                    },
                     onRefreshAll = {
                         profiles = TvDataProviders.loadProfiles(context, prefs)
                         runGeminiPersonalization(interactiveOAuth = false)
@@ -577,6 +635,66 @@ private fun FuturisticBloodTvApp(
                 )
             }
         }
+    }
+
+    // TMDB Phone-Approval OAuth Modal (approve on your phone, zero typing on TV!)
+    tmdbPendingAuth?.let { pending ->
+        AlertDialog(
+            onDismissRequest = { tmdbPendingAuth = null },
+            containerColor = Color(0xFF121622),
+            title = { Text("Connect TMDB on Your Phone", color = TextBright) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "1. Open this link on your phone or PC and tap Approve:",
+                        color = TextMuted,
+                        fontSize = 13.sp
+                    )
+                    Text(
+                        text = pending.approveUrl,
+                        color = theme.secondaryGlow,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "2. Once approved, click \"I Approved It\" below to sync your TMDB Watchlist.",
+                        color = TextMuted,
+                        fontSize = 13.sp
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = theme.primaryGlow),
+                    onClick = {
+                        val tok = pending.requestToken
+                        tmdbPendingAuth = null
+                        scope.launch {
+                            YouTubeAndOAuth.completeTmdbPhoneOAuth(prefs.getTmdbApiKey(), tok).onSuccess { sid ->
+                                prefs.setTmdbSessionId(sid)
+                                oauthStatusMsg = "TMDB Watchlist connected!"
+                                val fbPkg = rawApps.firstOrNull { it.isMedia }?.packageName.orEmpty()
+                                YouTubeAndOAuth.fetchTmdbWatchlist(prefs.getTmdbApiKey(), sid, fbPkg).onSuccess { wl ->
+                                    if (wl.isNotEmpty()) {
+                                        geminiMoviePicks = (wl + geminiMoviePicks).distinctBy { it.title.lowercase(Locale.US) }
+                                        recomputeWithBlood(picks = geminiMoviePicks)
+                                    }
+                                }
+                            }.onFailure { e ->
+                                oauthStatusMsg = e.message
+                            }
+                        }
+                    }
+                ) {
+                    Text("I Approved It", color = Color.Black, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { tmdbPendingAuth = null }) {
+                    Text("Cancel", color = TextMuted)
+                }
+            }
+        )
     }
 
     // Contextual Modal for Personal Brief Cards (Weather / Watch Habits / Account / Calendar — NEVER Gemini key!)
@@ -1016,6 +1134,7 @@ private fun StockTabItem(
 @Composable
 private fun HubTabContent(
     homeState: HomeUiState,
+    youtubeVideos: List<YouTubeVideoItem>,
     theme: LauncherTheme,
     telemetry: SystemTelemetry,
     calendarEvents: List<CalendarEvent>,
@@ -1025,6 +1144,7 @@ private fun HubTabContent(
     onLaunchPick: (MoviePick) -> Unit,
     onLaunchWatchNext: (WatchNextItem) -> Unit,
     onLaunchApp: (InstalledApp) -> Unit,
+    onLaunchYouTubeVideo: (YouTubeVideoItem) -> Unit,
     onInsightClick: (InsightCard) -> Unit
 ) {
     LazyColumn(
@@ -1248,6 +1368,41 @@ private fun HubTabContent(
             ) {
                 items(homeState.moviePicks) { pick ->
                     MoviePickCard(pick = pick, theme = theme, onClick = { onLaunchPick(pick) })
+                }
+            }
+        }
+
+        // 4b. Personal YouTube Feed (when YouTube OAuth is connected)
+        if (youtubeVideos.isNotEmpty()) {
+            item {
+                Box(modifier = Modifier.padding(horizontal = 44.dp)) {
+                    SectionTitle(
+                        title = "From Your YouTube",
+                        subtitle = "${youtubeVideos.size} personal videos via YouTube Data API v3 OAuth",
+                        accent = Color(0xFFFF0033)
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 44.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    items(youtubeVideos, key = { it.videoId }) { vid ->
+                        MoviePickCard(
+                            pick = MoviePick(
+                                title = vid.title,
+                                year = "YouTube",
+                                genre = vid.channelTitle,
+                                mediaType = "VIDEO",
+                                platform = "YouTube",
+                                matchPct = 99L,
+                                reason = "From your YouTube account",
+                                posterUrl = vid.thumbnailUrl
+                            ),
+                            theme = theme,
+                            onClick = { onLaunchYouTubeVideo(vid) }
+                        )
+                    }
                 }
             }
         }
@@ -1599,6 +1754,11 @@ private fun SystemTabContent(
     onOpenUsageAccess: () -> Unit,
     onOpenAndroidSettings: () -> Unit,
     onLinkGoogleAccount: () -> Unit,
+    oauthStatusMsg: String?,
+    hasYouTubeConnected: Boolean,
+    hasTmdbSession: Boolean,
+    onConnectYouTube: () -> Unit,
+    onConnectTmdbOAuth: () -> Unit,
     onRefreshAll: () -> Unit
 ) {
     LazyColumn(
@@ -1735,11 +1895,27 @@ private fun SystemTabContent(
         }
 
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                CyberPill("Link TV Google Account", true, theme.primaryGlow, onLinkGoogleAccount)
-                CyberPill("Configure Gemini Key", false, theme.secondaryGlow, onOpenSettings)
-                CyberPill("↻ Resync Account & AI", false, theme.secondaryGlow, onRefreshAll)
-                CyberPill("Android TV Settings", false, Color.White.copy(alpha = 0.3f), onOpenAndroidSettings)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (!oauthStatusMsg.isNullOrBlank()) {
+                    Text(oauthStatusMsg, color = theme.secondaryGlow, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    CyberPill("Link TV Google Account", true, theme.primaryGlow, onLinkGoogleAccount)
+                    CyberPill(
+                        if (hasYouTubeConnected) "✓ YouTube OAuth Connected" else "Connect YouTube (OAuth)",
+                        hasYouTubeConnected,
+                        Color(0xFFFF0033),
+                        onConnectYouTube
+                    )
+                    CyberPill(
+                        if (hasTmdbSession) "✓ TMDB Watchlist Synced" else "Connect TMDB (Phone OAuth)",
+                        hasTmdbSession,
+                        theme.secondaryGlow,
+                        onConnectTmdbOAuth
+                    )
+                    CyberPill("Location & Keys", false, Color.White.copy(alpha = 0.35f), onOpenSettings)
+                    CyberPill("Android Settings", false, Color.White.copy(alpha = 0.25f), onOpenAndroidSettings)
+                }
             }
         }
     }
