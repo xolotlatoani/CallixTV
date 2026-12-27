@@ -66,6 +66,7 @@ class GeminiPersonalizer {
                 ""
             }
 
+            val varietySeed = (System.currentTimeMillis() / 1000L) % 9973L
             val prompt = """
                 Logged-in Account: ${profile.name} (${profile.email})
                 Local Hour (24h): $hour
@@ -74,11 +75,12 @@ class GeminiPersonalizer {
                 Recent 7-Day Platform Watch History: $usageText
                 Pending Play Next Titles: $pending
                 Installed Streaming & Media Platforms: $mediaApps
+                Freshness Seed: #$varietySeed
                 $userQuestion
 
                 Generate:
                 1. `cards` (3 concise, futuristic TV home brief cards tailored to the user's account, weather, schedule, and watch habits; titles <= 34 chars, bodies <= 92 chars).
-                2. `movie_picks` (12 diverse cross-platform movie and TV show recommendations specifically available across the user's INSTALLED streaming platforms above, inspired by their watch history, Continue Watching queue, time of day, and weather). Spread recommendations across multiple installed platforms. For each pick, set `action_package` to the EXACT package name from Installed Streaming & Media Platforms above, and `match_pct` between 85 and 99.
+                2. `movie_picks` (12 diverse, fresh cross-platform movie and TV show recommendations specifically available across the user's INSTALLED streaming platforms above, inspired by their watch history, Continue Watching queue, time of day, and weather). Use Freshness Seed #$varietySeed to pick a DIFFERENT, varied mix every run — blend acclaimed hidden gems, cult favorites, and recent releases instead of repeating the same obvious top 5 titles. Spread recommendations across multiple installed platforms. For each pick, set `action_package` to the EXACT package name from Installed Streaming & Media Platforms above, `media_type` to "MOVIE" or "SERIES", and `match_pct` between 85 and 99.
             """.trimIndent()
 
             val schema = JSONObject()
@@ -236,13 +238,14 @@ class GeminiPersonalizer {
             val mediaApps = apps.filter { it.isMedia }.take(12)
                 .joinToString(", ") { "${it.label} [${it.packageName}]" }
             val usageText = if (usageHistory.isEmpty()) "General TV viewer" else usageHistory.joinToString(", ")
+            val varietySeed = pageSeed * 31 + ((System.currentTimeMillis() / 1000L) % 997).toInt()
             val prompt = """
                 User: ${profile.name} | Top 7-Day Apps: $usageText | Weather: ${weather.tempF}F ${weather.condition}
                 Installed Streaming Platforms: $mediaApps
-                Discover Mood: $mood | Rotation Seed: #$pageSeed
+                Discover Mood: $mood | Freshness Seed: #$varietySeed
 
                 Recommend 10 distinct, real, well-known titles (5 MOVIE and 5 SERIES) that fit the "$mood" mood and are available on the user's installed streaming platforms above.
-                Vary your picks for Rotation Seed #$pageSeed (avoid repeating only the most obvious 2 titles; include acclaimed gems and recent hits).
+                IMPORTANT: Always produce a fresh, different mix for Freshness Seed #$varietySeed — mix acclaimed hidden gems, international hits, cult classics, and recent releases so the user never sees the same static list twice.
                 For each item set `media_type` to exactly "MOVIE" or "SERIES", `action_package` to the exact package name from Installed Streaming Platforms, and `reason` to a short 1-line personalized pitch (<= 65 chars).
             """.trimIndent()
 
