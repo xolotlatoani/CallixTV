@@ -75,10 +75,11 @@ class GeminiPersonalizer {
                 ""
             }
 
+            val (watchModeName, watchModeGuide) = TvDataProviders.resolveAutoWatchMode()
             val varietySeed = (System.currentTimeMillis() / 1000L) % 9973L
             val prompt = """
                 Logged-in Account: ${profile.name} (${profile.email})
-                Local Hour (24h): $hour
+                Local Hour (24h): $hour | Auto Watch Mode: $watchModeName ($watchModeGuide)
                 Local Weather: $weatherText
                 Upcoming Synced Calendar Events: $calText
                 Recent 7-Day Platform Watch History: $usageText
@@ -252,6 +253,115 @@ class GeminiPersonalizer {
                 } else GeminiViewerPersona()
 
                 GeminiHomeBundle(insights = cards, moviePicks = picks, persona = persona)
+            }
+        }
+    }
+
+    /**
+     * Generates 6 follow-up "Because You Watched <title>" recommendations automatically
+     * whenever the user has a recent Continue Watching title and Gemini is linked.
+     */
+    suspend fun generateBecauseYouWatchedPicks(
+        apiKey: String,
+        anchorTitle: String,
+        anchorSubtitle: String,
+        apps: List<InstalledApp>,
+        weather: WeatherInfo
+    ): Result<List<MoviePick>> = withContext(Dispatchers.IO) {
+        if (apiKey.isBlank() || anchorTitle.isBlank()) return@withContext Result.success(emptyList())
+        runCatching {
+            val mediaApps = apps.filter { it.isMedia }.take(12)
+                .joinToString(", ") { "${it.label} [${it.packageName}]" }
+            val seed = (System.currentTimeMillis() / 1000L) % 991L
+            val prompt = """
+                The user just watched: "$anchorTitle" ($anchorSubtitle).
+                Current Weather: ${weather.tempF}F ${weather.condition} | Freshness Seed: #$seed
+                Installed Streaming Platforms: $mediaApps
+
+                Recommend 6 closely related follow-up movies or TV shows they'll love next because they watched "$anchorTitle".
+                Spread across their installed streaming platforms above. Set `media_type` to "MOVIE" or "SERIES", `action_package` to the exact package name, and `reason` to a short 1-line link back to "$anchorTitle" (<= 60 chars).
+            """.trimIndent()
+
+            val schema = JSONObject()
+                .put("type", "object")
+                .put(
+                    "properties",
+                    JSONObject().put(
+                        "movie_picks",
+                        JSONObject()
+                            .put("type", "array")
+                            .put("minItems", 4)
+                            .put("maxItems", 8)
+                            .put(
+                                "items",
+                                JSONObject()
+                                    .put("type", "object")
+                                    .put(
+                                        "properties",
+                                        JSONObject()
+                                            .put("title", JSONObject().put("type", "string"))
+                                            .put("year", JSONObject().put("type", "string"))
+                                            .put("genre", JSONObject().put("type", "string"))
+                                            .put("media_type", JSONObject().put("type", "string"))
+                                            .put("platform", JSONObject().put("type", "string"))
+                                            .put("match_pct", JSONObject().put("type", "integer"))
+                                            .put("reason", JSONObject().put("type", "string"))
+                                            .put("action_package", JSONObject().put("type", "string"))
+                                    )
+                                    .put(
+                                        "required",
+                                        JSONArray()
+                                            .put("title").put("year").put("genre").put("media_type")
+                                            .put("platform").put("match_pct").put("reason").put("action_package")
+                                    )
+                            )
+                    )
+                )
+                .put("required", JSONArray().put("movie_picks"))
+
+            val payload = JSONObject()
+                .put("model", "gemini-3.5-flash-lite")
+                .put("system_instruction", "You are an Android TV follow-up recommender. Return strictly valid JSON matching the schema.")
+                .put("input", prompt)
+                .put("store", false)
+                .put(
+                    "response_format",
+                    JSONObject()
+                        .put("type", "text")
+                        .put("mime_type", "application/json")
+                        .put("schema", schema)
+                )
+
+            val req = Request.Builder()
+                .url("https://generativelanguage.googleapis.com/v1/interactions")
+                .addHeader("Content-Type", "application/json")
+                .addHeader("x-goog-api-key", apiKey.trim())
+                .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+
+            client.newCall(req).execute().use { response ->
+                val bodyStr = response.body?.string().orEmpty()
+                if (!response.isSuccessful) throw IllegalStateException("Gemini ${response.code}")
+                val parsed = JSONObject(extractOutputText(JSONObject(bodyStr)))
+                val arr = parsed.optJSONArray("movie_picks") ?: JSONArray()
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val p = arr.getJSONObject(i)
+                        val mt = p.optString("media_type", "MOVIE").uppercase()
+                        add(
+                            MoviePick(
+                                title = p.optString("title", ""),
+                                year = p.optString("year", ""),
+                                genre = p.optString("genre", ""),
+                                mediaType = if (mt.contains("SERIES") || mt.contains("TV") || mt.contains("SHOW") || mt.contains("ANIME")) "SERIES" else "MOVIE",
+                                platform = p.optString("platform", ""),
+                                matchPct = p.optLong("match_pct", 96L).coerceIn(82L, 99L),
+                                reason = "✦ AI • " + p.optString("reason", ""),
+                                actionPackage = p.optString("action_package", "")
+                            )
+                        )
+                    }
+                }
             }
         }
     }

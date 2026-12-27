@@ -283,9 +283,59 @@ object TvDataProviders {
     }
 
     /**
+     * Returns the current automatic Watch Mode label and directive based on day of week & hour
+     * (e.g. Weekend Movie Night, Weekday Morning Quick Picks, Late-Night Cozy).
+     */
+    fun resolveAutoWatchMode(cal: Calendar = Calendar.getInstance()): Pair<String, String> {
+        val dow = cal.get(Calendar.DAY_OF_WEEK)
+        val hour = cal.get(Calendar.HOUR_OF_DAY)
+        val isWeekend = dow == Calendar.SATURDAY || dow == Calendar.SUNDAY || (dow == Calendar.FRIDAY && hour >= 17)
+        return when {
+            hour in 5..11 && !isWeekend -> "Morning Quick Mode" to "Weekday morning: prioritize quick 20-30 min episodes, YouTube, and light uplifting picks"
+            hour in 12..16 && !isWeekend -> "Afternoon Comfort Mode" to "Afternoon: prioritize easy-watch series, documentaries, and engaging episodes"
+            isWeekend && hour >= 17 -> "Weekend Movie Night" to "Weekend evening: prioritize big cinematic feature films and binge-worthy prestige series"
+            isWeekend -> "Weekend Binge Mode" to "Weekend daytime: prioritize exciting movies, anime, and binge-worthy series"
+            hour in 17..22 -> "Evening Movie Night" to "Evening prime time: prioritize acclaimed feature films and gripping prestige series"
+            else -> "Late-Night Cozy Mode" to "Late night: prioritize atmospheric thrillers, cozy sci-fi, and chill episodes"
+        }
+    }
+
+    /**
+     * AI Smart App Ordering: floats the apps most relevant to the current hour & 7-day usage
+     * habits to the front of "Your Apps" (e.g. YouTube/Music in morning, cinema apps at night).
+     */
+    fun smartOrderPinnedApps(
+        apps: List<InstalledApp>,
+        usageHistory: List<String>,
+        hour: Int
+    ): List<InstalledApp> {
+        if (apps.size <= 1) return apps
+        val isEveningCinema = hour >= 18 || hour < 4
+        val topUsageNames = usageHistory.map { it.substringBefore(" (").lowercase(Locale.US) }
+        val morningBias = listOf("youtube", "music", "spotify", "news", "twitch")
+        val eveningBias = listOf("max", "hbo", "netflix", "prime", "disney", "hulu", "crunchyroll", "plex", "peacock")
+
+        return apps.sortedByDescending { app ->
+            val lbl = app.label.lowercase(Locale.US)
+            val pkg = app.packageName.lowercase(Locale.US)
+            var score = 0
+            // 1. 7-day real usage boost
+            val uIdx = topUsageNames.indexOfFirst { it.contains(lbl) || lbl.contains(it) }
+            if (uIdx >= 0) score += (40 - uIdx * 6).coerceAtLeast(10)
+            // 2. Time-of-day contextual boost
+            val matchesMorning = morningBias.any { lbl.contains(it) || pkg.contains(it) }
+            val matchesEvening = eveningBias.any { lbl.contains(it) || pkg.contains(it) }
+            if (isEveningCinema && matchesEvening) score += 25
+            if (!isEveningCinema && matchesMorning) score += 25
+            // 3. Preserve explicit pins as a strong baseline
+            if (app.isPinned) score += 15
+            score
+        }
+    }
+
+    /**
      * Actively personalizes Play Next recommendations upfront using the user's real
-     * 7-day streaming habits, live weather, and time of day — so relevant picks and
-     * personalized reasons appear immediately before clicking anything.
+     * 7-day streaming habits, live weather, and Auto Evening/Weekend Watch Mode.
      */
     fun personalizeMoviePicksUpfront(
         picks: List<MoviePick>,
@@ -294,6 +344,9 @@ object TvDataProviders {
         hour: Int
     ): List<MoviePick> {
         if (picks.isEmpty()) return picks
+        val (modeName, _) = resolveAutoWatchMode()
+        val isMovieMode = modeName.contains("Movie", ignoreCase = true)
+        val isMorningMode = modeName.contains("Morning", ignoreCase = true)
         val topPlatforms = usageHistory.map { it.substringBefore(" (").lowercase(Locale.US) }
         val isCozyWeather = weather.condition.contains("fog", true) ||
             weather.condition.contains("rain", true) ||
@@ -308,18 +361,25 @@ object TvDataProviders {
             }
             var score = pick.matchPct
             var customReason = pick.reason
+            val isAiPick = pick.reason.startsWith("✦ AI")
 
-            if (usageRank == 0) {
-                score = (score + 4L).coerceAtMost(99L)
-                customReason = "Because ${usageHistory[0]} is your #1 app • ${pick.genre}"
-            } else if (usageRank in 1..2) {
+            if (!isAiPick) {
+                if (usageRank == 0) {
+                    score = (score + 4L).coerceAtMost(99L)
+                    customReason = "Because ${usageHistory[0]} is your #1 app • ${pick.genre}"
+                } else if (usageRank in 1..2) {
+                    score = (score + 2L).coerceAtMost(99L)
+                    customReason = "Matched to your recent ${usageHistory[usageRank]} • ${pick.genre}"
+                } else if (isCozyWeather && (pick.genre.contains("Sci-Fi", true) || pick.genre.contains("Thriller", true) || pick.genre.contains("Fantasy", true))) {
+                    score = (score + 2L).coerceAtMost(99L)
+                    customReason = "Cozy ${weather.tempF}°F ${weather.condition.lowercase(Locale.US)} pick on ${pick.platform}"
+                }
+            }
+            // Auto Evening / Weekend Mode boost
+            if (isMovieMode && pick.mediaType.equals("MOVIE", true)) {
                 score = (score + 2L).coerceAtMost(99L)
-                customReason = "Matched to your recent ${usageHistory[usageRank]} • ${pick.genre}"
-            } else if (isCozyWeather && (pick.genre.contains("Sci-Fi", true) || pick.genre.contains("Thriller", true) || pick.genre.contains("Fantasy", true))) {
+            } else if (isMorningMode && !pick.mediaType.equals("MOVIE", true)) {
                 score = (score + 2L).coerceAtMost(99L)
-                customReason = "Cozy ${weather.tempF}°F ${weather.condition.lowercase(Locale.US)} pick on ${pick.platform}"
-            } else if (hour >= 20 && pick.mediaType == "MOVIE") {
-                score = (score + 1L).coerceAtMost(99L)
             }
 
             Triple(usageRank, score, pick.copy(matchPct = score, reason = customReason))
