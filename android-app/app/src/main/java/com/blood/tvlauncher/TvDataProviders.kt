@@ -598,6 +598,78 @@ object TvDataProviders {
         result
     }
 
+    /**
+     * Finds an official YouTube trailer URL via TMDB `/videos` when configured, or falls back
+     * to a direct YouTube official-trailer search URL so Trailer playback works for any title.
+     */
+    suspend fun fetchTrailerUrl(
+        title: String,
+        year: String,
+        mediaType: String,
+        tmdbApiKey: String = ""
+    ): String = withContext(Dispatchers.IO) {
+        val cleanTitle = title.trim()
+        if (cleanTitle.isBlank()) return@withContext ""
+        val encoded = Uri.encode(cleanTitle)
+
+        if (tmdbApiKey.isNotBlank()) {
+            val isMovie = mediaType.equals("MOVIE", ignoreCase = true)
+            val ytKey = runCatching {
+                val searchPath = if (isMovie) "/search/movie?query=$encoded" else "/search/tv?query=$encoded"
+                val id = httpClient.newCall(buildTmdbRequest(searchPath, tmdbApiKey).build()).execute().use { res ->
+                    if (!res.isSuccessful) return@use 0
+                    val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("results") ?: return@use 0
+                    if (arr.length() > 0) arr.getJSONObject(0).optInt("id", 0) else 0
+                }
+                if (id <= 0) return@runCatching ""
+                val vidPath = if (isMovie) "/movie/$id/videos" else "/tv/$id/videos"
+                httpClient.newCall(buildTmdbRequest(vidPath, tmdbApiKey).build()).execute().use { res ->
+                    if (!res.isSuccessful) return@use ""
+                    val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("results") ?: return@use ""
+                    var fallbackKey = ""
+                    for (i in 0 until arr.length()) {
+                        val v = arr.getJSONObject(i)
+                        if (!v.optString("site").equals("YouTube", true)) continue
+                        val k = v.optString("key", "")
+                        if (k.isBlank()) continue
+                        if (v.optString("type").equals("Trailer", true)) return@use k
+                        if (fallbackKey.isBlank()) fallbackKey = k
+                    }
+                    fallbackKey
+                }
+            }.getOrDefault("")
+            if (ytKey.isNotBlank()) return@withContext "https://www.youtube.com/watch?v=$ytKey"
+        }
+
+        val q = Uri.encode("$cleanTitle ${year.take(4)} official trailer".trim())
+        "https://www.youtube.com/results?search_query=$q"
+    }
+
+    fun launchTrailer(context: Context, trailerUrl: String, title: String) {
+        if (trailerUrl.isBlank()) return
+        val ytTvPkg = "com.google.android.youtube.tv"
+        // If it's a direct YouTube watch URL, open straight in YouTube TV app
+        if (trailerUrl.contains("watch?v=")) {
+            val directYt = Intent(Intent.ACTION_VIEW, Uri.parse(trailerUrl)).apply {
+                setPackage(ytTvPkg)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (runCatching { context.startActivity(directYt) }.isSuccess) return
+        } else {
+            // Search inside YouTube TV app for "<Title> official trailer"
+            val ytSearch = Intent(Intent.ACTION_SEARCH).apply {
+                setPackage(ytTvPkg)
+                putExtra("query", "$title official trailer")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (runCatching { context.startActivity(ytSearch) }.isSuccess) return
+        }
+        // Universal fallback
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(trailerUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
     suspend fun enrichMoviePicksWithArtwork(picks: List<MoviePick>, tmdbApiKey: String = ""): List<MoviePick> = withContext(Dispatchers.IO) {
         coroutineScope {
             picks.map { pick ->

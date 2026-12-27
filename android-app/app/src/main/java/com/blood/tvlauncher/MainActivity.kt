@@ -1533,6 +1533,7 @@ private fun FuturisticBloodTvApp(
         var resolvedOverview by remember(pick.title) { mutableStateOf(pick.overview) }
         var contentRating by remember(pick.title) { mutableStateOf("") }
         var ratingAdvisory by remember(pick.title) { mutableStateOf("") }
+        var trailerUrl by remember(pick.title) { mutableStateOf("") }
         var expandDesc by remember(pick.title) { mutableStateOf(false) }
 
         LaunchedEffect(pick.title) {
@@ -1545,6 +1546,7 @@ private fun FuturisticBloodTvApp(
             val (cert, adv) = TvDataProviders.fetchTitleContentRating(pick.title, pick.mediaType, tmdbKey)
             contentRating = cert
             ratingAdvisory = adv
+            trailerUrl = TvDataProviders.fetchTrailerUrl(pick.title, pick.year, pick.mediaType, tmdbKey)
         }
 
         val platformColor = platformAccentColor(pick.platform, theme.secondaryGlow)
@@ -1565,10 +1567,11 @@ private fun FuturisticBloodTvApp(
             onDismissRequest = { selectedPick = null },
             properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
         ) {
+            // Fixed height prevents Android Dialog window remeasure flash when expanding full description!
             Box(
                 modifier = Modifier
-                    .width(740.dp)
-                    .heightIn(min = 380.dp, max = 560.dp)
+                    .width(760.dp)
+                    .height(500.dp)
                     .clip(RoundedCornerShape(24.dp))
                     .background(Color(0xFF0A0E18))
                     .border(1.5.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(24.dp))
@@ -1610,13 +1613,19 @@ private fun FuturisticBloodTvApp(
                         )
                 )
 
-                // Foreground Content
+                // Foreground Content (fixed-height Column so toggling Full Description never flashes the backdrop!)
+                val descText = resolvedOverview.ifBlank { "Loading full description..." }
+                val isLongDesc = descText.length > 160
                 Column(
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .fillMaxSize()
                         .padding(28.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.SpaceBetween
                 ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
                     // 1. Metadata & Rating Badges Row
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1681,13 +1690,11 @@ private fun FuturisticBloodTvApp(
                         }
                     }
 
-                    // 5. Scrollable / Expandable Full Description
-                    val descText = resolvedOverview.ifBlank { "Loading full description..." }
-                    val isLongDesc = descText.length > 180
+                    // 5. Scrollable / Expandable Full Description (smooth in-place scroll, zero dialog resize flash!)
                     Column(
                         modifier = Modifier
-                            .fillMaxWidth(0.80f)
-                            .heightIn(max = if (expandDesc) 170.dp else 72.dp)
+                            .fillMaxWidth(0.82f)
+                            .weight(1f, fill = false)
                             .verticalScroll(rememberScrollState())
                     ) {
                         Text(
@@ -1699,10 +1706,11 @@ private fun FuturisticBloodTvApp(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                    }
 
-                    // 6. Action Buttons Row (Watch + Read Full Description + Play Next + Close)
+                    // 6. Action Buttons Row (Watch + Trailer + Full Description + Play Next + Close)
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1729,6 +1737,17 @@ private fun FuturisticBloodTvApp(
                                 if (pick.actionPackage.isNotBlank()) {
                                     TvDataProviders.launchTitleOrSearch(context, prefs, pick)
                                 }
+                            }
+                        )
+                        CyberPill(
+                            label = "🎬 Trailer",
+                            active = false,
+                            accent = Color(0xFFFF0033),
+                            onClick = {
+                                val url = trailerUrl.ifBlank {
+                                    "https://www.youtube.com/results?search_query=${android.net.Uri.encode("${pick.title} ${pick.year} official trailer")}"
+                                }
+                                TvDataProviders.launchTrailer(context, url, pick.title)
                             }
                         )
                         if (isLongDesc) {
