@@ -71,7 +71,7 @@ class GeminiPersonalizer {
 
                 Generate:
                 1. `cards` (3 concise, futuristic TV home brief cards tailored to the user's account, weather, schedule, and watch habits; titles <= 34 chars, bodies <= 92 chars).
-                2. `movie_picks` (5 cross-platform movie or TV show recommendations specifically available on the user's INSTALLED streaming platforms above, inspired by their watch history, Play Next queue, time of day, and weather). For each pick, set `action_package` to the EXACT package name from Installed Streaming & Media Platforms above, and `match_pct` between 85 and 99.
+                2. `movie_picks` (12 diverse cross-platform movie and TV show recommendations specifically available across the user's INSTALLED streaming platforms above, inspired by their watch history, Continue Watching queue, time of day, and weather). Spread recommendations across multiple installed platforms. For each pick, set `action_package` to the EXACT package name from Installed Streaming & Media Platforms above, and `match_pct` between 85 and 99.
             """.trimIndent()
 
             val schema = JSONObject()
@@ -107,8 +107,8 @@ class GeminiPersonalizer {
                             "movie_picks",
                             JSONObject()
                                 .put("type", "array")
-                                .put("minItems", 2)
-                                .put("maxItems", 6)
+                                .put("minItems", 8)
+                                .put("maxItems", 14)
                                 .put(
                                     "items",
                                     JSONObject()

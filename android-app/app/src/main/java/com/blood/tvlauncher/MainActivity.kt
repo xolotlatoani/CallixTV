@@ -292,7 +292,8 @@ private fun FuturisticBloodTvApp(
         val loadedApps = withContext(Dispatchers.IO) { TvDataProviders.loadInstalledApps(context, prefs) }
         val sysWatchNext = withContext(Dispatchers.IO) { TvDataProviders.loadWatchNext(context) }
         val savedWatchNext = prefs.getSavedWatchNext()
-        val loadedWatchNext = (sysWatchNext + savedWatchNext).distinctBy { it.title.lowercase(Locale.US) }
+        val recentWatched = withContext(Dispatchers.IO) { TvDataProviders.loadRecentlyWatchedContinueItems(context, loadedApps) }
+        val loadedWatchNext = (sysWatchNext + savedWatchNext + recentWatched).distinctBy { it.title.lowercase(Locale.US) }
         val loadedCal = withContext(Dispatchers.IO) { TvDataProviders.loadTodayCalendarEvents(context, activeProfile.email) }
         val loadedUsage = withContext(Dispatchers.IO) { TvDataProviders.loadRecentPlatformUsage(context, loadedApps) }
         val loadedTel = withContext(Dispatchers.IO) { TvDataProviders.loadTelemetry(context, loadedUsage) }
@@ -508,6 +509,21 @@ private fun FuturisticBloodTvApp(
                 Button(
                     colors = ButtonDefaults.buttonColors(containerColor = theme.primaryGlow),
                     onClick = {
+                        // Automatically record launched title in Continue Watching
+                        val watchedItem = WatchNextItem(
+                            id = "watched_${System.currentTimeMillis()}",
+                            title = pick.title,
+                            subtitle = "${pick.platform} • ${pick.genre}",
+                            appPackage = pick.actionPackage,
+                            intentUri = "",
+                            posterUri = pick.posterUrl,
+                            progressPct = 20L,
+                            lastEngagedMs = System.currentTimeMillis()
+                        )
+                        prefs.addSavedWatchNext(watchedItem)
+                        val updatedWn = listOf(watchedItem) + rawWatchNext.filterNot { it.title.equals(pick.title, ignoreCase = true) }
+                        rawWatchNext = updatedWn
+                        recomputeWithBlood(watchNext = updatedWn)
                         selectedPick = null
                         if (pick.actionPackage.isNotBlank()) {
                             TvDataProviders.launchApp(context, prefs, pick.actionPackage)
@@ -932,14 +948,14 @@ private fun HubTabContent(
             }
         }
 
-        // 3. Play Next Queue
+        // 3. Continue Watching (Based on what you were previously watching)
         item {
             SectionTitle(
-                title = "Play Next",
+                title = "Continue Watching",
                 subtitle = if (homeState.playNext.isEmpty()) {
-                    "Pending episodes & movies from your streaming apps appear here"
+                    "Shows, movies & streaming apps you recently watched appear here"
                 } else {
-                    "${homeState.playNext.size} pending titles prioritized by Blood wasm32"
+                    "Based on what you were previously watching (${homeState.playNext.size} ready to resume)"
                 },
                 accent = theme.secondaryGlow
             )
@@ -954,7 +970,7 @@ private fun HubTabContent(
                         .padding(18.dp)
                 ) {
                     Text(
-                        text = "No pending Play Next titles reported yet. Resume any show in YouTube, Netflix, Hulu, or Disney+ to populate this rail.",
+                        text = "Watch any title or streaming app to populate Continue Watching.",
                         color = TextMuted,
                         fontSize = 13.sp
                     )
@@ -962,17 +978,23 @@ private fun HubTabContent(
             } else {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     items(homeState.playNext, key = { it.id }) { item ->
-                        WatchNextCard(item = item, theme = theme, onClick = { onLaunchWatchNext(item) })
+                        val appIcon = homeState.apps.firstOrNull { it.packageName == item.appPackage }
+                        WatchNextCard(
+                            item = item,
+                            appBanner = appIcon?.banner ?: appIcon?.icon,
+                            theme = theme,
+                            onClick = { onLaunchWatchNext(item) }
+                        )
                     }
                 }
             }
         }
 
-        // 4. Cross-Platform AI Movie & Show Picks
+        // 4. Play Next • Expanded Cross-Platform Recommendations (12+ picks with HD thumbnails)
         item {
             SectionTitle(
-                title = "Top Picks For You",
-                subtitle = homeState.geminiError ?: "Personalized across your installed platforms & watch history",
+                title = "Play Next  •  Recommended For You",
+                subtitle = homeState.geminiError ?: "${homeState.moviePicks.size} cross-platform picks matched to your apps & watch history",
                 accent = theme.primaryGlow
             )
             Spacer(modifier = Modifier.height(12.dp))
@@ -1534,9 +1556,15 @@ private fun InsightCardTile(card: InsightCard, theme: LauncherTheme, onClick: ()
 }
 
 @Composable
-private fun WatchNextCard(item: WatchNextItem, theme: LauncherTheme, onClick: () -> Unit) {
+private fun WatchNextCard(
+    item: WatchNextItem,
+    appBanner: Drawable?,
+    theme: LauncherTheme,
+    onClick: () -> Unit
+) {
     var focused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(if (focused) 1.05f else 1f, label = "wnScale")
+    val fallbackBmp = remember(item.appPackage) { appBanner?.toSafeBitmap() }
     Column(
         modifier = Modifier
             .scale(scale)
@@ -1545,7 +1573,7 @@ private fun WatchNextCard(item: WatchNextItem, theme: LauncherTheme, onClick: ()
             .background(if (focused) GlassCardFocused else GlassCard)
             .border(
                 width = if (focused) 2.5.dp else 1.dp,
-                color = if (focused) theme.primaryGlow else Color.White.copy(alpha = 0.12f),
+                color = if (focused) Color.White else Color.White.copy(alpha = 0.12f),
                 shape = RoundedCornerShape(16.dp)
             )
             .onFocusChanged { focused = it.isFocused }
@@ -1565,6 +1593,13 @@ private fun WatchNextCard(item: WatchNextItem, theme: LauncherTheme, onClick: ()
                     contentDescription = item.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
+                )
+            } else if (fallbackBmp != null) {
+                Image(
+                    bitmap = fallbackBmp.asImageBitmap(),
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize().padding(16.dp)
                 )
             } else {
                 Text(
