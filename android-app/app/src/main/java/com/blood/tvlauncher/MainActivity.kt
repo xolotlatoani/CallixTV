@@ -102,12 +102,16 @@ class MainActivity : ComponentActivity() {
     private lateinit var prefs: LauncherPrefs
     private lateinit var bloodEngine: BloodWasmEngine
     private val gemini = GeminiPersonalizer()
+    private val externalTabSignal = mutableStateOf<Pair<NavTab, Long>?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = LauncherPrefs(this)
         bloodEngine = BloodWasmEngine(this)
         applyIntentExtras(intent)
+        if (intent?.action == Intent.ACTION_ALL_APPS) {
+            externalTabSignal.value = NavTab.APPS to System.currentTimeMillis()
+        }
 
         setContent {
             var activeTheme by remember { mutableStateOf(prefs.getTheme()) }
@@ -127,6 +131,7 @@ class MainActivity : ComponentActivity() {
                         bloodEngine = bloodEngine,
                         gemini = gemini,
                         theme = activeTheme,
+                        externalTabSignal = externalTabSignal.value,
                         onThemeChange = {
                             prefs.setTheme(it)
                             activeTheme = it
@@ -140,6 +145,23 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         applyIntentExtras(intent)
+        if (intent.action == Intent.ACTION_ALL_APPS) {
+            externalTabSignal.value = NavTab.APPS to System.currentTimeMillis()
+        }
+    }
+
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (event.action == android.view.KeyEvent.ACTION_DOWN) {
+            when (event.keyCode) {
+                android.view.KeyEvent.KEYCODE_ALL_APPS,
+                android.view.KeyEvent.KEYCODE_APP_SWITCH,
+                android.view.KeyEvent.KEYCODE_MENU -> {
+                    externalTabSignal.value = NavTab.APPS to System.currentTimeMillis()
+                    return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     private fun applyIntentExtras(intent: Intent?) {
@@ -164,12 +186,16 @@ private fun FuturisticBloodTvApp(
     bloodEngine: BloodWasmEngine,
     gemini: GeminiPersonalizer,
     theme: LauncherTheme,
+    externalTabSignal: Pair<NavTab, Long>?,
     onThemeChange: (LauncherTheme) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var activeTab by remember { mutableStateOf(NavTab.HUB) }
+    LaunchedEffect(externalTabSignal) {
+        externalTabSignal?.let { (tab, _) -> activeTab = tab }
+    }
     var profiles by remember { mutableStateOf(TvDataProviders.loadProfiles(context, prefs)) }
     var activeProfileIdx by remember { mutableIntStateOf(0) }
     var weather by remember { mutableStateOf(WeatherInfo()) }
@@ -373,16 +399,36 @@ private fun FuturisticBloodTvApp(
     }
 
     val phoneSetupServer = remember {
-        PhoneSetupServer(context, prefs) {
-            scope.launch {
-                val freshWx = TvDataProviders.fetchWeather(context, prefs)
-                if (freshWx.condition.isNotBlank()) weather = freshWx
-                recomputeWithBlood(wx = weather)
-                if (prefs.getGeminiApiKey().isNotBlank()) {
-                    runGeminiPersonalization(interactiveOAuth = false, wx = weather)
+        PhoneSetupServer(
+            context = context,
+            prefs = prefs,
+            onConfigUpdated = {
+                scope.launch {
+                    val freshWx = TvDataProviders.fetchWeather(context, prefs)
+                    if (freshWx.condition.isNotBlank()) weather = freshWx
+                    recomputeWithBlood(wx = weather)
+                    if (prefs.getGeminiApiKey().isNotBlank()) {
+                        runGeminiPersonalization(interactiveOAuth = false, wx = weather)
+                    }
+                }
+            },
+            onTriggerYouTubeConnect = {
+                scope.launch {
+                    oauthStatusMsg = "Connecting YouTube via TV Google Account..."
+                    val (tok, err) = YouTubeAndOAuth.getYouTubeOAuthToken(context, activeProfile.email, context as? Activity)
+                    if (!tok.isNullOrBlank()) {
+                        YouTubeAndOAuth.fetchYouTubePersonalFeed(tok).onSuccess { vids ->
+                            youtubeVideos = vids
+                            oauthStatusMsg = "YouTube connected! Loaded ${vids.size} personal videos."
+                        }.onFailure { e ->
+                            oauthStatusMsg = e.message
+                        }
+                    } else {
+                        oauthStatusMsg = err
+                    }
                 }
             }
-        }
+        )
     }
     androidx.compose.runtime.DisposableEffect(Unit) {
         onDispose { phoneSetupServer.stop() }
@@ -502,10 +548,16 @@ private fun FuturisticBloodTvApp(
                 dateText = dateText,
                 engineBadge = homeState.engineBadge,
                 onGlobalSearchClick = {
+                    val katnissVoice = Intent().apply {
+                        setClassName(
+                            "com.google.android.katniss",
+                            "com.google.android.apps.tvsearch.voice.voiceinput.VoiceInputActivity"
+                        )
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
                     val assist = Intent(Intent.ACTION_ASSIST).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    val search = Intent(Intent.ACTION_SEARCH).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    val launched = runCatching { context.startActivity(assist) }.isSuccess ||
-                        runCatching { context.startActivity(search) }.isSuccess
+                    val launched = runCatching { context.startActivity(katnissVoice) }.isSuccess ||
+                        runCatching { context.startActivity(assist) }.isSuccess
                     if (!launched) {
                         activeTab = NavTab.DISCOVER
                     }
@@ -2406,17 +2458,20 @@ private fun SystemTabContent(
             )
             Spacer(modifier = Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                // Account & Sync Status Dashboard Card
+                // Account & Sync Status Dashboard Card (D-pad focusable so remote can scroll down to it)
+                var acctFocused by remember { mutableStateOf(false) }
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(18.dp))
                         .background(
                             Brush.linearGradient(
-                                listOf(theme.secondaryGlow.copy(alpha = 0.10f), GlassCard)
+                                listOf(theme.secondaryGlow.copy(alpha = if (acctFocused) 0.18f else 0.10f), GlassCard)
                             )
                         )
-                        .border(1.dp, theme.secondaryGlow.copy(alpha = 0.25f), RoundedCornerShape(18.dp))
+                        .border(if (acctFocused) 2.dp else 1.dp, if (acctFocused) Color.White else theme.secondaryGlow.copy(alpha = 0.25f), RoundedCornerShape(18.dp))
+                        .onFocusChanged { acctFocused = it.isFocused }
+                        .focusable()
                         .padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -2458,17 +2513,20 @@ private fun SystemTabContent(
                     )
                 }
 
-                // Hardware Telemetry & Blood WASM Engine Card
+                // Hardware Telemetry & Blood WASM Engine Card (D-pad focusable for smooth TV scrolling)
+                var hwFocused by remember { mutableStateOf(false) }
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(18.dp))
                         .background(
                             Brush.linearGradient(
-                                listOf(theme.primaryGlow.copy(alpha = 0.10f), GlassCard)
+                                listOf(theme.primaryGlow.copy(alpha = if (hwFocused) 0.18f else 0.10f), GlassCard)
                             )
                         )
-                        .border(1.dp, theme.primaryGlow.copy(alpha = 0.25f), RoundedCornerShape(18.dp))
+                        .border(if (hwFocused) 2.dp else 1.dp, if (hwFocused) Color.White else theme.primaryGlow.copy(alpha = 0.25f), RoundedCornerShape(18.dp))
+                        .onFocusChanged { hwFocused = it.isFocused }
+                        .focusable()
                         .padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(11.dp)
                 ) {
@@ -2530,12 +2588,15 @@ private fun SystemTabContent(
                                 "TMDB SYNCED", "ACTIVE" -> theme.primaryGlow
                                 else -> theme.secondaryGlow
                             }
+                            var srcFocused by remember { mutableStateOf(false) }
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(GlassCard)
-                                    .border(1.dp, badgeColor.copy(alpha = 0.22f), RoundedCornerShape(14.dp))
+                                    .background(if (srcFocused) GlassCardFocused else GlassCard)
+                                    .border(if (srcFocused) 2.dp else 1.dp, if (srcFocused) Color.White else badgeColor.copy(alpha = 0.22f), RoundedCornerShape(14.dp))
+                                    .onFocusChanged { srcFocused = it.isFocused }
+                                    .focusable()
                                     .padding(14.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {

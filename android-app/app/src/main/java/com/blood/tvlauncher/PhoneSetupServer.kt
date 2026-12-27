@@ -25,7 +25,8 @@ import kotlin.concurrent.thread
 class PhoneSetupServer(
     private val context: Context,
     private val prefs: LauncherPrefs,
-    private val onConfigUpdated: () -> Unit
+    private val onConfigUpdated: () -> Unit,
+    private val onTriggerYouTubeConnect: () -> Unit = {}
 ) {
     @Volatile
     private var running = false
@@ -129,6 +130,16 @@ class PhoneSetupServer(
                     }
                 }
                 sendHtml(s, buildHtml("<div class='warn'>TMDB login was cancelled or expired. Tap Sign In with TMDB to try again.</div>"))
+                return
+            }
+
+            // 2b. Trigger YouTube OAuth connection on the TV directly from the phone
+            if (path == "/youtube-connect") {
+                onTriggerYouTubeConnect()
+                sendHtml(
+                    s,
+                    buildHtml("<div class='ok'>✓ Connecting YouTube on your TV! Look at your TV screen to confirm if prompted.</div>")
+                )
                 return
             }
 
@@ -244,6 +255,7 @@ class PhoneSetupServer(
                 input { width:100%; padding:12px; border-radius:10px; border:1px solid #334155; background:#0a0f1d; color:#fff; font-size:15px; }
                 .btn { display:block; width:100%; text-align:center; text-decoration:none; margin-top:12px; padding:13px 16px; border:0; border-radius:12px; background:#8ab4f8; color:#090d16; font-size:15px; font-weight:700; cursor:pointer; }
                 .btn-tmdb { background:linear-gradient(135deg,#01b4e4,#90cea1); color:#05141f; }
+                .btn-yt { background:linear-gradient(135deg,#ff0033,#ff4d4d); color:#ffffff; }
                 .btn-gemini { background:linear-gradient(135deg,#8ab4f8,#c084fc); color:#090d16; }
                 .ok { background:#064e3b; border:1px solid #34d399; color:#ecfdf5; padding:12px 14px; border-radius:12px; font-size:13px; }
                 .warn { background:#451a03; border:1px solid #f59e0b; color:#fef3c7; padding:12px 14px; border-radius:12px; font-size:13px; }
@@ -271,6 +283,12 @@ class PhoneSetupServer(
                     <button type="submit" class="btn btn-gemini">Enable Gemini AI on TV</button>
                     <div class="hint">Get a free key: <a href="https://aistudio.google.com/apikey" target="_blank">aistudio.google.com/apikey</a></div>
                   </form>
+                </div>
+
+                <div class="card">
+                  <h2>YouTube Personal Feed <span class='badge blue'>TV ACCOUNT</span></h2>
+                  <p>Connect your YouTube subscriptions &amp; personalized feed using the Google account already signed in on your TV.</p>
+                  <a href="/youtube-connect" class="btn btn-yt">▶ Connect YouTube on TV</a>
                 </div>
 
                 <div class="card">
