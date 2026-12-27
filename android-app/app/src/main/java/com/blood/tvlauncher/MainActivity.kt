@@ -207,6 +207,8 @@ private fun FuturisticBloodTvApp(
     var geminiCards by remember { mutableStateOf<List<InsightCard>>(emptyList()) }
     var geminiMoviePicks by remember { mutableStateOf<List<MoviePick>>(emptyList()) }
     var geminiPersona by remember { mutableStateOf(GeminiViewerPersona()) }
+    var becauseYouWatchedTitle by remember { mutableStateOf("") }
+    var becauseYouWatchedPicks by remember { mutableStateOf<List<MoviePick>>(emptyList()) }
     var appCategory by remember { mutableStateOf("ALL") }
     var pinMode by remember { mutableStateOf(false) }
     var clockText by remember { mutableStateOf("") }
@@ -313,7 +315,13 @@ private fun FuturisticBloodTvApp(
                 weather = wx,
                 hour = now.get(Calendar.HOUR_OF_DAY)
             )
+            val smartPinned = TvDataProviders.smartOrderPinnedApps(
+                apps = computed.pinnedApps,
+                usageHistory = usageHistory,
+                hour = now.get(Calendar.HOUR_OF_DAY)
+            )
             homeState = computed.copy(
+                pinnedApps = smartPinned,
                 moviePicks = personalizedPicks,
                 isGeminiLoading = loading,
                 geminiError = err
@@ -517,8 +525,9 @@ private fun FuturisticBloodTvApp(
             }
         }
 
-        // 4. Automatically layer Gemini AI personalization in the background if a Gemini key is configured (zero user prompting!)
-        if (prefs.getGeminiApiKey().isNotBlank()) {
+        // 4. Automatically layer Gemini AI personalization + "Because You Watched" in the background (zero prompting!)
+        val gKey = prefs.getGeminiApiKey()
+        if (gKey.isNotBlank()) {
             runGeminiPersonalization(
                 interactiveOAuth = false,
                 apps = loadedApps,
@@ -527,6 +536,18 @@ private fun FuturisticBloodTvApp(
                 cal = loadedCal,
                 usage = loadedUsage
             )
+            val anchor = loadedWatchNext.firstOrNull()
+            if (anchor != null && anchor.title.isNotBlank()) {
+                scope.launch {
+                    gemini.generateBecauseYouWatchedPicks(gKey, anchor.title, anchor.subtitle, loadedApps, weather)
+                        .onSuccess { followUps ->
+                            if (followUps.isNotEmpty()) {
+                                becauseYouWatchedTitle = anchor.title
+                                becauseYouWatchedPicks = TvDataProviders.enrichMoviePicksWithArtwork(followUps, prefs.getTmdbApiKey())
+                            }
+                        }
+                }
+            }
         }
     }
 
@@ -587,6 +608,8 @@ private fun FuturisticBloodTvApp(
                             )
                         } else homeState.hero
                     ),
+                    becauseYouWatchedTitle = becauseYouWatchedTitle,
+                    becauseYouWatchedPicks = becauseYouWatchedPicks,
                     youtubeVideos = youtubeVideos,
                     weather = weather,
                     usageHistory = usageHistory,
@@ -1895,6 +1918,8 @@ private fun StockTabItem(
 @Composable
 private fun HubTabContent(
     homeState: HomeUiState,
+    becauseYouWatchedTitle: String,
+    becauseYouWatchedPicks: List<MoviePick>,
     youtubeVideos: List<YouTubeVideoItem>,
     weather: WeatherInfo,
     usageHistory: List<String>,
@@ -2045,9 +2070,10 @@ private fun HubTabContent(
         // 2. Favorite Apps Row (Stock Android TV layout right under Hero)
         item {
             Box(modifier = Modifier.padding(horizontal = 44.dp)) {
+                val (autoModeLabel, _) = remember { TvDataProviders.resolveAutoWatchMode() }
                 SectionTitle(
                     title = "Your Apps",
-                    subtitle = "Pinned favorites • customize in Apps",
+                    subtitle = "Smart-ordered for $autoModeLabel • customize in Apps",
                     accent = theme.primaryGlow
                 )
             }
@@ -2116,12 +2142,35 @@ private fun HubTabContent(
             }
         }
 
+        // 3b. Zero-Click AI "Because You Watched..." Row
+        if (becauseYouWatchedTitle.isNotBlank() && becauseYouWatchedPicks.isNotEmpty()) {
+            item {
+                Box(modifier = Modifier.padding(horizontal = 44.dp)) {
+                    SectionTitle(
+                        title = "✦ Because You Watched \"$becauseYouWatchedTitle\"",
+                        subtitle = "Auto-curated follow-up picks across your streaming apps",
+                        accent = Color(0xFFC084FC)
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 44.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    items(becauseYouWatchedPicks) { pick ->
+                        MoviePickCard(pick = pick, theme = theme, onClick = { onLaunchPick(pick) })
+                    }
+                }
+            }
+        }
+
         // 4. Play Next • Expanded Cross-Platform Recommendations (12+ picks with HD thumbnails)
         item {
             Box(modifier = Modifier.padding(horizontal = 44.dp)) {
+                val (autoModeLabel, _) = remember { TvDataProviders.resolveAutoWatchMode() }
                 SectionTitle(
                     title = "Play Next  •  Recommended For You",
-                    subtitle = homeState.geminiError ?: "${homeState.moviePicks.size} cross-platform picks matched to your apps & watch history",
+                    subtitle = homeState.geminiError ?: "$autoModeLabel • ${homeState.moviePicks.size} picks matched to your apps & habits",
                     accent = theme.primaryGlow
                 )
             }
