@@ -418,15 +418,11 @@ private fun FuturisticBloodTvApp(
                 dateText = dateText,
                 engineBadge = homeState.engineBadge,
                 onProfileClick = {
-                    if (profiles.size > 1) {
-                        activeProfileIdx = (activeProfileIdx + 1) % profiles.size
-                        geminiCards = emptyList()
-                        geminiMoviePicks = emptyList()
-                    } else if (!activeProfile.isGoogleAccount) {
-                        launchTvGoogleAccountPicker()
-                    } else {
-                        showSettings = true
-                    }
+                    selectedInsight = InsightCard(
+                        tag = "ACCOUNT",
+                        title = activeProfile.name,
+                        body = activeProfile.email
+                    )
                 }
             )
 
@@ -606,7 +602,8 @@ private fun FuturisticBloodTvApp(
                         }
                         tag.contains("ACCOUNT") -> {
                             Text("Profile: ${activeProfile.name}", color = TextBright, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                            Text("Email: ${activeProfile.email}", color = TextMuted, fontSize = 13.sp)
+                            Text("Account: ${activeProfile.email}", color = TextMuted, fontSize = 13.sp)
+                            Text("Top Platform This Week: ${telemetry.topPlatformThisWeek}", color = theme.secondaryGlow, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                             Text("Apps indexed: ${homeState.totalApps}  •  Continue Watching titles: ${homeState.playNext.size}", color = TextMuted, fontSize = 13.sp)
                             Text("Synced Calendar events (next 36h): ${calendarEvents.size}", color = TextMuted, fontSize = 13.sp)
                         }
@@ -1010,14 +1007,15 @@ private fun HubTabContent(
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 44.dp, end = 44.dp, bottom = 36.dp),
-        verticalArrangement = Arrangement.spacedBy(22.dp)
+        contentPadding = PaddingValues(top = 4.dp, bottom = 36.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         // 1. Clean Stock Google TV-Inspired Hero Banner (Spacious & Uncluttered)
         item {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(horizontal = 44.dp)
                     .height(196.dp)
                     .clip(RoundedCornerShape(20.dp))
                     .background(
@@ -1140,13 +1138,18 @@ private fun HubTabContent(
 
         // 2. Favorite Apps Row (Stock Android TV layout right under Hero)
         item {
-            SectionTitle(
-                title = "Your Apps",
-                subtitle = "Pinned favorites • customize in Apps",
-                accent = theme.primaryGlow
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Box(modifier = Modifier.padding(horizontal = 44.dp)) {
+                SectionTitle(
+                    title = "Your Apps",
+                    subtitle = "Pinned favorites • customize in Apps",
+                    accent = theme.primaryGlow
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 44.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
                 items(homeState.pinnedApps, key = { it.packageName }) { app ->
                     AppTile(
                         app = app,
@@ -1161,20 +1164,23 @@ private fun HubTabContent(
 
         // 3. Continue Watching (Based on what you were previously watching)
         item {
-            SectionTitle(
-                title = "Continue Watching",
-                subtitle = if (homeState.playNext.isEmpty()) {
-                    "Shows, movies & streaming apps you recently watched appear here"
-                } else {
-                    "Based on what you were previously watching (${homeState.playNext.size} ready to resume)"
-                },
-                accent = theme.secondaryGlow
-            )
-            Spacer(modifier = Modifier.height(12.dp))
+            Box(modifier = Modifier.padding(horizontal = 44.dp)) {
+                SectionTitle(
+                    title = "Continue Watching",
+                    subtitle = if (homeState.playNext.isEmpty()) {
+                        "Shows, movies & streaming apps you recently watched appear here"
+                    } else {
+                        "Based on what you were previously watching (${homeState.playNext.size} ready to resume)"
+                    },
+                    accent = theme.secondaryGlow
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
             if (homeState.playNext.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .padding(horizontal = 44.dp, vertical = 6.dp)
                         .clip(RoundedCornerShape(16.dp))
                         .background(GlassCard.copy(alpha = 0.7f))
                         .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
@@ -1187,7 +1193,10 @@ private fun HubTabContent(
                     )
                 }
             } else {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 44.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
                     items(homeState.playNext, key = { it.id }) { item ->
                         val appIcon = homeState.apps.firstOrNull { it.packageName == item.appPackage }
                         WatchNextCard(
@@ -1203,13 +1212,18 @@ private fun HubTabContent(
 
         // 4. Play Next • Expanded Cross-Platform Recommendations (12+ picks with HD thumbnails)
         item {
-            SectionTitle(
-                title = "Play Next  •  Recommended For You",
-                subtitle = homeState.geminiError ?: "${homeState.moviePicks.size} cross-platform picks matched to your apps & watch history",
-                accent = theme.primaryGlow
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Box(modifier = Modifier.padding(horizontal = 44.dp)) {
+                SectionTitle(
+                    title = "Play Next  •  Recommended For You",
+                    subtitle = homeState.geminiError ?: "${homeState.moviePicks.size} cross-platform picks matched to your apps & watch history",
+                    accent = theme.primaryGlow
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 44.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
                 items(homeState.moviePicks) { pick ->
                     MoviePickCard(pick = pick, theme = theme, onClick = { onLaunchPick(pick) })
                 }
@@ -1218,13 +1232,18 @@ private fun HubTabContent(
 
         // 5. Gemini Personal Brief & Account Insights
         item {
-            SectionTitle(
-                title = "Personal Brief & Account Intelligence",
-                subtitle = "Weather, synced Google Calendar & Gemini insights",
-                accent = theme.secondaryGlow
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Box(modifier = Modifier.padding(horizontal = 44.dp)) {
+                SectionTitle(
+                    title = "Personal Brief & Account Intelligence",
+                    subtitle = "Weather, synced Google Calendar & watch habits",
+                    accent = theme.secondaryGlow
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 44.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
                 items(homeState.insights) { card ->
                     InsightCardTile(
                         card = card,
@@ -1287,14 +1306,15 @@ private fun DiscoverTabContent(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 44.dp, end = 44.dp, top = 8.dp, bottom = 36.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
+        contentPadding = PaddingValues(top = 8.dp, bottom = 36.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         // Sleek Stock-Future Search & Filter Header
         item {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(horizontal = 44.dp)
                     .clip(RoundedCornerShape(20.dp))
                     .background(GlassCard)
                     .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(20.dp))
@@ -1358,13 +1378,18 @@ private fun DiscoverTabContent(
         // Matching Installed Apps (when searching)
         if (matchingApps.isNotEmpty()) {
             item {
-                SectionTitle(
-                    title = "Matching Apps (${matchingApps.size})",
-                    subtitle = "Installed on your TV",
-                    accent = theme.secondaryGlow
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Box(modifier = Modifier.padding(horizontal = 44.dp)) {
+                    SectionTitle(
+                        title = "Matching Apps (${matchingApps.size})",
+                        subtitle = "Installed on your TV",
+                        accent = theme.secondaryGlow
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 44.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
                     items(matchingApps, key = { it.packageName }) { app ->
                         AppTile(
                             app = app,
@@ -1381,13 +1406,18 @@ private fun DiscoverTabContent(
         // Movies Rail
         if (movies.isNotEmpty()) {
             item {
-                SectionTitle(
-                    title = if (q.isNotBlank() && liveSearchResults.isNotEmpty()) "Movies matching \"$q\"" else "Movies For You",
-                    subtitle = "${movies.size} movies • $selectedMood • $selectedPlatform",
-                    accent = theme.primaryGlow
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Box(modifier = Modifier.padding(horizontal = 44.dp)) {
+                    SectionTitle(
+                        title = if (q.isNotBlank() && liveSearchResults.isNotEmpty()) "Movies matching \"$q\"" else "Movies For You",
+                        subtitle = "${movies.size} movies • $selectedMood • $selectedPlatform",
+                        accent = theme.primaryGlow
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 44.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
                     items(movies) { pick ->
                         MoviePickCard(pick = pick, theme = theme, onClick = { onLaunchPick(pick) })
                     }
@@ -1398,13 +1428,18 @@ private fun DiscoverTabContent(
         // TV Shows & Series Rail
         if (shows.isNotEmpty()) {
             item {
-                SectionTitle(
-                    title = if (q.isNotBlank() && liveSearchResults.isNotEmpty()) "TV Shows matching \"$q\"" else "TV Shows & Series For You",
-                    subtitle = "${shows.size} shows & anime • $selectedMood • $selectedPlatform",
-                    accent = theme.secondaryGlow
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Box(modifier = Modifier.padding(horizontal = 44.dp)) {
+                    SectionTitle(
+                        title = if (q.isNotBlank() && liveSearchResults.isNotEmpty()) "TV Shows matching \"$q\"" else "TV Shows & Series For You",
+                        subtitle = "${shows.size} shows & anime • $selectedMood • $selectedPlatform",
+                        accent = theme.secondaryGlow
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 44.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
                     items(shows) { pick ->
                         MoviePickCard(pick = pick, theme = theme, onClick = { onLaunchPick(pick) })
                     }
