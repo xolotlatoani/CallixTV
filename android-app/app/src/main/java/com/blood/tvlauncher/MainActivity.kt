@@ -1387,43 +1387,82 @@ private fun FuturisticBloodTvApp(
         )
     }
 
-    // Cinematic Detail Overlay for any Top Pick (HD poster + synopsis + Watch Now + Add to Play Next)
+    // Cinematic Title Detail Modal (Artwork + Rating + Why You Matched + Description + Watch)
     selectedPick?.let { pick ->
+        var resolvedPoster by remember(pick.title) { mutableStateOf(pick.posterUrl) }
+        var resolvedOverview by remember(pick.title) { mutableStateOf(pick.overview) }
+        LaunchedEffect(pick.title) {
+            if (resolvedPoster.isBlank() || resolvedOverview.isBlank()) {
+                val (fetchedArt, fetchedDesc) = TvDataProviders.fetchMediaArtworkAndInfo(pick.title)
+                if (resolvedPoster.isBlank() && fetchedArt.isNotBlank()) resolvedPoster = fetchedArt
+                if (resolvedOverview.isBlank() && fetchedDesc.isNotBlank()) resolvedOverview = fetchedDesc
+            }
+        }
+        val platformColor = platformAccentColor(pick.platform, theme.secondaryGlow)
+        val ratingOutOf10 = String.format(Locale.US, "%.1f", (pick.matchPct.coerceIn(70L, 99L) / 10.0))
+
         AlertDialog(
             onDismissRequest = { selectedPick = null },
-            containerColor = Color(0xFF121622),
+            containerColor = Color(0xFF0F1422),
             title = {
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        HudChip(pick.platform.uppercase(), platformColor)
+                        HudChip("★ $ratingOutOf10 / 10", Color(0xFFFACC15))
+                        HudChip("${pick.matchPct}% MATCH", Color(0xFF4ADE80))
+                    }
+                    Text(pick.title, color = TextBright, fontSize = 23.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(
-                        text = "${pick.platform.uppercase()}  •  ${pick.matchPct}% MATCH  •  ${pick.year}",
-                        color = theme.secondaryGlow,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.sp
+                        text = "${pick.year}  •  ${pick.genre}  •  ${if (pick.mediaType.equals("MOVIE", true)) "Movie" else "TV Series"}",
+                        color = TextMuted,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(pick.title, color = TextBright, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
                 }
             },
             text = {
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    if (pick.posterUrl.isNotBlank()) {
+                    if (resolvedPoster.isNotBlank()) {
                         AsyncImage(
-                            model = pick.posterUrl,
+                            model = resolvedPoster,
                             contentDescription = pick.title,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
-                                .width(110.dp)
-                                .height(160.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .width(120.dp)
+                                .height(176.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(14.dp))
                         )
                     }
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(pick.genre, color = theme.primaryGlow, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        // Why It Matched You callout
+                        if (pick.reason.isNotBlank()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(theme.primaryGlow.copy(alpha = 0.12f))
+                                    .border(1.dp, theme.primaryGlow.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text("WHY IT MATCHED YOU", color = theme.primaryGlow, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
+                                Text(pick.reason, color = TextBright, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+
+                        // Title Description / Synopsis
                         Text(
-                            text = pick.overview.ifBlank { pick.reason },
-                            color = TextMuted,
+                            text = resolvedOverview.ifBlank { "Loading synopsis..." },
+                            color = Color(0xFFCBD5E1),
                             fontSize = 13.sp,
+                            lineHeight = 18.sp,
                             maxLines = 6,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1441,7 +1480,7 @@ private fun FuturisticBloodTvApp(
                             subtitle = "${pick.platform} • ${pick.genre}",
                             appPackage = pick.actionPackage,
                             intentUri = "",
-                            posterUri = pick.posterUrl,
+                            posterUri = resolvedPoster,
                             progressPct = 20L,
                             lastEngagedMs = System.currentTimeMillis()
                         )
