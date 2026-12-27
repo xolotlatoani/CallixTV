@@ -1494,7 +1494,15 @@ private fun FuturisticBloodTvApp(
                         }
                     }
                 ) {
-                    Text("▶ Watch on ${pick.platform}", color = Color.Black, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = if (pick.platform.equals("TMDB", true) || pick.platform.equals("Watchlist", true) || pick.platform.equals("Watch on TV", true) || pick.platform.isBlank()) {
+                            "▶ Watch on TV"
+                        } else {
+                            "▶ Watch on ${pick.platform}"
+                        },
+                        color = Color.Black,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             },
             dismissButton = {

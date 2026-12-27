@@ -52,15 +52,15 @@ gradle assembleDebug --no-daemon
 ```bash
 adb connect <TV_IP>:5555
 adb -s <TV_IP>:5555 install -r app/build/outputs/apk/debug/app-debug.apk
-adb -s <TV_IP>:5555 shell "am force-stop com.blood.tvlauncher; input keyevent KEYCODE_HOME"
+adb -s <TV_IP>:5555 shell "am force-stop com.callixtv.launcher; input keyevent KEYCODE_HOME"
 ```
 Optional one-time permissions for full on-device personalization:
 ```bash
-adb shell pm grant com.blood.tvlauncher android.permission.GET_ACCOUNTS
-adb shell pm grant com.blood.tvlauncher android.permission.READ_CALENDAR
-adb shell pm grant com.blood.tvlauncher android.permission.ACCESS_COARSE_LOCATION
-adb shell appops set com.blood.tvlauncher GET_USAGE_STATS allow
-adb shell cmd notification allow_listener com.blood.tvlauncher/com.blood.tvlauncher.MediaCaptureService
+adb shell pm grant com.callixtv.launcher android.permission.GET_ACCOUNTS
+adb shell pm grant com.callixtv.launcher android.permission.READ_CALENDAR
+adb shell pm grant com.callixtv.launcher android.permission.ACCESS_COARSE_LOCATION
+adb shell appops set com.callixtv.launcher GET_USAGE_STATS allow
+adb shell cmd notification allow_listener com.callixtv.launcher/com.callixtv.launcher.MediaCaptureService
 adb shell settings put secure location_mode 3
 ```
 
