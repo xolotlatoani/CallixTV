@@ -39,6 +39,9 @@ class LauncherPrefs(context: Context) {
     fun getTmdbApiKey(): String = prefs.getString("tmdb_api_key", "") ?: ""
     fun setTmdbApiKey(key: String) = prefs.edit().putString("tmdb_api_key", key.trim()).apply()
 
+    fun getTmdbSessionId(): String = prefs.getString("tmdb_session_id", "") ?: ""
+    fun setTmdbSessionId(sid: String) = prefs.edit().putString("tmdb_session_id", sid.trim()).apply()
+
     fun getCityOverride(): String = prefs.getString("city_override", "") ?: ""
     fun setCityOverride(city: String) = prefs.edit().putString("city_override", city.trim()).apply()
 
