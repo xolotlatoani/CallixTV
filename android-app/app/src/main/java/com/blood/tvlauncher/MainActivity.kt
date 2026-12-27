@@ -1325,13 +1325,14 @@ private fun DiscoverTabContent(
 
     val movies = filteredCatalog.filter { it.mediaType.equals("MOVIE", ignoreCase = true) }
     val shows = filteredCatalog.filter { !it.mediaType.equals("MOVIE", ignoreCase = true) }
+    var showSearchDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 8.dp, bottom = 36.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        // Sleek Stock-Future Search & Filter Header
+        // Sleek Stock-Future Filter Chips FIRST (so DPAD_DOWN never pops up the keyboard!)
         item {
             Column(
                 modifier = Modifier
@@ -1340,38 +1341,10 @@ private fun DiscoverTabContent(
                     .clip(RoundedCornerShape(20.dp))
                     .background(GlassCard)
                     .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(20.dp))
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = promptDraft,
-                        onValueChange = onPromptChange,
-                        placeholder = { Text("Search movies, TV shows, or your apps...") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    CyberPill(
-                        label = if (isSearching) "Searching..." else "⌕  Search",
-                        active = true,
-                        accent = theme.primaryGlow,
-                        onClick = { onRunSearch(promptDraft) }
-                    )
-                    if (promptDraft.isNotBlank() || selectedMood != "All" || selectedPlatform != "All") {
-                        CyberPill(
-                            label = "✕  Reset",
-                            active = false,
-                            accent = Color.White.copy(alpha = 0.3f),
-                            onClick = onClearSearch
-                        )
-                    }
-                }
-
-                // Interactive Mood / Genre Filter Chips
+                // Row 1: Interactive Mood / Genre Filter Chips (lands here first on DPAD_DOWN)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(moods) { mood ->
                         CyberPill(
@@ -1383,7 +1356,7 @@ private fun DiscoverTabContent(
                     }
                 }
 
-                // Interactive Installed Platform Filter Chips
+                // Row 2: Installed Platform Filter Chips
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(availablePlatforms) { plat ->
                         CyberPill(
@@ -1391,6 +1364,32 @@ private fun DiscoverTabContent(
                             active = selectedPlatform == plat,
                             accent = theme.secondaryGlow,
                             onClick = { onPlatformSelect(plat) }
+                        )
+                    }
+                }
+
+                // Row 3: Clickable Search Button (keyboard ONLY opens when you explicitly click Search!)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CyberPill(
+                        label = when {
+                            isSearching -> "⌕  Searching \"$q\"..."
+                            q.isNotBlank() -> "⌕  Search: \"$q\" (click to edit)"
+                            else -> "⌕  Search movies, TV shows, or your apps..."
+                        },
+                        active = q.isNotBlank(),
+                        accent = theme.primaryGlow,
+                        onClick = { showSearchDialog = true }
+                    )
+                    if (promptDraft.isNotBlank() || selectedMood != "All" || selectedPlatform != "All") {
+                        CyberPill(
+                            label = "✕  Reset",
+                            active = false,
+                            accent = Color.White.copy(alpha = 0.3f),
+                            onClick = onClearSearch
                         )
                     }
                 }
@@ -1480,13 +1479,46 @@ private fun DiscoverTabContent(
                         .padding(24.dp)
                 ) {
                     Text(
-                        text = "No matches for \"$selectedMood\" on \"$selectedPlatform\". Click Reset or press Search to query live movies & TV shows.",
+                        text = "No matches for \"$selectedMood\" on \"$selectedPlatform\". Click Reset or Search to query live movies & TV shows.",
                         color = TextMuted,
                         fontSize = 14.sp
                     )
                 }
             }
         }
+    }
+
+    if (showSearchDialog) {
+        AlertDialog(
+            onDismissRequest = { showSearchDialog = false },
+            containerColor = Color(0xFF121622),
+            title = { Text("Search Movies, Shows & Apps", color = TextBright) },
+            text = {
+                OutlinedTextField(
+                    value = promptDraft,
+                    onValueChange = onPromptChange,
+                    placeholder = { Text("Type a title, genre, or app name...") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = theme.primaryGlow),
+                    onClick = {
+                        showSearchDialog = false
+                        onRunSearch(promptDraft)
+                    }
+                ) {
+                    Text("Search", color = Color.Black, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSearchDialog = false }) {
+                    Text("Cancel", color = TextMuted)
+                }
+            }
+        )
     }
 }
 
