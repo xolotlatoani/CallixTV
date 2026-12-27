@@ -69,7 +69,9 @@ data class MoviePick(
     val platform: String,
     val matchPct: Long,
     val reason: String,
-    val actionPackage: String = ""
+    val actionPackage: String = "",
+    val posterUrl: String = "",
+    val overview: String = ""
 )
 
 data class HeroSpotlight(

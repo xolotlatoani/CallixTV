@@ -51,6 +51,59 @@ class LauncherPrefs(context: Context) {
     fun recordLaunch(pkg: String) {
         prefs.edit().putLong("launch_$pkg", getLaunchCount(pkg) + 1L).apply()
     }
+
+    fun getSavedWatchNext(): List<WatchNextItem> {
+        val raw = prefs.getString("saved_watch_next", "[]") ?: "[]"
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    add(
+                        WatchNextItem(
+                            id = o.optString("id", "saved_$i"),
+                            title = o.optString("title", "Untitled"),
+                            subtitle = o.optString("subtitle", ""),
+                            appPackage = o.optString("app_package", ""),
+                            intentUri = o.optString("intent_uri", ""),
+                            posterUri = o.optString("poster_uri", ""),
+                            progressPct = o.optLong("progress_pct", 15L),
+                            lastEngagedMs = o.optLong("last_engaged_ms", System.currentTimeMillis())
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun addSavedWatchNext(item: WatchNextItem) {
+        val current = getSavedWatchNext().filterNot { it.title.equals(item.title, ignoreCase = true) }.toMutableList()
+        current.add(0, item)
+        saveWatchNextList(current.take(12))
+    }
+
+    fun removeSavedWatchNext(title: String) {
+        val next = getSavedWatchNext().filterNot { it.title.equals(title, ignoreCase = true) }
+        saveWatchNextList(next)
+    }
+
+    private fun saveWatchNextList(items: List<WatchNextItem>) {
+        val arr = org.json.JSONArray()
+        for (w in items) {
+            arr.put(
+                JSONObject()
+                    .put("id", w.id)
+                    .put("title", w.title)
+                    .put("subtitle", w.subtitle)
+                    .put("app_package", w.appPackage)
+                    .put("intent_uri", w.intentUri)
+                    .put("poster_uri", w.posterUri)
+                    .put("progress_pct", w.progressPct)
+                    .put("last_engaged_ms", w.lastEngagedMs)
+            )
+        }
+        prefs.edit().putString("saved_watch_next", arr.toString()).apply()
+    }
 }
 
 object TvDataProviders {
@@ -86,26 +139,97 @@ object TvDataProviders {
         return found
     }
 
+    private val posterCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String>>()
+
     /**
-     * Attempts to obtain an OAuth bearer token for the already signed-in Google account on the TV
-     * for Gemini/profile context without forcing manual password entry.
+     * Fetches official HD poster artwork and short synopsis for a movie/show title using
+     * keyless TVMaze + iTunes Search APIs (cached in memory).
      */
-    suspend fun tryGetGoogleOAuthToken(context: Context, email: String): String? = withContext(Dispatchers.IO) {
-        if (email.isBlank() || email == "tv.local") return@withContext null
+    suspend fun fetchMediaArtworkAndInfo(title: String): Pair<String, String> = withContext(Dispatchers.IO) {
+        val key = title.trim().lowercase(Locale.US)
+        if (key.isBlank()) return@withContext "" to ""
+        posterCache[key]?.let { return@withContext it }
+
+        val encoded = Uri.encode(title.trim())
+
+        // 1. Try TVMaze (great for series & anime, returns crisp image + summary)
+        val fromTvMaze = runCatching {
+            val req = Request.Builder().url("https://api.tvmaze.com/singlesearch/shows?q=$encoded").build()
+            httpClient.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                val obj = JSONObject(res.body?.string().orEmpty())
+                val imgObj = obj.optJSONObject("image")
+                val img = imgObj?.optString("original").orEmpty().ifBlank { imgObj?.optString("medium").orEmpty() }
+                val rawSummary = obj.optString("summary", "").replace(Regex("<[^>]*>"), "").trim()
+                if (img.isNotBlank()) img to rawSummary else null
+            }
+        }.getOrNull()
+
+        if (fromTvMaze != null) {
+            posterCache[key] = fromTvMaze
+            return@withContext fromTvMaze
+        }
+
+        // 2. Fallback to iTunes Search API (official HD movie & TV artwork + description)
+        val fromItunes = runCatching {
+            val req = Request.Builder()
+                .url("https://itunes.apple.com/search?term=$encoded&media=movie&limit=1")
+                .build()
+            httpClient.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("results") ?: return@use null
+                if (arr.length() == 0) return@use null
+                val item = arr.getJSONObject(0)
+                val art = item.optString("artworkUrl100", "").replace("100x100bb", "600x600bb")
+                val desc = item.optString("longDescription", item.optString("shortDescription", "")).trim()
+                if (art.isNotBlank()) art to desc else null
+            }
+        }.getOrNull()
+
+        val finalPair = fromItunes ?: ("" to "")
+        posterCache[key] = finalPair
+        finalPair
+    }
+
+    suspend fun enrichMoviePicksWithArtwork(picks: List<MoviePick>): List<MoviePick> = withContext(Dispatchers.IO) {
+        picks.map { pick ->
+            if (pick.posterUrl.isNotBlank()) {
+                pick
+            } else {
+                val (poster, overview) = fetchMediaArtworkAndInfo(pick.title)
+                pick.copy(
+                    posterUrl = poster,
+                    overview = pick.overview.ifBlank { overview }
+                )
+            }
+        }
+    }
+
+    /**
+     * Attempts to obtain an OAuth bearer token for the already signed-in Google account on the TV.
+     * Pass an Activity to allow Android/Play Services to display the native consent prompt.
+     */
+    suspend fun tryGetGoogleOAuthToken(
+        context: Context,
+        email: String,
+        activity: android.app.Activity? = null
+    ): Pair<String?, String?> = withContext(Dispatchers.IO) {
+        if (email.isBlank() || email == "tv.local") return@withContext null to "No Google account signed in on this TV"
         runCatching {
             val am = AccountManager.get(context)
             val acct = am.getAccountsByType("com.google").firstOrNull { it.name.equals(email, ignoreCase = true) }
-                ?: return@withContext null
-            val future = am.getAuthToken(
-                acct,
-                "oauth2:https://www.googleapis.com/auth/generative-language.retriever",
-                null,
-                false,
-                null,
-                null
-            )
-            future.result?.getString(AccountManager.KEY_AUTHTOKEN)
-        }.getOrNull()
+                ?: return@withContext null to "Google account $email not found in AccountManager"
+            val scope = "oauth2:https://www.googleapis.com/auth/generative-language.retriever"
+            val future = if (activity != null) {
+                am.getAuthToken(acct, scope, null, activity, null, null)
+            } else {
+                am.getAuthToken(acct, scope, null, false, null, null)
+            }
+            val token = future.result?.getString(AccountManager.KEY_AUTHTOKEN)
+            if (!token.isNullOrBlank()) token to null else null to "Google Play Services did not return a Gemini OAuth token for this debug build"
+        }.getOrElse { err ->
+            null to (err.message ?: "Google OAuth unavailable on this TV")
+        }
     }
 
     fun loadTodayCalendarEvents(context: Context, accountEmail: String): List<CalendarEvent> {
