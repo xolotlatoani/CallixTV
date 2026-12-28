@@ -159,6 +159,83 @@ class LauncherPrefs(context: Context) {
         prefs.edit().putString(profileKey("watched_titles", email), arr.toString()).apply()
     }
 
+    // Per-profile Watch Later / Watchlist (two-way synced with Trakt.tv /sync/watchlist!)
+    fun getWatchlistPicks(email: String = getActiveProfileEmail()): List<MoviePick> {
+        val raw = prefs.getString(profileKey("watchlist_picks", email), "[]") ?: "[]"
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val title = o.optString("title", "").trim()
+                    if (title.isBlank()) continue
+                    add(
+                        MoviePick(
+                            title = title,
+                            year = o.optString("year", ""),
+                            genre = o.optString("genre", "Watch Later"),
+                            mediaType = o.optString("media_type", "MOVIE"),
+                            platform = o.optString("platform", "Watchlist"),
+                            matchPct = o.optLong("match_pct", 98L),
+                            reason = o.optString("reason", "Saved to your Watch Later list"),
+                            actionPackage = o.optString("action_package", ""),
+                            posterUrl = o.optString("poster_url", ""),
+                            overview = o.optString("overview", ""),
+                            accessType = o.optString("access_type", "")
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun isTitleInWatchlist(title: String, email: String = getActiveProfileEmail()): Boolean {
+        val target = TvDataProviders.normalizeWatchTitle(title)
+        return getWatchlistPicks(email).any {
+            it.title.equals(title.trim(), ignoreCase = true) ||
+                (target.isNotBlank() && TvDataProviders.normalizeWatchTitle(it.title) == target)
+        }
+    }
+
+    fun addTitleToWatchlist(pick: MoviePick, email: String = getActiveProfileEmail()) {
+        val target = TvDataProviders.normalizeWatchTitle(pick.title)
+        if (target.isBlank()) return
+        val existing = getWatchlistPicks(email).filterNot {
+            TvDataProviders.normalizeWatchTitle(it.title) == target
+        }
+        saveWatchlistPicks((listOf(pick.copy(reason = "Saved to Watch Later • Trakt Sync")) + existing).take(40), email)
+    }
+
+    fun removeTitleFromWatchlist(title: String, email: String = getActiveProfileEmail()) {
+        val target = TvDataProviders.normalizeWatchTitle(title)
+        val next = getWatchlistPicks(email).filterNot {
+            it.title.equals(title.trim(), ignoreCase = true) ||
+                (target.isNotBlank() && TvDataProviders.normalizeWatchTitle(it.title) == target)
+        }
+        saveWatchlistPicks(next, email)
+    }
+
+    private fun saveWatchlistPicks(items: List<MoviePick>, email: String = getActiveProfileEmail()) {
+        val arr = org.json.JSONArray()
+        for (p in items) {
+            arr.put(
+                JSONObject()
+                    .put("title", p.title)
+                    .put("year", p.year)
+                    .put("genre", p.genre)
+                    .put("media_type", p.mediaType)
+                    .put("platform", p.platform)
+                    .put("match_pct", p.matchPct)
+                    .put("reason", p.reason)
+                    .put("action_package", p.actionPackage)
+                    .put("poster_url", p.posterUrl)
+                    .put("overview", p.overview)
+                    .put("access_type", p.accessType)
+            )
+        }
+        prefs.edit().putString(profileKey("watchlist_picks", email), arr.toString()).apply()
+    }
+
     fun getCityOverride(): String = prefs.getString("city_override", "") ?: ""
     fun setCityOverride(city: String) = prefs.edit().putString("city_override", city.trim()).apply()
 

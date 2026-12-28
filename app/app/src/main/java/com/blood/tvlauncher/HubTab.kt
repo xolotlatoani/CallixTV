@@ -282,6 +282,8 @@ internal fun HubTabContent(
     homeState: HomeUiState,
     becauseYouWatchedTitle: String,
     becauseYouWatchedPicks: List<MoviePick>,
+    watchLaterPicks: List<MoviePick>,
+    hasTraktLinked: Boolean,
     youtubeVideos: List<YouTubeVideoItem>,
     weather: WeatherInfo,
     usageHistory: List<String>,
@@ -704,6 +706,32 @@ internal fun HubTabContent(
                             theme = theme,
                             onClick = { onLaunchWatchNext(item) }
                         )
+                    }
+                }
+            }
+        }
+
+        // 3a. Watch Later / Trakt Watchlist Rail (two-way synced with Trakt.tv!)
+        if (watchLaterPicks.isNotEmpty()) {
+            item {
+                Box(modifier = Modifier.padding(horizontal = 44.dp)) {
+                    SectionTitle(
+                        title = "Watch Later",
+                        subtitle = if (hasTraktLinked) {
+                            "${watchLaterPicks.size} saved • Two-way synced with Trakt.tv"
+                        } else {
+                            "${watchLaterPicks.size} saved to watch later"
+                        },
+                        accent = Color(0xFFED1C24)
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 44.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    items(watchLaterPicks, key = { "wl_${it.mediaType}_${it.title}" }) { pick ->
+                        MoviePickCard(pick = pick, theme = theme, onClick = { onLaunchPick(pick) })
                     }
                 }
             }
