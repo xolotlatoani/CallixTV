@@ -13,6 +13,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -20,6 +22,12 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -1737,21 +1745,39 @@ private fun FuturisticBloodTvApp(
         var ratingAdvisory by remember(pick.title) { mutableStateOf("") }
         var trailerUrl by remember(pick.title) { mutableStateOf("") }
         var providerInfo by remember(pick.title) { mutableStateOf<WatchProviderInfo?>(null) }
+        var isModalDetailsLoading by remember(pick.title) { mutableStateOf(true) }
         var isWatched by remember(pick.title) { mutableStateOf(prefs.isTitleWatched(pick.title, activeProfile.email)) }
         var expandDesc by remember(pick.title) { mutableStateOf(false) }
 
+        // Fetch all modal details in parallel and commit together in ONE atomic update (zero jumping/flashing!)
         LaunchedEffect(pick.title) {
+            isModalDetailsLoading = true
             val tmdbKey = prefs.getTmdbApiKey()
-            if (resolvedPoster.isBlank() || resolvedOverview.isBlank()) {
-                val (fetchedArt, fetchedDesc) = TvDataProviders.fetchMediaArtworkAndInfo(pick.title, tmdbKey)
-                if (resolvedPoster.isBlank() && fetchedArt.isNotBlank()) resolvedPoster = fetchedArt
-                if (resolvedOverview.isBlank() && fetchedDesc.isNotBlank()) resolvedOverview = fetchedDesc
+            coroutineScope {
+                val artDef = async {
+                    if (resolvedPoster.isBlank() || resolvedOverview.isBlank()) {
+                        TvDataProviders.fetchMediaArtworkAndInfo(pick.title, tmdbKey)
+                    } else null
+                }
+                val ratingDef = async { TvDataProviders.fetchTitleContentRating(pick.title, pick.mediaType, tmdbKey) }
+                val trailerDef = async { TvDataProviders.fetchTrailerUrl(pick.title, pick.year, pick.mediaType, tmdbKey) }
+                val provDef = async { TvDataProviders.fetchWatchProviderDetails(pick.title, pick.mediaType, tmdbKey, rawApps) }
+
+                val artRes = artDef.await()
+                val (cert, adv) = ratingDef.await()
+                val trl = trailerDef.await()
+                val prov = provDef.await()
+
+                if (artRes != null) {
+                    if (resolvedPoster.isBlank() && artRes.first.isNotBlank()) resolvedPoster = artRes.first
+                    if (resolvedOverview.isBlank() && artRes.second.isNotBlank()) resolvedOverview = artRes.second
+                }
+                contentRating = cert
+                ratingAdvisory = adv
+                trailerUrl = trl
+                providerInfo = prov
+                isModalDetailsLoading = false
             }
-            val (cert, adv) = TvDataProviders.fetchTitleContentRating(pick.title, pick.mediaType, tmdbKey)
-            contentRating = cert
-            ratingAdvisory = adv
-            trailerUrl = TvDataProviders.fetchTrailerUrl(pick.title, pick.year, pick.mediaType, tmdbKey)
-            providerInfo = TvDataProviders.fetchWatchProviderDetails(pick.title, pick.mediaType, tmdbKey, rawApps)
         }
 
         val effectivePlatform = providerInfo?.platform?.ifBlank { pick.platform } ?: pick.platform
@@ -1785,10 +1811,10 @@ private fun FuturisticBloodTvApp(
                     .background(Color(0xFF0A0E18))
                     .border(1.5.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(24.dp))
             ) {
-                // Full-bleed HD Artwork Backdrop filling the entire modal
+                // Full-bleed HD Artwork Backdrop filling the entire modal with smooth crossfade
                 if (resolvedPoster.isNotBlank()) {
-                    AsyncImage(
-                        model = resolvedPoster,
+                    CallixCrossfadeImage(
+                        url = resolvedPoster,
                         contentDescription = pick.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.matchParentSize()
@@ -1871,122 +1897,142 @@ private fun FuturisticBloodTvApp(
                         )
                     }
 
-                    // 3. Availability (Included vs Rent/Buy) & Content Rating Strip
-                    providerInfo?.let { prov ->
-                        val availColor = if (isRentOrBuy) Color(0xFFFBBF24) else Color(0xFF4ADE80)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth(0.96f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(availColor.copy(alpha = 0.14f))
-                                .border(1.dp, availColor.copy(alpha = 0.38f), RoundedCornerShape(10.dp))
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                if (isRentOrBuy) "RENT / BUY" else "INCLUDED",
-                                color = availColor,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = 1.sp,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                            Text(prov.detailLine, color = TextBright, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                    if (ratingAdvisory.isNotBlank() && !ratingAdvisory.contains("not listed", ignoreCase = true)) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth(0.96f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(ratingColor.copy(alpha = 0.14f))
-                                .border(1.dp, ratingColor.copy(alpha = 0.38f), RoundedCornerShape(10.dp))
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("RATING", color = ratingColor, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp, maxLines = 1, softWrap = false)
-                            Text(ratingAdvisory, color = TextBright, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-
-                    // 4. Why It Matched You Callout
-                    if (pick.reason.isNotBlank()) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth(0.96f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(theme.primaryGlow.copy(alpha = 0.16f))
-                                .border(1.dp, theme.primaryGlow.copy(alpha = 0.38f), RoundedCornerShape(10.dp))
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text("WHY IT MATCHED YOU", color = theme.primaryGlow, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
-                            Text(pick.reason, color = TextBright, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-
-                    // 5. Scrollable / Expandable Full Description (D-pad Up/Down scrollable when expanded!)
-                    val descScrollState = rememberScrollState()
-                    var descFocused by remember { mutableStateOf(false) }
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth(0.96f)
-                            .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (descFocused && expandDesc) Color.White.copy(alpha = 0.08f) else Color.Transparent)
-                            .border(
-                                width = if (descFocused && expandDesc) 1.5.dp else 0.dp,
-                                color = if (descFocused && expandDesc) theme.secondaryGlow else Color.Transparent,
-                                shape = RoundedCornerShape(10.dp)
-                            )
-                            .onFocusChanged { descFocused = it.isFocused }
-                            .onPreviewKeyEvent { ev ->
-                                if (expandDesc && ev.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN) {
-                                    when (ev.nativeKeyEvent.keyCode) {
-                                        android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
-                                            if (descScrollState.value < descScrollState.maxValue) {
-                                                scope.launch {
-                                                    descScrollState.animateScrollTo((descScrollState.value + 110).coerceAtMost(descScrollState.maxValue))
-                                                }
-                                                true
-                                            } else false
-                                        }
-                                        android.view.KeyEvent.KEYCODE_DPAD_UP -> {
-                                            if (descScrollState.value > 0) {
-                                                scope.launch {
-                                                    descScrollState.animateScrollTo((descScrollState.value - 110).coerceAtLeast(0))
-                                                }
-                                                true
-                                            } else false
-                                        }
-                                        else -> false
-                                    }
-                                } else false
+                    // 3-5. Smooth Zero-Jump Transition: show bouncing loader until all metadata settles, then crossfade cleanly!
+                    AnimatedContent(
+                        targetState = isModalDetailsLoading,
+                        transitionSpec = { fadeIn(tween(260)) togetherWith fadeOut(tween(150)) },
+                        modifier = Modifier.weight(1f),
+                        label = "modalDetailsTransition"
+                    ) { loading ->
+                        if (loading) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CallixBouncingLoader(
+                                    label = "Checking streaming apps, ratings & synopsis...",
+                                    accent = theme.primaryGlow
+                                )
                             }
-                            .then(if (expandDesc) Modifier.focusable() else Modifier)
-                            .verticalScroll(descScrollState)
-                            .padding(horizontal = if (expandDesc) 8.dp else 0.dp, vertical = if (expandDesc) 6.dp else 0.dp)
-                    ) {
-                        if (expandDesc && descScrollState.maxValue > 0) {
-                            Text(
-                                text = if (descFocused) "▲▼ Press Up / Down to scroll description" else "▲ Focus here to scroll full description",
-                                color = theme.secondaryGlow,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
+                        } else {
+                            Column(
+                                modifier = Modifier.fillMaxSize(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                providerInfo?.let { prov ->
+                                    val availColor = if (isRentOrBuy) Color(0xFFFBBF24) else Color(0xFF4ADE80)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth(0.96f)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(availColor.copy(alpha = 0.14f))
+                                            .border(1.dp, availColor.copy(alpha = 0.38f), RoundedCornerShape(10.dp))
+                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            if (isRentOrBuy) "RENT / BUY" else "INCLUDED",
+                                            color = availColor,
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            letterSpacing = 1.sp,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                        Text(prov.detailLine, color = TextBright, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                                if (ratingAdvisory.isNotBlank() && !ratingAdvisory.contains("not listed", ignoreCase = true)) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth(0.96f)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(ratingColor.copy(alpha = 0.14f))
+                                            .border(1.dp, ratingColor.copy(alpha = 0.38f), RoundedCornerShape(10.dp))
+                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("RATING", color = ratingColor, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp, maxLines = 1, softWrap = false)
+                                        Text(ratingAdvisory, color = TextBright, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                                if (pick.reason.isNotBlank()) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth(0.96f)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(theme.primaryGlow.copy(alpha = 0.16f))
+                                            .border(1.dp, theme.primaryGlow.copy(alpha = 0.38f), RoundedCornerShape(10.dp))
+                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text("WHY IT MATCHED YOU", color = theme.primaryGlow, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
+                                        Text(pick.reason, color = TextBright, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                                val descScrollState = rememberScrollState()
+                                var descFocused by remember { mutableStateOf(false) }
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth(0.96f)
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (descFocused && expandDesc) Color.White.copy(alpha = 0.08f) else Color.Transparent)
+                                        .border(
+                                            width = if (descFocused && expandDesc) 1.5.dp else 0.dp,
+                                            color = if (descFocused && expandDesc) theme.secondaryGlow else Color.Transparent,
+                                            shape = RoundedCornerShape(10.dp)
+                                        )
+                                        .onFocusChanged { descFocused = it.isFocused }
+                                        .onPreviewKeyEvent { ev ->
+                                            if (expandDesc && ev.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN) {
+                                                when (ev.nativeKeyEvent.keyCode) {
+                                                    android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
+                                                        if (descScrollState.value < descScrollState.maxValue) {
+                                                            scope.launch {
+                                                                descScrollState.animateScrollTo((descScrollState.value + 110).coerceAtMost(descScrollState.maxValue))
+                                                            }
+                                                            true
+                                                        } else false
+                                                    }
+                                                    android.view.KeyEvent.KEYCODE_DPAD_UP -> {
+                                                        if (descScrollState.value > 0) {
+                                                            scope.launch {
+                                                                descScrollState.animateScrollTo((descScrollState.value - 110).coerceAtLeast(0))
+                                                            }
+                                                            true
+                                                        } else false
+                                                    }
+                                                    else -> false
+                                                }
+                                            } else false
+                                        }
+                                        .then(if (expandDesc) Modifier.focusable() else Modifier)
+                                        .verticalScroll(descScrollState)
+                                        .padding(horizontal = if (expandDesc) 8.dp else 0.dp, vertical = if (expandDesc) 6.dp else 0.dp)
+                                ) {
+                                    if (expandDesc && descScrollState.maxValue > 0) {
+                                        Text(
+                                            text = if (descFocused) "▲▼ Press Up / Down to scroll description" else "▲ Focus here to scroll full description",
+                                            color = theme.secondaryGlow,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                    }
+                                    Text(
+                                        text = descText,
+                                        color = Color(0xFFE2E8F0),
+                                        fontSize = 13.sp,
+                                        lineHeight = 19.sp,
+                                        maxLines = if (expandDesc) Int.MAX_VALUE else 3,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
-                        Text(
-                            text = descText,
-                            color = Color(0xFFE2E8F0),
-                            fontSize = 13.sp,
-                            lineHeight = 19.sp,
-                            maxLines = if (expandDesc) Int.MAX_VALUE else 3,
-                            overflow = TextOverflow.Ellipsis
-                        )
                     }
                     }
 
@@ -2043,6 +2089,14 @@ private fun FuturisticBloodTvApp(
                                         TvDataProviders.normalizeWatchTitle(it.title) == TvDataProviders.normalizeWatchTitle(pick.title)
                                     }
                                     recomputeWithBlood(watchNext = rawWatchNext)
+                                    // Automatically push watched title to the user's Trakt.tv history if linked!
+                                    val traktTok = prefs.getTraktAccessToken(activeProfile.email)
+                                    val traktCid = prefs.getTraktClientId(activeProfile.email)
+                                    if (traktTok.isNotBlank() && traktCid.isNotBlank()) {
+                                        scope.launch {
+                                            YouTubeAndOAuth.syncTitleToTraktHistory(traktTok, traktCid, pick.title, pick.mediaType)
+                                        }
+                                    }
                                 }
                             }
                         )

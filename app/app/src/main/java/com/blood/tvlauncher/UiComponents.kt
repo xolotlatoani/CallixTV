@@ -13,6 +13,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -20,6 +22,11 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import coil.request.ImageRequest
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -186,6 +193,147 @@ internal fun CallixModal(
 }
 
 @Composable
+internal fun CallixBouncingLoader(
+    label: String = "Loading details...",
+    accent: Color = Color(0xFF8AB4F8),
+    modifier: Modifier = Modifier
+) {
+    val inf = rememberInfiniteTransition(label = "bouncingDots")
+    val dot1 by inf.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 520, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "d1"
+    )
+    val dot2 by inf.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 520, delayMillis = 150, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "d2"
+    )
+    val dot3 by inf.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 520, delayMillis = 300, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "d3"
+    )
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            listOf(dot1, dot2, dot3).forEach { v ->
+                Box(
+                    modifier = Modifier
+                        .size((9f + v * 5f).dp)
+                        .clip(CircleShape)
+                        .background(accent.copy(alpha = 0.45f + v * 0.55f))
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+            text = label,
+            color = Color(0xFFCBD5E1),
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium
+        )
+    }
+}
+
+@Composable
+internal fun CallixShimmerBox(
+    modifier: Modifier = Modifier,
+    shape: RoundedCornerShape = RoundedCornerShape(14.dp),
+    accent: Color = Color(0xFF8AB4F8)
+) {
+    val inf = rememberInfiniteTransition(label = "shimmer")
+    val shift by inf.animateFloat(
+        initialValue = -0.5f,
+        targetValue = 1.5f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1350, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "shimmerShift"
+    )
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.05f),
+                        accent.copy(alpha = 0.16f),
+                        Color.White.copy(alpha = 0.05f)
+                    ),
+                    start = Offset(shift * 420f, 0f),
+                    end = Offset((shift + 0.65f) * 420f, 160f)
+                )
+            )
+            .border(1.dp, Color.White.copy(alpha = 0.08f), shape)
+    )
+}
+
+@Composable
+internal fun CallixShimmerCardRow(
+    count: Int = 4,
+    cardWidth: androidx.compose.ui.unit.Dp = 276.dp,
+    cardHeight: androidx.compose.ui.unit.Dp = 164.dp,
+    accent: Color = Color(0xFF8AB4F8)
+) {
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 44.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        items(count) {
+            CallixShimmerBox(
+                modifier = Modifier.width(cardWidth).height(cardHeight),
+                shape = RoundedCornerShape(16.dp),
+                accent = accent
+            )
+        }
+    }
+}
+
+@Composable
+internal fun CallixCrossfadeImage(
+    url: String,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
+    alpha: Float = 1f
+) {
+    val ctx = LocalContext.current
+    val req = remember(url) {
+        ImageRequest.Builder(ctx)
+            .data(url)
+            .crossfade(280)
+            .build()
+    }
+    AsyncImage(
+        model = req,
+        contentDescription = contentDescription,
+        contentScale = contentScale,
+        alpha = alpha,
+        modifier = modifier
+    )
+}
+
+@Composable
 internal fun SectionTitle(title: String, subtitle: String, accent: Color) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(
@@ -294,10 +442,10 @@ internal fun MoviePickCard(
             .focusable()
             .clickable { onClick() }
     ) {
-        // Real HD movie/show thumbnail backdrop
+        // Real HD movie/show thumbnail backdrop with smooth crossfade
         if (pick.posterUrl.isNotBlank()) {
-            AsyncImage(
-                model = pick.posterUrl,
+            CallixCrossfadeImage(
+                url = pick.posterUrl,
                 contentDescription = pick.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
@@ -698,8 +846,8 @@ internal fun WatchNextCard(
             contentAlignment = Alignment.Center
         ) {
             if (item.posterUri.isNotBlank()) {
-                AsyncImage(
-                    model = item.posterUri,
+                CallixCrossfadeImage(
+                    url = item.posterUri,
                     contentDescription = item.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()

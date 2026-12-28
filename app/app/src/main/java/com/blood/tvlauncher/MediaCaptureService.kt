@@ -123,6 +123,18 @@ class MediaCaptureService : NotificationListenerService() {
         // Only auto-mark as Already Watched once the user finishes >= 80% of a real show/movie (> 8 min)
         if (durationMs >= 480_000L && pct >= 80L) {
             prefs.markTitleWatched(title)
+            // Automatically scrobble finished non-YouTube movies/shows straight to the user's Trakt.tv history!
+            if (!pkg.contains("youtube", ignoreCase = true)) {
+                val email = prefs.getActiveProfileEmail()
+                val token = prefs.getTraktAccessToken(email)
+                val cid = prefs.getTraktClientId(email)
+                if (token.isNotBlank() && cid.isNotBlank()) {
+                    kotlin.concurrent.thread(isDaemon = true, name = "TraktAutoScrobble") {
+                        val ok = YouTubeAndOAuth.syncTitleToTraktHistorySync(token, cid, title)
+                        Log.i("MediaCaptureService", "Auto-scrobbled '$title' to Trakt.tv: ok=$ok")
+                    }
+                }
+            }
             return
         }
 

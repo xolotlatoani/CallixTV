@@ -13,6 +13,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -20,6 +22,9 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -459,8 +464,8 @@ internal fun HubTabContent(
                 val heroPoster = activePick?.posterUrl?.ifBlank { homeState.hero.posterUri }
                     ?: homeState.hero.posterUri
                 if (heroPoster.isNotBlank()) {
-                    AsyncImage(
-                        model = heroPoster,
+                    CallixCrossfadeImage(
+                        url = heroPoster,
                         contentDescription = activePick?.title ?: homeState.hero.title,
                         contentScale = ContentScale.Crop,
                         alpha = 0.44f,
