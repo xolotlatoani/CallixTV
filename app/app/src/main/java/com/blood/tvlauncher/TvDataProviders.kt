@@ -1468,12 +1468,13 @@ object TvDataProviders {
                                         year = year,
                                         genre = genre,
                                         mediaType = "MOVIE",
-                                        platform = if (ytPkg.isNotBlank()) "YouTube" else "Movies",
+                                        platform = if (ytPkg.isNotBlank()) "YouTube (Rent/Buy)" else "Rent / Buy",
                                         matchPct = 92L,
                                         reason = desc.take(85).ifBlank { "$year • $genre" },
-                                        actionPackage = fallbackPkg,
+                                        actionPackage = ytPkg.ifBlank { fallbackPkg },
                                         posterUrl = poster,
-                                        overview = desc
+                                        overview = desc,
+                                        accessType = "RENT / BUY"
                                     )
                                 )
                             }
@@ -1487,10 +1488,193 @@ object TvDataProviders {
         }
     }
 
+    // Official TMDB US watch-provider IDs mapped to installed Android TV subscription streaming apps
+    private data class ProviderRule(val tmdbId: Int, val pkgHint: String, val displayName: String)
+
+    private val subscriptionProviderRules = listOf(
+        ProviderRule(8, "netflix", "Netflix"),
+        ProviderRule(1899, "wbd.stream", "Max"),
+        ProviderRule(15, "hulu", "Hulu"),
+        ProviderRule(337, "disney", "Disney+"),
+        ProviderRule(9, "amazonvideo", "Prime Video"),
+        ProviderRule(386, "peacock", "Peacock"),
+        ProviderRule(531, "paramount", "Paramount+"),
+        ProviderRule(531, "cbs", "Paramount+"),
+        ProviderRule(283, "crunchyroll", "Crunchyroll"),
+        ProviderRule(350, "apple", "Apple TV+"),
+        ProviderRule(73, "tubi", "Tubi"),
+        ProviderRule(300, "pluto", "Pluto TV"),
+        ProviderRule(538, "plex", "Plex")
+    )
+
+    private fun installedSubscriptionProviders(installedApps: List<InstalledApp>): List<Pair<ProviderRule, InstalledApp>> {
+        val out = mutableListOf<Pair<ProviderRule, InstalledApp>>()
+        val seenIds = mutableSetOf<Int>()
+        for (rule in subscriptionProviderRules) {
+            if (rule.tmdbId in seenIds) continue
+            val app = installedApps.firstOrNull { it.packageName.contains(rule.pkgHint, ignoreCase = true) }
+            if (app != null) {
+                seenIds.add(rule.tmdbId)
+                out.add(rule to app)
+            }
+        }
+        return out
+    }
+
+    private fun resolveProviderFromTmdbJson(
+        usObj: JSONObject?,
+        installedApps: List<InstalledApp>,
+        fallbackSubApp: InstalledApp?,
+        ytPkg: String
+    ): WatchProviderInfo {
+        if (usObj == null) {
+            return if (fallbackSubApp != null) {
+                WatchProviderInfo(fallbackSubApp.label, fallbackSubApp.packageName, "INCLUDED", "Available on ${fallbackSubApp.label}")
+            } else {
+                WatchProviderInfo("YouTube", ytPkg, "RENT / BUY", "Rent or Buy required (YouTube / Google TV)")
+            }
+        }
+
+        fun extractNames(key: String): List<Pair<Int, String>> {
+            val arr = usObj.optJSONArray(key) ?: return emptyList()
+            return buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optInt("provider_id", -1)
+                    val name = o.optString("provider_name", "").trim()
+                    if (id > 0 && name.isNotBlank()) add(id to name)
+                }
+            }
+        }
+
+        val installedMap = installedSubscriptionProviders(installedApps).associateBy { it.first.tmdbId }
+        val flatrate = extractNames("flatrate")
+        val freeList = extractNames("free") + extractNames("ads")
+        val rentList = extractNames("rent")
+        val buyList = extractNames("buy")
+
+        // 1. FIRST PRIORITY: Included with subscription on an app the user already has installed!
+        val matchedFlat = flatrate.mapNotNull { (id, _) -> installedMap[id] }
+        if (matchedFlat.isNotEmpty()) {
+            val primary = matchedFlat.first()
+            val names = matchedFlat.map { it.first.displayName }.distinct().joinToString(", ")
+            return WatchProviderInfo(
+                platform = primary.first.displayName,
+                actionPackage = primary.second.packageName,
+                accessType = "INCLUDED",
+                detailLine = "Included with your subscription on $names"
+            )
+        }
+
+        // 2. SECOND PRIORITY: Free / Ad-supported on an installed app (e.g. Tubi, Pluto, Plex)
+        val matchedFree = freeList.mapNotNull { (id, _) -> installedMap[id] }
+        if (matchedFree.isNotEmpty()) {
+            val primary = matchedFree.first()
+            val names = matchedFree.map { it.first.displayName }.distinct().joinToString(", ")
+            return WatchProviderInfo(
+                platform = primary.first.displayName,
+                actionPackage = primary.second.packageName,
+                accessType = "FREE",
+                detailLine = "Free to stream on $names"
+            )
+        }
+
+        // 3. THIRD PRIORITY: Subscription on another streaming service (not yet installed)
+        if (flatrate.isNotEmpty()) {
+            val firstSub = flatrate.first().second
+            val allSubs = flatrate.map { it.second }.distinct().take(3).joinToString(", ")
+            val pkg = matchPlatformPackage(firstSub, installedApps, fallbackSubApp?.packageName ?: ytPkg)
+            return WatchProviderInfo(
+                platform = firstSub,
+                actionPackage = pkg,
+                accessType = "SUBSCRIPTION",
+                detailLine = "Streams with subscription on $allSubs"
+            )
+        }
+
+        // 4. LAST OPTION: Rent or Buy (YouTube / Google TV / Prime / Apple TV)
+        val hasRent = rentList.isNotEmpty()
+        val hasBuy = buyList.isNotEmpty()
+        val rbType = when {
+            hasRent && hasBuy -> "RENT / BUY"
+            hasRent -> "RENT"
+            hasBuy -> "BUY"
+            else -> "RENT / BUY"
+        }
+        val rbNames = (rentList + buyList).map { it.second }.distinct().take(3)
+        val primaryName = rbNames.firstOrNull { it.contains("YouTube", true) || it.contains("Google", true) }
+            ?: rbNames.firstOrNull()
+            ?: "YouTube"
+        val rbPkg = matchPlatformPackage(primaryName, installedApps, ytPkg.ifBlank { fallbackSubApp?.packageName.orEmpty() })
+        val detail = if (rbNames.isNotEmpty()) {
+            "$rbType required (not included on your installed subscription apps) • Available on ${rbNames.joinToString(", ")}"
+        } else {
+            "$rbType required — not currently included on your installed subscription apps"
+        }
+        return WatchProviderInfo(
+            platform = primaryName,
+            actionPackage = rbPkg,
+            accessType = rbType,
+            detailLine = detail
+        )
+    }
+
+    private fun fetchTmdbWatchProviderById(
+        tmdbId: Int,
+        mediaType: String,
+        tmdbApiKey: String,
+        installedApps: List<InstalledApp>,
+        fallbackSubApp: InstalledApp?,
+        ytPkg: String
+    ): WatchProviderInfo? = runCatching {
+        val kind = if (mediaType.equals("MOVIE", true)) "movie" else "tv"
+        val req = buildTmdbRequest("/$kind/$tmdbId/watch/providers", tmdbApiKey).build()
+        httpClient.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) return@use null
+            val us = JSONObject(res.body?.string().orEmpty())
+                .optJSONObject("results")
+                ?.optJSONObject("US")
+            resolveProviderFromTmdbJson(us, installedApps, fallbackSubApp, ytPkg)
+        }
+    }.getOrNull()
+
+    /**
+     * Fetches live US streaming/rent/buy availability for a title (used in the Title Detail Modal
+     * so users immediately know whether a title is included on their installed apps or requires Rent/Buy).
+     */
+    suspend fun fetchWatchProviderDetails(
+        title: String,
+        mediaType: String,
+        tmdbApiKey: String,
+        installedApps: List<InstalledApp>
+    ): WatchProviderInfo? = withContext(Dispatchers.IO) {
+        if (tmdbApiKey.isBlank() || title.isBlank()) return@withContext null
+        val ytPkg = installedApps.firstOrNull { it.packageName.contains("youtube.tv", true) }?.packageName.orEmpty()
+        val fallbackSub = installedSubscriptionProviders(installedApps).firstOrNull()?.second
+        runCatching {
+            val encoded = Uri.encode(title.trim())
+            val kind = if (mediaType.equals("MOVIE", true)) "movie" else "tv"
+            val searchReq = buildTmdbRequest("/search/$kind?query=$encoded&page=1", tmdbApiKey).build()
+            val tmdbId = httpClient.newCall(searchReq).execute().use { res ->
+                if (!res.isSuccessful) return@use -1
+                val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("results") ?: return@use -1
+                if (arr.length() == 0) -1 else arr.getJSONObject(0).optInt("id", -1)
+            }
+            if (tmdbId <= 0) return@runCatching null
+            fetchTmdbWatchProviderById(tmdbId, mediaType, tmdbApiKey, installedApps, fallbackSub, ytPkg)
+        }.getOrNull()
+    }
+
+    private fun accessPriority(accessType: String): Int = when (accessType.uppercase(Locale.US)) {
+        "INCLUDED" -> 0
+        "FREE" -> 1
+        "SUBSCRIPTION", "" -> 2
+        else -> 3 // RENT / BUY always last!
+    }
+
     /**
      * Fetches fresh, rotating Movies & TV Shows for a Discover mood/genre (e.g. Thriller, Sci-Fi, Anime).
-     * Uses TMDB Discover (rotating pages) when configured, or parallel iTunes + TVMaze rotating pools
-     * so every mood selection and Refresh click yields plenty of varied movies & shows.
+     * Prioritizes titles INCLUDED on the user's installed subscription apps first, putting Rent/Buy (YouTube) last!
      */
     suspend fun discoverByGenre(
         mood: String,
@@ -1498,11 +1682,15 @@ object TvDataProviders {
         installedApps: List<InstalledApp>,
         tmdbApiKey: String = ""
     ): List<MoviePick> = withContext(Dispatchers.IO) {
-        val fallbackPkg = installedApps.firstOrNull { it.isMedia }?.packageName.orEmpty()
+        val installedSubs = installedSubscriptionProviders(installedApps)
+        val fallbackSubApp = installedSubs.firstOrNull()?.second
+        val fallbackPkg = fallbackSubApp?.packageName
+            ?: installedApps.firstOrNull { it.isMedia && !it.packageName.contains("youtube", true) }?.packageName
+            ?: installedApps.firstOrNull { it.isMedia }?.packageName.orEmpty()
         val ytPkg = installedApps.firstOrNull { it.packageName.contains("youtube.tv") }?.packageName ?: fallbackPkg
         val page = (pageSeed % 6) + 1
 
-        // 1. TMDB Discover API (rotating pages 1..6) when API key is configured
+        // 1. TMDB Discover API (filtered to the user's installed subscription apps FIRST!)
         if (tmdbApiKey.isNotBlank()) {
             val movieGenreId = when (mood.lowercase(Locale.US)) {
                 "sci-fi" -> "878"
@@ -1511,6 +1699,12 @@ object TvDataProviders {
                 "action" -> "28"
                 "comedy" -> "35"
                 "drama" -> "18"
+                "horror" -> "27"
+                "documentary" -> "99"
+                "mystery" -> "9648"
+                "fantasy" -> "14"
+                "crime" -> "80"
+                "adventure" -> "12"
                 "family" -> "10751"
                 else -> ""
             }
@@ -1521,81 +1715,72 @@ object TvDataProviders {
                 "action" -> "10759"
                 "comedy" -> "35"
                 "drama" -> "18"
+                "horror" -> "9648"
+                "documentary" -> "99"
+                "mystery" -> "9648"
+                "fantasy" -> "10765"
+                "crime" -> "80"
+                "adventure" -> "10759"
                 "family" -> "10751"
                 else -> ""
             }
+            val providerIdsParam = installedSubs.map { it.first.tmdbId }.distinct().joinToString("|")
+            val providerFilter = if (providerIdsParam.isNotBlank()) {
+                "&watch_region=US&with_watch_providers=${Uri.encode(providerIdsParam)}&with_watch_monetization_types=flatrate|free|ads"
+            } else {
+                "&watch_region=US&with_watch_monetization_types=flatrate|free|ads"
+            }
+
             val fromTmdb = coroutineScope {
-                val mDef = async {
-                    runCatching {
-                        val gParam = if (movieGenreId.isNotBlank()) "&with_genres=$movieGenreId" else ""
-                        val req = buildTmdbRequest("/discover/movie?sort_by=popularity.desc&page=$page$gParam", tmdbApiKey).build()
+                suspend fun fetchKind(kind: String, mediaType: String, genreId: String): List<MoviePick> {
+                    val gParam = if (genreId.isNotBlank()) "&with_genres=$genreId" else ""
+                    val rawItems = runCatching {
+                        val req = buildTmdbRequest("/discover/$kind?sort_by=popularity.desc&page=$page$gParam$providerFilter", tmdbApiKey).build()
                         httpClient.newCall(req).execute().use { res ->
-                            if (!res.isSuccessful) return@use emptyList<MoviePick>()
+                            if (!res.isSuccessful) return@use emptyList<JSONObject>()
                             val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("results") ?: return@use emptyList()
-                            buildList {
-                                for (i in 0 until minOf(arr.length(), 12)) {
-                                    val item = arr.getJSONObject(i)
-                                    val title = item.optString("title", "").trim()
-                                    if (title.isBlank()) continue
-                                    val posterPath = item.optString("backdrop_path", "").ifBlank { item.optString("poster_path", "") }
-                                    val poster = if (posterPath.isNotBlank()) "https://image.tmdb.org/t/p/w780$posterPath" else ""
-                                    val overview = item.optString("overview", "").trim()
-                                    val vote = item.optDouble("vote_average", 7.8)
-                                    add(
-                                        MoviePick(
-                                            title = title,
-                                            year = item.optString("release_date", "").take(4).ifBlank { "Movie" },
-                                            genre = if (mood == "All") "Trending Movie" else mood,
-                                            mediaType = "MOVIE",
-                                            platform = installedApps.firstOrNull { it.packageName == fallbackPkg }?.label ?: "Watch on TV",
-                                            matchPct = (vote * 10.0).toLong().coerceIn(75L, 99L),
-                                            reason = overview.take(85).ifBlank { "$mood pick via TMDB" },
-                                            actionPackage = fallbackPkg,
-                                            posterUrl = poster,
-                                            overview = overview
-                                        )
-                                    )
-                                }
-                            }
+                            (0 until minOf(arr.length(), 10)).map { arr.getJSONObject(it) }
                         }
                     }.getOrDefault(emptyList())
-                }
-                val tDef = async {
-                    runCatching {
-                        val gParam = if (tvGenreId.isNotBlank()) "&with_genres=$tvGenreId" else ""
-                        val req = buildTmdbRequest("/discover/tv?sort_by=popularity.desc&page=$page$gParam", tmdbApiKey).build()
-                        httpClient.newCall(req).execute().use { res ->
-                            if (!res.isSuccessful) return@use emptyList<MoviePick>()
-                            val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("results") ?: return@use emptyList()
-                            buildList {
-                                for (i in 0 until minOf(arr.length(), 12)) {
-                                    val item = arr.getJSONObject(i)
-                                    val title = item.optString("name", "").trim()
-                                    if (title.isBlank()) continue
-                                    val posterPath = item.optString("backdrop_path", "").ifBlank { item.optString("poster_path", "") }
-                                    val poster = if (posterPath.isNotBlank()) "https://image.tmdb.org/t/p/w780$posterPath" else ""
-                                    val overview = item.optString("overview", "").trim()
-                                    val vote = item.optDouble("vote_average", 7.8)
-                                    add(
-                                        MoviePick(
-                                            title = title,
-                                            year = item.optString("first_air_date", "").take(4).ifBlank { "TV" },
-                                            genre = if (mood == "All") "Trending Series" else mood,
-                                            mediaType = "SERIES",
-                                            platform = installedApps.firstOrNull { it.packageName == fallbackPkg }?.label ?: "Watch on TV",
-                                            matchPct = (vote * 10.0).toLong().coerceIn(75L, 99L),
-                                            reason = overview.take(85).ifBlank { "$mood series via TMDB" },
-                                            actionPackage = fallbackPkg,
-                                            posterUrl = poster,
-                                            overview = overview
-                                        )
-                                    )
-                                }
-                            }
+
+                    return rawItems.map { item ->
+                        async {
+                            val tmdbId = item.optInt("id", -1)
+                            val title = (if (mediaType == "MOVIE") item.optString("title") else item.optString("name")).trim()
+                            if (title.isBlank()) return@async null
+                            val posterPath = item.optString("backdrop_path", "").ifBlank { item.optString("poster_path", "") }
+                            val poster = if (posterPath.isNotBlank()) "https://image.tmdb.org/t/p/w780$posterPath" else ""
+                            val overview = item.optString("overview", "").trim()
+                            val vote = item.optDouble("vote_average", 7.8)
+                            val year = (if (mediaType == "MOVIE") item.optString("release_date") else item.optString("first_air_date"))
+                                .take(4).ifBlank { if (mediaType == "MOVIE") "Movie" else "TV" }
+
+                            val prov = if (tmdbId > 0) {
+                                fetchTmdbWatchProviderById(tmdbId, mediaType, tmdbApiKey, installedApps, fallbackSubApp, ytPkg)
+                            } else null
+
+                            MoviePick(
+                                title = title,
+                                year = year,
+                                genre = if (mood == "All") (if (mediaType == "MOVIE") "Trending Movie" else "Trending Series") else mood,
+                                mediaType = mediaType,
+                                platform = prov?.platform ?: (fallbackSubApp?.label ?: "Watch on TV"),
+                                matchPct = (vote * 10.0).toLong().coerceIn(75L, 99L),
+                                reason = overview.take(85).ifBlank { prov?.detailLine ?: "$mood pick" },
+                                actionPackage = prov?.actionPackage?.ifBlank { fallbackPkg } ?: fallbackPkg,
+                                posterUrl = poster,
+                                overview = overview,
+                                accessType = prov?.accessType ?: "INCLUDED"
+                            )
                         }
-                    }.getOrDefault(emptyList())
+                    }.awaitAll().filterNotNull()
                 }
-                (mDef.await() + tDef.await()).shuffled(java.util.Random(pageSeed.toLong()))
+
+                val mDef = async { fetchKind("movie", "MOVIE", movieGenreId) }
+                val tDef = async { fetchKind("tv", "SERIES", tvGenreId) }
+                (mDef.await() + tDef.await())
+                    .shuffled(java.util.Random(pageSeed.toLong()))
+                    .sortedBy { accessPriority(it.accessType) }
             }
             if (fromTmdb.isNotEmpty()) return@withContext fromTmdb
         }

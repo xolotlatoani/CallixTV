@@ -1654,6 +1654,7 @@ private fun FuturisticBloodTvApp(
         var contentRating by remember(pick.title) { mutableStateOf("") }
         var ratingAdvisory by remember(pick.title) { mutableStateOf("") }
         var trailerUrl by remember(pick.title) { mutableStateOf("") }
+        var providerInfo by remember(pick.title) { mutableStateOf<WatchProviderInfo?>(null) }
         var isWatched by remember(pick.title) { mutableStateOf(prefs.isTitleWatched(pick.title, activeProfile.email)) }
         var expandDesc by remember(pick.title) { mutableStateOf(false) }
 
@@ -1668,9 +1669,14 @@ private fun FuturisticBloodTvApp(
             contentRating = cert
             ratingAdvisory = adv
             trailerUrl = TvDataProviders.fetchTrailerUrl(pick.title, pick.year, pick.mediaType, tmdbKey)
+            providerInfo = TvDataProviders.fetchWatchProviderDetails(pick.title, pick.mediaType, tmdbKey, rawApps)
         }
 
-        val platformColor = platformAccentColor(pick.platform, theme.secondaryGlow)
+        val effectivePlatform = providerInfo?.platform?.ifBlank { pick.platform } ?: pick.platform
+        val effectivePackage = providerInfo?.actionPackage?.ifBlank { pick.actionPackage } ?: pick.actionPackage
+        val effectiveAccess = (providerInfo?.accessType?.ifBlank { pick.accessType } ?: pick.accessType).uppercase(Locale.US)
+        val isRentOrBuy = effectiveAccess.contains("RENT") || effectiveAccess.contains("BUY")
+        val platformColor = platformAccentColor(effectivePlatform, theme.secondaryGlow)
         val ratingOutOf10 = String.format(Locale.US, "%.1f", (pick.matchPct.coerceIn(70L, 99L) / 10.0))
         val ratingColor = when (contentRating.uppercase(Locale.US)) {
             "R", "NC-17", "TV-MA" -> Color(0xFFF87171)
@@ -1678,10 +1684,10 @@ private fun FuturisticBloodTvApp(
             "PG", "TV-PG", "G", "TV-G", "TV-Y", "TV-Y7" -> Color(0xFF4ADE80)
             else -> TextMuted
         }
-        val watchLabel = if (pick.platform.equals("TMDB", true) || pick.platform.equals("Watchlist", true) || pick.platform.equals("Watch on TV", true) || pick.platform.isBlank()) {
-            "▶ Watch on TV"
-        } else {
-            "▶ Watch on ${pick.platform}"
+        val watchLabel = when {
+            isRentOrBuy -> "▶ Rent / Buy on $effectivePlatform"
+            effectivePlatform.equals("TMDB", true) || effectivePlatform.equals("Watchlist", true) || effectivePlatform.equals("Watch on TV", true) || effectivePlatform.isBlank() -> "▶ Watch on TV"
+            else -> "▶ Watch on $effectivePlatform"
         }
 
         androidx.compose.ui.window.Dialog(
@@ -1748,11 +1754,16 @@ private fun FuturisticBloodTvApp(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                     // 1. Metadata & Rating Badges Row
-                    Row(
+                    FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        HudChip(pick.platform.uppercase(), platformColor)
+                        HudChip(effectivePlatform.uppercase(), platformColor)
+                        when {
+                            isRentOrBuy -> HudChip("💲 $effectiveAccess", Color(0xFFFBBF24))
+                            effectiveAccess == "INCLUDED" -> HudChip("✓ INCLUDED", Color(0xFF4ADE80))
+                            effectiveAccess == "FREE" -> HudChip("✓ FREE", Color(0xFF38BDF8))
+                        }
                         HudChip("★ $ratingOutOf10 / 10", Color(0xFFFACC15))
                         HudChip("${pick.matchPct}% MATCH", Color(0xFF4ADE80))
                         if (contentRating.isNotBlank()) {
@@ -1778,7 +1789,29 @@ private fun FuturisticBloodTvApp(
                         )
                     }
 
-                    // 3. Content Rating & Parental Advisory Details Strip
+                    // 3. Availability (Included vs Rent/Buy) & Content Rating Strip
+                    providerInfo?.let { prov ->
+                        val availColor = if (isRentOrBuy) Color(0xFFFBBF24) else Color(0xFF4ADE80)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth(0.78f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(availColor.copy(alpha = 0.14f))
+                                .border(1.dp, availColor.copy(alpha = 0.38f), RoundedCornerShape(10.dp))
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                if (isRentOrBuy) "RENT / BUY" else "INCLUDED",
+                                color = availColor,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 1.sp
+                            )
+                            Text(prov.detailLine, color = TextBright, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
                     if (ratingAdvisory.isNotBlank()) {
                         Row(
                             modifier = Modifier
@@ -1887,8 +1920,8 @@ private fun FuturisticBloodTvApp(
                                 val watchedItem = WatchNextItem(
                                     id = "watched_${System.currentTimeMillis()}",
                                     title = pick.title,
-                                    subtitle = "${pick.platform} • ${pick.genre}",
-                                    appPackage = pick.actionPackage,
+                                    subtitle = "$effectivePlatform • ${pick.genre}",
+                                    appPackage = effectivePackage,
                                     intentUri = "",
                                     posterUri = resolvedPoster,
                                     progressPct = 20L,
@@ -1899,8 +1932,8 @@ private fun FuturisticBloodTvApp(
                                 rawWatchNext = updatedWn
                                 recomputeWithBlood(watchNext = updatedWn)
                                 selectedPick = null
-                                if (pick.actionPackage.isNotBlank()) {
-                                    TvDataProviders.launchTitleOrSearch(context, prefs, pick)
+                                if (effectivePackage.isNotBlank()) {
+                                    TvDataProviders.launchTitleOrSearch(context, prefs, pick.copy(actionPackage = effectivePackage, platform = effectivePlatform))
                                 }
                             }
                         )
@@ -3871,20 +3904,40 @@ private fun MoviePickCard(
                 .padding(14.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
+            val cardRentOrBuy = pick.accessType.contains("RENT", ignoreCase = true) || pick.accessType.contains("BUY", ignoreCase = true)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(platformColor.copy(alpha = 0.85f))
-                        .padding(horizontal = 8.dp, vertical = 3.dp)
-                ) {
-                    Text(
-                        text = pick.platform.uppercase(),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color.White,
-                        letterSpacing = 0.7.sp
-                    )
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(platformColor.copy(alpha = 0.85f))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = pick.platform.uppercase(),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                            letterSpacing = 0.7.sp,
+                            maxLines = 1
+                        )
+                    }
+                    if (cardRentOrBuy) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color(0xFFD97706).copy(alpha = 0.92f))
+                                .padding(horizontal = 6.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = "💲 RENT/BUY",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White,
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
                 Box(
                     modifier = Modifier

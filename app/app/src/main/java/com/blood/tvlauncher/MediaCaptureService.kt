@@ -21,6 +21,7 @@ import java.util.Locale
 class MediaCaptureService : NotificationListenerService() {
     private var sessionManager: MediaSessionManager? = null
     private val activeCallbacks = mutableMapOf<String, Pair<MediaController, MediaController.Callback>>()
+    private val lastBitmapFpByPkg = mutableMapOf<String, Pair<String, Int>>()
     private lateinit var prefs: LauncherPrefs
 
     private val sessionsListener = MediaSessionManager.OnActiveSessionsChangedListener { controllers ->
@@ -117,6 +118,10 @@ class MediaCaptureService : NotificationListenerService() {
         }
 
         val posMs = ctrl.playbackState?.position?.coerceAtLeast(0L) ?: 0L
+        // Wait past YouTube's initial 3s track-switch window so we don't capture stale thumbnails or skipped previews
+        if (pkg.contains("youtube", ignoreCase = true) && posMs < 3_000L && durationMs > 10_000L) {
+            return
+        }
         val pct = if (durationMs > 0L) ((posMs * 100L) / durationMs).coerceIn(1L, 100L) else 15L
 
         // If the user finished >= 88% of a real show/movie (> 8 min), auto-mark as Already Watched & clear from Continue Watching!
@@ -154,7 +159,14 @@ class MediaCaptureService : NotificationListenerService() {
                 ?: meta.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
                 ?: meta.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
             if (bmp != null) {
-                posterUri = saveThumbBitmap(pkg, title, bmp)
+                val fp = bitmapFingerprint(bmp)
+                val prev = lastBitmapFpByPkg[pkg]
+                // If a different title arrives with the exact same bitmap as the previous video, skip saving stale art!
+                val isStaleFromPreviousTitle = prev != null && prev.first != normTitle && prev.second == fp
+                if (!isStaleFromPreviousTitle) {
+                    lastBitmapFpByPkg[pkg] = normTitle to fp
+                    posterUri = saveThumbBitmap(pkg, title, bmp)
+                }
             }
         }
 
@@ -172,10 +184,26 @@ class MediaCaptureService : NotificationListenerService() {
         Log.i("MediaCaptureService", "Captured: $title ($fullSubtitle) thumb=${posterUri.isNotBlank()}")
     }
 
+    private fun bitmapFingerprint(bmp: Bitmap): Int {
+        val w = bmp.width.coerceAtLeast(1)
+        val h = bmp.height.coerceAtLeast(1)
+        var hash = w * 31 + h
+        val steps = 4
+        for (ix in 1..steps) {
+            for (iy in 1..steps) {
+                val px = bmp.getPixel((w * ix) / (steps + 1), (h * iy) / (steps + 1))
+                hash = hash * 31 + px
+            }
+        }
+        return hash
+    }
+
     private fun saveThumbBitmap(pkg: String, title: String, bmp: Bitmap): String {
         return runCatching {
             val dir = File(filesDir, "thumbs").apply { mkdirs() }
-            val file = File(dir, "thumb_${(pkg + title).hashCode().toUInt()}.jpg")
+            val prefix = "thumb_${(pkg + TvDataProviders.normalizeWatchTitle(title)).hashCode().toUInt()}_"
+            dir.listFiles { f -> f.name.startsWith(prefix) }?.forEach { runCatching { it.delete() } }
+            val file = File(dir, "${prefix}${System.currentTimeMillis()}.jpg")
             FileOutputStream(file).use { out ->
                 bmp.compress(Bitmap.CompressFormat.JPEG, 88, out)
             }
