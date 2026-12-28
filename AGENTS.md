@@ -8,11 +8,11 @@ This file documents the architecture, build pipeline, conventions, and platform 
 
 CallixTV uses a two-layer architecture so a **single universal APK** runs natively on both **32-bit (`armeabi-v7a`)** and **64-bit (`arm64-v8a`)** Android TV devices:
 
-1. **Core Ranking & Personalization Engine (`blood-engine/`)**
-   - Written in **Blood `v0.0.25`** (`blood-engine/main.blood`, `blood-engine/package.blood`).
-   - Compiled to **32-bit WebAssembly (`wasm32-wasi`)** with **SIMD128 disabled (`-mno-simd128`, `BLOOD_CPU=generic`)** and bundled at `android-app/app/src/main/assets/launcher_engine.wasm`.
+1. **Core Ranking & Personalization Engine (`engine/`)**
+   - Written in **Blood `v0.0.25`** (`engine/main.blood`, `engine/package.blood`).
+   - Compiled to **32-bit WebAssembly (`wasm32-wasi`)** with **SIMD128 disabled (`-mno-simd128`, `BLOOD_CPU=generic`)** and bundled at `app/app/src/main/assets/launcher_engine.wasm`.
    - Executed inside the Android app via the pure-JVM **Chicory 1.7.5** runtime (`BloodWasmEngine.kt`) — zero native `.so` ABI fragmentation.
-2. **Android TV Host UI & Data Layer (`android-app/app/src/main/java/com/blood/tvlauncher/`)**
+2. **Android TV Host UI & Data Layer (`app/app/src/main/java/com/blood/tvlauncher/`)**
    - **`MainActivity.kt`**: Jetpack Compose TV UI — `TopHudBar` (tabs, Global Google Search `⌕`, Weather pill, Profile avatar, single-line clock), `HubTabContent` (Hero, Your Apps, Continue Watching, Play Next, Personal Brief widgets), `DiscoverTabContent` (rotating mood filters, platform chips, Refresh Picks, Movies & TV rails), `AppsTabContent` (pin favorites + category filters), `SystemTabContent` (themes, QR Phone Setup, OAuth, live Telemetry & Data Sources dashboards), `CozyWeatherBackground`, and `QrCodeBox`.
    - **`Models.kt`**: Shared immutable data models (`InstalledApp`, `WatchNextItem`, `MoviePick`, `InsightCard`, `WeatherInfo`, `CalendarEvent`, `SystemTelemetry`, `HomeUiState`, `LauncherTheme`) and JSON serialization helpers.
    - **`BloodWasmEngine.kt`**: Loads `launcher_engine.wasm` via Chicory + WASI stdio, invokes the Blood engine with JSON state, and parses the ranked output. (Catches `WasiExitException` when `exitCode() == 0`.)
@@ -30,21 +30,21 @@ CallixTV uses a two-layer architecture so a **single universal APK** runs native
 
 ## 2. Build, Test & Deploy Commands
 
-### Blood Engine (`blood-engine/`)
+### Blood Engine (`engine/`)
 Always verify with `check`, `lint`, and `test`, and compile with SIMD128 disabled so Chicory's MVP interpreter accepts the module:
 ```bash
-cd blood-engine
+cd engine
 blood check
 blood lint
 blood test --engine vm
 BLOOD_CPU=generic blood build launcher_engine.main --target wasm32-wasi --emit exe \
-  -o ../android-app/app/src/main/assets/launcher_engine.wasm
+  -o ../app/app/src/main/assets/launcher_engine.wasm
 ```
 > **Important:** Ensure your `clang` toolchain passes `-mno-simd128` (e.g., via `clang.cfg`). Chicory 1.7.5 rejects `V128_LOAD` / WASM SIMD instructions.
 
-### Android TV APK (`android-app/`)
+### Android TV APK (`app/`)
 ```bash
-cd android-app
+cd app
 gradle assembleDebug --no-daemon
 ```
 
