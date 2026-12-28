@@ -1778,7 +1778,8 @@ private fun FuturisticBloodTvApp(
                                 val url = trailerUrl.ifBlank {
                                     "https://www.youtube.com/results?search_query=${android.net.Uri.encode("${pick.title} ${pick.year} official trailer")}"
                                 }
-                                TvDataProviders.launchTrailer(context, url, pick.title)
+                                val mainEmail = profiles.firstOrNull { it.isGoogleAccount }?.email ?: activeProfile.email
+                                TvDataProviders.launchTrailer(context, url, pick.title, mainEmail)
                             }
                         )
                         if (isLongDesc) {
