@@ -33,6 +33,15 @@ class PhoneSetupServer(
     private var serverSocket: ServerSocket? = null
     val port: Int = 8765
 
+    @Volatile
+    private var traktPollState: String = "IDLE"
+    @Volatile
+    private var traktActiveCode: String = ""
+    @Volatile
+    private var traktActiveUrl: String = "https://trakt.tv/activate"
+    @Volatile
+    private var traktPolling = false
+
     private val http = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
@@ -143,6 +152,70 @@ class PhoneSetupServer(
                 return
             }
 
+            // 2c. 1-Tap Trakt.tv Device OAuth Login (sign in with your existing Trakt account!)
+            if (path == "/trakt-start") {
+                val cid = prefs.getTraktClientId().trim()
+                val csec = prefs.getTraktClientSecret().trim()
+                if (cid.isBlank() || csec.isBlank()) {
+                    sendHtml(
+                        s,
+                        buildHtml(
+                            "<div class='warn'>This self-compiled build doesn't have Trakt OAuth app credentials baked in yet. " +
+                                "Expand <b>Self-Host Trakt App Keys</b> below once (or install an official CallixTV release) for 1-tap Trakt sign-in.</div>"
+                        )
+                    )
+                    return
+                }
+                val start = startTraktDeviceSync(cid)
+                if (start == null) {
+                    sendHtml(s, buildHtml("<div class='warn'>Could not reach Trakt.tv to start sign-in. Check Wi-Fi and try again.</div>"))
+                    return
+                }
+                traktActiveCode = start.userCode
+                traktActiveUrl = start.verificationUrl
+                traktPollState = "PENDING"
+                startTraktBackgroundPoller(start, cid, csec, prefs.getActiveProfileEmail())
+                val codeHtml = """
+                    <div class='ok' id='traktBox' style='text-align:center;padding:18px;'>
+                      <div style='font-size:12px;letter-spacing:1px;opacity:0.85;margin-bottom:6px;'>ENTER THIS CODE ON TRAKT.TV</div>
+                      <div style='font-size:32px;font-weight:900;letter-spacing:4px;color:#fff;margin:6px 0 12px;'>${esc(start.userCode)}</div>
+                      <a href="${esc(start.verificationUrl)}" target="_blank" onclick="copyTrakt('${esc(start.userCode)}')" class="btn" style="background:#ed1c24;color:#fff;margin-top:4px;">📋 Copy Code &amp; Sign In on Trakt.tv</a>
+                      <div id='traktMsg' style='font-size:12px;margin-top:10px;opacity:0.9;'>Waiting for you to tap Authorize on Trakt.tv...</div>
+                    </div>
+                    <script>
+                      function copyTrakt(c){ if(navigator.clipboard){ navigator.clipboard.writeText(c); } }
+                      (function poll(){
+                        fetch('/trakt-status').then(r=>r.text()).then(t=>{
+                          if(t.startsWith('OK:')){
+                            var u = t.substring(3);
+                            document.getElementById('traktBox').innerHTML = '✓ Signed in to Trakt as <b>@' + u + '</b>! Your TV just updated live.';
+                          } else if(t.startsWith('ERR:')){
+                            document.getElementById('traktMsg').innerText = t.substring(4);
+                          } else {
+                            setTimeout(poll, 3000);
+                          }
+                        }).catch(()=>setTimeout(poll, 4000));
+                      })();
+                    </script>
+                """.trimIndent()
+                sendHtml(s, buildHtml(codeHtml))
+                return
+            }
+
+            if (path == "/trakt-status") {
+                sendPlain(s, traktPollState)
+                return
+            }
+
+            if (path == "/trakt-logout") {
+                traktPolling = false
+                traktPollState = "IDLE"
+                prefs.clearTraktAuth()
+                onConfigUpdated()
+                sendHtml(s, buildHtml("<div class='ok'>✓ Signed out of Trakt.tv for this profile.</div>"))
+                return
+            }
+
             // 3. POST form save (Gemini AI / TMDB / Profile)
             var savedBanner = ""
             if (method.equals("POST", ignoreCase = true) && contentLength > 0) {
@@ -152,8 +225,9 @@ class PhoneSetupServer(
                 val form = parseForm(body)
                 form["tmdb_key"]?.let { if (it.isNotBlank()) prefs.setTmdbApiKey(it) }
                 form["gemini_key"]?.let { if (it.isNotBlank()) prefs.setGeminiApiKey(it) }
-                form["trakt_username"]?.let { prefs.setTraktUsername(it) }
+                form["trakt_username"]?.let { if (it.isNotBlank()) prefs.setTraktUsername(it) }
                 form["trakt_client_id"]?.let { if (it.isNotBlank()) prefs.setTraktClientId(it) }
+                form["trakt_client_secret"]?.let { if (it.isNotBlank()) prefs.setTraktClientSecret(it) }
                 form["profile_name"]?.let { if (it.isNotBlank()) prefs.setCustomProfileName(it) }
                 savedBanner = "<div class='ok'>✓ Saved! Your TV is now refreshing personalized AI picks live.</div>"
                 onConfigUpdated()
@@ -200,6 +274,116 @@ class PhoneSetupServer(
             JSONObject(res.body?.string().orEmpty()).optString("session_id", "").ifBlank { null }
         }
     }.getOrNull()
+
+    private fun startTraktDeviceSync(clientId: String): TraktDeviceAuthStart? = runCatching {
+        val payload = JSONObject().put("client_id", clientId).toString()
+        val req = Request.Builder()
+            .url("https://api.trakt.tv/oauth/device/code")
+            .header("Content-Type", "application/json")
+            .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+        http.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) return@use null
+            val o = JSONObject(res.body?.string().orEmpty())
+            val dc = o.optString("device_code", "")
+            val uc = o.optString("user_code", "")
+            if (dc.isBlank() || uc.isBlank()) return@use null
+            TraktDeviceAuthStart(
+                deviceCode = dc,
+                userCode = uc,
+                verificationUrl = o.optString("verification_url", "https://trakt.tv/activate"),
+                expiresInSec = o.optInt("expires_in", 600),
+                intervalSec = o.optInt("interval", 5).coerceAtLeast(3)
+            )
+        }
+    }.getOrNull()
+
+    private fun startTraktBackgroundPoller(
+        start: TraktDeviceAuthStart,
+        clientId: String,
+        clientSecret: String,
+        targetEmail: String
+    ) {
+        traktPolling = true
+        thread(isDaemon = true, name = "TraktDevicePoller") {
+            val deadline = System.currentTimeMillis() + start.expiresInSec * 1000L
+            while (traktPolling && System.currentTimeMillis() < deadline) {
+                try {
+                    Thread.sleep(start.intervalSec * 1000L)
+                } catch (_: InterruptedException) {
+                    break
+                }
+                if (!traktPolling) break
+                val payload = JSONObject()
+                    .put("code", start.deviceCode)
+                    .put("client_id", clientId)
+                    .put("client_secret", clientSecret)
+                    .toString()
+                val req = Request.Builder()
+                    .url("https://api.trakt.tv/oauth/device/token")
+                    .header("Content-Type", "application/json")
+                    .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .build()
+                val done = runCatching {
+                    http.newCall(req).execute().use { res ->
+                        when (res.code) {
+                            200 -> {
+                                val o = JSONObject(res.body?.string().orEmpty())
+                                val access = o.optString("access_token", "")
+                                val refresh = o.optString("refresh_token", "")
+                                if (access.isNotBlank()) {
+                                    prefs.setTraktAccessToken(access, targetEmail)
+                                    if (refresh.isNotBlank()) prefs.setTraktRefreshToken(refresh, targetEmail)
+                                    val meReq = Request.Builder()
+                                        .url("https://api.trakt.tv/users/me")
+                                        .header("Content-Type", "application/json")
+                                        .header("Authorization", "Bearer $access")
+                                        .header("trakt-api-version", "2")
+                                        .header("trakt-api-key", clientId)
+                                        .build()
+                                    val username = runCatching {
+                                        http.newCall(meReq).execute().use { mr ->
+                                            if (mr.isSuccessful) JSONObject(mr.body?.string().orEmpty()).optString("username", "") else ""
+                                        }
+                                    }.getOrDefault("").ifBlank { "trakt_user" }
+                                    prefs.setTraktUsername(username, targetEmail)
+                                    traktPollState = "OK:$username"
+                                    onConfigUpdated()
+                                }
+                                true
+                            }
+                            404, 410 -> {
+                                traktPollState = "ERR:Code expired — tap Sign In with Trakt to try again."
+                                true
+                            }
+                            418 -> {
+                                traktPollState = "ERR:Authorization was declined on Trakt.tv."
+                                true
+                            }
+                            else -> false
+                        }
+                    }
+                }.getOrDefault(false)
+                if (done) {
+                    traktPolling = false
+                    break
+                }
+            }
+        }
+    }
+
+    private fun sendPlain(s: java.net.Socket, text: String) {
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        val out = s.getOutputStream()
+        val headers = "HTTP/1.1 200 OK\r\n" +
+            "Content-Type: text/plain; charset=utf-8\r\n" +
+            "Cache-Control: no-store\r\n" +
+            "Content-Length: ${bytes.size}\r\n" +
+            "Connection: close\r\n\r\n"
+        out.write(headers.toByteArray(Charsets.UTF_8))
+        out.write(bytes)
+        out.flush()
+    }
 
     private fun sendRedirect(s: java.net.Socket, location: String) {
         val out = s.getOutputStream()
@@ -324,14 +508,21 @@ class PhoneSetupServer(
                 </div>
 
                 <div class="card">
-                  <h2>Trakt.tv History (Active Profile) $traktStatus</h2>
-                  <p>Saved uniquely for <b>$prof</b>. Pulls your watched Netflix, HBO Max, Hulu, Disney+, Prime &amp; Plex history into Gemini.</p>
-                  <form method="POST" action="/">
-                    <input name="trakt_username" value="${esc(traktUser)}" placeholder="Trakt username (e.g. juan_tv)" />
-                    <input name="trakt_client_id" style="margin-top:8px;" placeholder="${if (prefs.getTraktClientId().isNotBlank()) "Trakt Client ID Saved (leave blank to keep)" else "Trakt API Client ID"}" />
-                    <button type="submit" class="btn">${if (hasTrakt) "✓ Update Trakt Sync" else "Save Trakt History Sync"}</button>
-                    <div class="hint">Free app key: <a href="https://trakt.tv/oauth/applications" target="_blank">trakt.tv/oauth/applications</a></div>
-                  </form>
+                  <h2>Trakt.tv Account (Active Profile) $traktStatus</h2>
+                  <p>Sign in with your existing <b>Trakt.tv</b> account for <b>$prof</b> — no API key needed! Syncs your watched Netflix, HBO Max, Hulu, Disney+, Prime &amp; Plex history into Gemini.</p>
+                  <a href="/trakt-start" class="btn" style="background:linear-gradient(135deg,#ed1c24,#ff4b55);color:#fff;">${if (hasTrakt) "↻ Switch / Reconnect Trakt Account" else "▶ Sign In with Trakt.tv"}</a>
+                  ${if (hasTrakt) "<a href='/trakt-logout' class='btn' style='background:#1e293b;color:#cbd5e1;margin-top:8px;'>Sign Out of Trakt</a>" else ""}
+                  ${if (!prefs.hasTraktAppCredentials()) """
+                  <details style="margin-top:12px;">
+                    <summary style="font-size:12px;color:#94a3b8;cursor:pointer;">Self-Host Developer Setup (custom builds only)</summary>
+                    <form method="POST" action="/" style="margin-top:8px;">
+                      <input name="trakt_client_id" placeholder="Trakt App Client ID" />
+                      <input name="trakt_client_secret" style="margin-top:8px;" placeholder="Trakt App Client Secret" />
+                      <button type="submit" class="btn">Save Trakt App Credentials</button>
+                      <div class="hint">One-time app registration for custom builds: <a href="https://trakt.tv/oauth/applications" target="_blank">trakt.tv/oauth/applications</a></div>
+                    </form>
+                  </details>
+                  """ else ""}
                 </div>
 
                 <div class="card">

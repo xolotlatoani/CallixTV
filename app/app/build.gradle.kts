@@ -1,8 +1,19 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+val localProps = Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+fun secretProp(envKey: String, propKey: String): String =
+    (System.getenv(envKey)?.takeIf { it.isNotBlank() } ?: localProps.getProperty(propKey) ?: "")
+        .replace("\"", "")
+        .trim()
 
 android {
     namespace = "com.blood.tvlauncher"
@@ -14,6 +25,8 @@ android {
         targetSdk = 35
         versionCode = (project.findProperty("callixVersionCode")?.toString()?.toIntOrNull()) ?: 1
         versionName = (project.findProperty("callixVersionName")?.toString()) ?: "0.1.0"
+        buildConfigField("String", "TRAKT_CLIENT_ID", "\"${secretProp("CALLIX_TRAKT_CLIENT_ID", "callix.trakt.clientId")}\"")
+        buildConfigField("String", "TRAKT_CLIENT_SECRET", "\"${secretProp("CALLIX_TRAKT_CLIENT_SECRET", "callix.trakt.clientSecret")}\"")
     }
 
     signingConfigs {
@@ -49,6 +62,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {
