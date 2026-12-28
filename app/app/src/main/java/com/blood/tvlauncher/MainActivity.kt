@@ -231,6 +231,7 @@ private fun FuturisticBloodTvApp(
     var extraWatchHistory by remember { mutableStateOf<List<String>>(emptyList()) }
     var oauthStatusMsg by remember { mutableStateOf<String?>(null) }
     var tmdbPendingAuth by remember { mutableStateOf<TmdbAuthStart?>(null) }
+    var traktPendingAuth by remember { mutableStateOf<TraktDeviceAuthStart?>(null) }
     var phoneSetupUrl by remember { mutableStateOf<String?>(null) }
     var configVersion by remember { mutableIntStateOf(0) }
     var showSettings by remember { mutableStateOf(false) }
@@ -493,6 +494,7 @@ private fun FuturisticBloodTvApp(
                 phoneSetupUrl = null
             }
             tmdbPendingAuth != null -> tmdbPendingAuth = null
+            traktPendingAuth != null -> traktPendingAuth = null
             selectedPick != null -> selectedPick = null
             selectedInsight != null -> selectedInsight = null
             showSettings -> showSettings = false
@@ -576,9 +578,14 @@ private fun FuturisticBloodTvApp(
                     }
                 }
             }
+            val traktToken = prefs.getTraktAccessToken(activeProfile.email)
             val traktUser = prefs.getTraktUsername(activeProfile.email)
             val traktCid = prefs.getTraktClientId(activeProfile.email)
-            if (traktUser.isNotBlank() && traktCid.isNotBlank()) {
+            if (traktToken.isNotBlank() && traktCid.isNotBlank()) {
+                YouTubeAndOAuth.fetchTraktAuthenticatedHistory(traktToken, traktCid).onSuccess { hist ->
+                    collectedExtra.addAll(hist)
+                }
+            } else if (traktUser.isNotBlank() && traktCid.isNotBlank()) {
                 YouTubeAndOAuth.fetchTraktRecentHistory(traktUser, traktCid).onSuccess { hist ->
                     collectedExtra.addAll(hist)
                 }
@@ -903,6 +910,21 @@ private fun FuturisticBloodTvApp(
                             }
                         }
                     },
+                    onConnectTrakt = {
+                        if (!prefs.hasTraktAppCredentials()) {
+                            phoneSetupUrl = phoneSetupServer.start()
+                        } else {
+                            scope.launch {
+                                oauthStatusMsg = "Starting Trakt.tv device sign-in..."
+                                YouTubeAndOAuth.startTraktDeviceOAuth(prefs.getTraktClientId()).onSuccess { start ->
+                                    traktPendingAuth = start
+                                    oauthStatusMsg = null
+                                }.onFailure { e ->
+                                    oauthStatusMsg = e.message
+                                }
+                            }
+                        }
+                    },
                     onOpenPhoneSetup = {
                         phoneSetupUrl = phoneSetupServer.start()
                     },
@@ -911,6 +933,86 @@ private fun FuturisticBloodTvApp(
                         runGeminiPersonalization(interactiveOAuth = false)
                     }
                 )
+            }
+        }
+    }
+
+    // Standardized CallixModal: Trakt.tv Device OAuth (Sign in with existing Trakt account — zero API keys!)
+    traktPendingAuth?.let { auth ->
+        val targetEmail = activeProfile.email
+        LaunchedEffect(auth.deviceCode) {
+            val cid = prefs.getTraktClientId()
+            val csec = prefs.getTraktClientSecret()
+            val deadline = System.currentTimeMillis() + auth.expiresInSec * 1000L
+            while (System.currentTimeMillis() < deadline && traktPendingAuth?.deviceCode == auth.deviceCode) {
+                delay(auth.intervalSec * 1000L)
+                when (val res = YouTubeAndOAuth.pollTraktDeviceToken(auth.deviceCode, cid, csec)) {
+                    is TraktPollResult.Authorized -> {
+                        prefs.setTraktAccessToken(res.accessToken, targetEmail)
+                        if (res.refreshToken.isNotBlank()) prefs.setTraktRefreshToken(res.refreshToken, targetEmail)
+                        val uname = YouTubeAndOAuth.fetchTraktMeUsername(res.accessToken, cid) ?: "trakt_user"
+                        prefs.setTraktUsername(uname, targetEmail)
+                        oauthStatusMsg = "Trakt.tv signed in as @$uname!"
+                        traktPendingAuth = null
+                        configVersion++
+                        runGeminiPersonalization(interactiveOAuth = false)
+                        break
+                    }
+                    is TraktPollResult.Expired -> {
+                        oauthStatusMsg = "Trakt activation code expired. Try again."
+                        traktPendingAuth = null
+                        break
+                    }
+                    is TraktPollResult.Denied -> {
+                        oauthStatusMsg = "Trakt sign-in was declined."
+                        traktPendingAuth = null
+                        break
+                    }
+                    else -> Unit
+                }
+            }
+        }
+        CallixModal(
+            badge = "TRAKT.TV • SIGN IN",
+            title = "Sign In with Your Trakt.tv Account",
+            accent = Color(0xFFED1C24),
+            onDismiss = { traktPendingAuth = null },
+            actions = {
+                CyberPill("Cancel", false, Color.White.copy(alpha = 0.25f)) { traktPendingAuth = null }
+            }
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(22.dp), verticalAlignment = Alignment.CenterVertically) {
+                QrCodeBox(content = auth.verificationUrl, sizeDp = 168)
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Scan the QR code (or visit ${auth.verificationUrl}) on your phone, sign in to your existing Trakt.tv account, and enter this code:",
+                        color = Color(0xFFCBD5E1),
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFFED1C24).copy(alpha = 0.14f))
+                            .border(1.5.dp, Color(0xFFED1C24), RoundedCornerShape(14.dp))
+                            .padding(vertical = 14.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = auth.userCode,
+                            color = TextBright,
+                            fontSize = 30.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 5.sp
+                        )
+                    }
+                    Text(
+                        text = "Waiting for approval… This screen will close automatically the moment you tap Authorize.",
+                        color = TextMuted,
+                        fontSize = 12.sp
+                    )
+                }
             }
         }
     }
@@ -3113,6 +3215,7 @@ private fun SystemTabContent(
     traktUsername: String,
     onConnectYouTube: () -> Unit,
     onConnectTmdbOAuth: () -> Unit,
+    onConnectTrakt: () -> Unit,
     onOpenPhoneSetup: () -> Unit,
     onRefreshAll: () -> Unit
 ) {
@@ -3247,6 +3350,12 @@ private fun SystemTabContent(
                         hasTmdbSession,
                         theme.secondaryGlow,
                         onConnectTmdbOAuth
+                    )
+                    CyberPill(
+                        if (hasTraktLinked) "✓ Trakt (@${traktUsername.ifBlank { "Linked" }})" else "Sign In with Trakt",
+                        hasTraktLinked,
+                        Color(0xFFED1C24),
+                        onConnectTrakt
                     )
                     CyberPill("Android Settings", false, Color.White.copy(alpha = 0.25f), onOpenAndroidSettings)
                 }

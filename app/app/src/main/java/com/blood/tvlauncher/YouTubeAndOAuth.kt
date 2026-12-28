@@ -31,6 +31,22 @@ data class TmdbAuthStart(
     val approveUrl: String
 )
 
+data class TraktDeviceAuthStart(
+    val deviceCode: String,
+    val userCode: String,
+    val verificationUrl: String,
+    val expiresInSec: Int,
+    val intervalSec: Int
+)
+
+sealed class TraktPollResult {
+    data object Pending : TraktPollResult()
+    data class Authorized(val accessToken: String, val refreshToken: String) : TraktPollResult()
+    data object Expired : TraktPollResult()
+    data object Denied : TraktPollResult()
+    data class Error(val message: String) : TraktPollResult()
+}
+
 object YouTubeAndOAuth {
     private val http = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -167,8 +183,128 @@ object YouTubeAndOAuth {
     }
 
     /**
-     * Fetches cross-platform recently watched Movies & TV Shows from a user's Trakt.tv profile
-     * (when they link their Trakt username & Client ID via Phone Setup).
+     * Starts Trakt.tv Device Authentication OAuth so end users sign in with their existing
+     * Trakt account at trakt.tv/activate (no developer app or API key needed per user).
+     */
+    suspend fun startTraktDeviceOAuth(clientId: String): Result<TraktDeviceAuthStart> = withContext(Dispatchers.IO) {
+        if (clientId.isBlank()) {
+            return@withContext Result.failure(
+                IllegalStateException("Trakt OAuth app credentials are not configured in this build.")
+            )
+        }
+        runCatching {
+            val payload = JSONObject().put("client_id", clientId.trim()).toString()
+            val req = Request.Builder()
+                .url("https://api.trakt.tv/oauth/device/code")
+                .header("Content-Type", "application/json")
+                .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            http.newCall(req).execute().use { res ->
+                val body = res.body?.string().orEmpty()
+                if (!res.isSuccessful) throw IllegalStateException("Trakt device code error ${res.code}")
+                val o = JSONObject(body)
+                TraktDeviceAuthStart(
+                    deviceCode = o.optString("device_code", ""),
+                    userCode = o.optString("user_code", ""),
+                    verificationUrl = o.optString("verification_url", "https://trakt.tv/activate"),
+                    expiresInSec = o.optInt("expires_in", 600),
+                    intervalSec = o.optInt("interval", 5).coerceAtLeast(3)
+                )
+            }
+        }
+    }
+
+    /**
+     * Polls Trakt.tv Device OAuth token endpoint until the user approves on trakt.tv/activate.
+     */
+    suspend fun pollTraktDeviceToken(
+        deviceCode: String,
+        clientId: String,
+        clientSecret: String
+    ): TraktPollResult = withContext(Dispatchers.IO) {
+        runCatching {
+            val payload = JSONObject()
+                .put("code", deviceCode)
+                .put("client_id", clientId.trim())
+                .put("client_secret", clientSecret.trim())
+                .toString()
+            val req = Request.Builder()
+                .url("https://api.trakt.tv/oauth/device/token")
+                .header("Content-Type", "application/json")
+                .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            http.newCall(req).execute().use { res ->
+                when (res.code) {
+                    200 -> {
+                        val o = JSONObject(res.body?.string().orEmpty())
+                        val access = o.optString("access_token", "")
+                        val refresh = o.optString("refresh_token", "")
+                        if (access.isNotBlank()) TraktPollResult.Authorized(access, refresh)
+                        else TraktPollResult.Error("Empty Trakt access token")
+                    }
+                    400 -> TraktPollResult.Pending
+                    404, 410 -> TraktPollResult.Expired
+                    418 -> TraktPollResult.Denied
+                    429 -> TraktPollResult.Pending
+                    else -> TraktPollResult.Error("Trakt HTTP ${res.code}")
+                }
+            }
+        }.getOrElse { TraktPollResult.Error(it.message ?: "Trakt poll error") }
+    }
+
+    /**
+     * Fetches the authenticated user's Trakt username (`/users/me`).
+     */
+    suspend fun fetchTraktMeUsername(accessToken: String, clientId: String): String? = withContext(Dispatchers.IO) {
+        if (accessToken.isBlank() || clientId.isBlank()) return@withContext null
+        runCatching {
+            val req = Request.Builder()
+                .url("https://api.trakt.tv/users/me")
+                .header("Content-Type", "application/json")
+                .header("Authorization", "Bearer ${accessToken.trim()}")
+                .header("trakt-api-version", "2")
+                .header("trakt-api-key", clientId.trim())
+                .build()
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                val o = JSONObject(res.body?.string().orEmpty())
+                o.optString("username", "").trim().ifBlank { null }
+            }
+        }.getOrNull()
+    }
+
+    /**
+     * Fetches cross-platform recently watched Movies & TV Shows for the signed-in Trakt user
+     * (works for BOTH public and private Trakt accounts via OAuth Bearer token!).
+     */
+    suspend fun fetchTraktAuthenticatedHistory(accessToken: String, clientId: String): Result<List<String>> = withContext(Dispatchers.IO) {
+        if (accessToken.isBlank() || clientId.isBlank()) return@withContext Result.success(emptyList())
+        runCatching {
+            val req = Request.Builder()
+                .url("https://api.trakt.tv/users/me/history?limit=25")
+                .header("Content-Type", "application/json")
+                .header("Authorization", "Bearer ${accessToken.trim()}")
+                .header("trakt-api-version", "2")
+                .header("trakt-api-key", clientId.trim())
+                .build()
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use emptyList()
+                val arr = org.json.JSONArray(res.body?.string().orEmpty())
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val item = arr.getJSONObject(i)
+                        val title = item.optJSONObject("movie")?.optString("title")
+                            ?: item.optJSONObject("show")?.optString("title")
+                            ?: ""
+                        if (title.isNotBlank()) add(title)
+                    }
+                }.distinct()
+            }
+        }
+    }
+
+    /**
+     * Legacy fallback: fetches public recently watched Movies & TV Shows by username + Client ID.
      */
     suspend fun fetchTraktRecentHistory(username: String, clientId: String): Result<List<String>> = withContext(Dispatchers.IO) {
         if (username.isBlank() || clientId.isBlank()) return@withContext Result.success(emptyList())

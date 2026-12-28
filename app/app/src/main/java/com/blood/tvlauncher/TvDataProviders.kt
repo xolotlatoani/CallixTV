@@ -62,15 +62,37 @@ class LauncherPrefs(context: Context) {
     fun getTmdbSessionId(): String = prefs.getString("tmdb_session_id", "") ?: ""
     fun setTmdbSessionId(sid: String) = prefs.edit().putString("tmdb_session_id", sid.trim()).apply()
 
-    // Optional per-profile Trakt.tv cross-platform watch history sync (unique per user!)
+    // Optional per-profile Trakt.tv cross-platform watch history sync (unique per user via OAuth Device Login!)
     fun getTraktUsername(email: String = getActiveProfileEmail()): String =
         prefs.getString(profileKey("trakt_username", email), "").orEmpty()
     fun setTraktUsername(user: String, email: String = getActiveProfileEmail()) =
         prefs.edit().putString(profileKey("trakt_username", email), user.trim()).apply()
 
+    fun getTraktAccessToken(email: String = getActiveProfileEmail()): String =
+        prefs.getString(profileKey("trakt_access_token", email), "").orEmpty()
+    fun setTraktAccessToken(token: String, email: String = getActiveProfileEmail()) =
+        prefs.edit().putString(profileKey("trakt_access_token", email), token.trim()).apply()
+
+    fun getTraktRefreshToken(email: String = getActiveProfileEmail()): String =
+        prefs.getString(profileKey("trakt_refresh_token", email), "").orEmpty()
+    fun setTraktRefreshToken(token: String, email: String = getActiveProfileEmail()) =
+        prefs.edit().putString(profileKey("trakt_refresh_token", email), token.trim()).apply()
+
+    fun clearTraktAuth(email: String = getActiveProfileEmail()) {
+        prefs.edit()
+            .remove(profileKey("trakt_access_token", email))
+            .remove(profileKey("trakt_refresh_token", email))
+            .remove(profileKey("trakt_username", email))
+            .apply()
+    }
+
     fun getTraktClientId(email: String = getActiveProfileEmail()): String {
+        val builtIn = BuildConfig.TRAKT_CLIENT_ID.trim()
+        if (builtIn.isNotBlank()) return builtIn
         val scoped = prefs.getString(profileKey("trakt_client_id", email), "").orEmpty()
         if (scoped.isNotBlank()) return scoped
+        val globalSaved = prefs.getString("trakt_app_client_id", "").orEmpty()
+        if (globalSaved.isNotBlank()) return globalSaved
         val linked = getLinkedGoogleEmail()
         if (linked.isBlank() || linked.equals(email, ignoreCase = true)) {
             return prefs.getString("trakt_client_id", "") ?: ""
@@ -78,10 +100,25 @@ class LauncherPrefs(context: Context) {
         return ""
     }
     fun setTraktClientId(id: String, email: String = getActiveProfileEmail()) =
-        prefs.edit().putString(profileKey("trakt_client_id", email), id.trim()).apply()
+        prefs.edit()
+            .putString(profileKey("trakt_client_id", email), id.trim())
+            .putString("trakt_app_client_id", id.trim())
+            .apply()
+
+    fun getTraktClientSecret(): String {
+        val builtIn = BuildConfig.TRAKT_CLIENT_SECRET.trim()
+        if (builtIn.isNotBlank()) return builtIn
+        return prefs.getString("trakt_app_client_secret", "").orEmpty()
+    }
+    fun setTraktClientSecret(secret: String) =
+        prefs.edit().putString("trakt_app_client_secret", secret.trim()).apply()
+
+    fun hasTraktAppCredentials(): Boolean =
+        getTraktClientId().isNotBlank() && getTraktClientSecret().isNotBlank()
 
     fun isTraktLinked(email: String = getActiveProfileEmail()): Boolean =
-        getTraktUsername(email).isNotBlank() && getTraktClientId(email).isNotBlank()
+        getTraktAccessToken(email).isNotBlank() ||
+            (getTraktUsername(email).isNotBlank() && getTraktClientId(email).isNotBlank())
 
     // Trailer launch cooldown so MediaCaptureService never records preview trailers in Continue Watching
     fun markTrailerLaunched() = prefs.edit().putLong("last_trailer_launch_ms", System.currentTimeMillis()).apply()
