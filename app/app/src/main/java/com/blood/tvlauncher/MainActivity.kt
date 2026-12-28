@@ -299,7 +299,10 @@ private fun FuturisticBloodTvApp(
     var configVersion by remember { mutableIntStateOf(0) }
     var backgroundMode by remember { mutableStateOf(prefs.getBackgroundMode()) }
     var allowReviewSpoilers by remember { mutableStateOf(prefs.getAllowReviewSpoilers()) }
-    var geminiModel by remember { mutableStateOf(prefs.getGeminiModel()) }
+    var selectedGeminiModelId by remember { mutableStateOf(prefs.getGeminiModelId()) }
+    var availableGeminiModels by remember {
+        mutableStateOf(prefs.getCachedGeminiModels().ifEmpty { listOf(GeminiModelOption.DEFAULT) })
+    }
     var showSettings by remember { mutableStateOf(false) }
     var apiKeyDraft by remember { mutableStateOf(prefs.getGeminiApiKey()) }
     var tmdbKeyDraft by remember { mutableStateOf(prefs.getTmdbApiKey()) }
@@ -501,7 +504,7 @@ private fun FuturisticBloodTvApp(
                 extraHistory = extraWatchHistory,
                 alreadyWatched = (prefs.getWatchedTitles(activeProfile.email) + traktWatchedTitles).distinct(),
                 customPrompt = customPrompt,
-                modelId = geminiModel.modelId
+                modelId = selectedGeminiModelId
             )
             res.onSuccess { bundle ->
                 val curHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
@@ -759,9 +762,21 @@ private fun FuturisticBloodTvApp(
             }
         }
 
-        // 4. Automatically layer Gemini AI personalization + "Because You Watched" in the background (zero prompting!)
+        // 4. Automatically fetch latest available Gemini models & layer Gemini AI personalization in the background
         val gKey = prefs.getGeminiApiKey()
         if (gKey.isNotBlank()) {
+            scope.launch {
+                gemini.fetchAvailableModels(gKey).onSuccess { liveModels ->
+                    if (liveModels.isNotEmpty()) {
+                        availableGeminiModels = liveModels
+                        prefs.setCachedGeminiModels(liveModels)
+                        if (liveModels.none { it.modelId.equals(selectedGeminiModelId, ignoreCase = true) }) {
+                            selectedGeminiModelId = liveModels.first().modelId
+                            prefs.setGeminiModelId(selectedGeminiModelId)
+                        }
+                    }
+                }
+            }
             runGeminiPersonalization(
                 interactiveOAuth = false,
                 apps = loadedApps,
@@ -774,13 +789,28 @@ private fun FuturisticBloodTvApp(
             val anchor = loadedWatchNext.firstOrNull { !it.appPackage.contains("youtube", ignoreCase = true) }
             if (anchor != null && anchor.title.isNotBlank()) {
                 scope.launch {
-                    gemini.generateBecauseYouWatchedPicks(gKey, anchor.title, anchor.subtitle, loadedApps, weather, geminiModel.modelId)
+                    gemini.generateBecauseYouWatchedPicks(gKey, anchor.title, anchor.subtitle, loadedApps, weather, selectedGeminiModelId)
                         .onSuccess { followUps ->
                             if (followUps.isNotEmpty()) {
                                 becauseYouWatchedTitle = anchor.title
                                 becauseYouWatchedPicks = TvDataProviders.enrichMoviePicksWithArtwork(followUps, prefs.getTmdbApiKey())
                             }
                         }
+                }
+            }
+        }
+    }
+
+    // Refresh live Gemini model list whenever user opens System tab or updates their API key
+    LaunchedEffect(activeTab, configVersion, activeProfile.email) {
+        if (activeTab == NavTab.SYSTEM) {
+            val gKey = prefs.getGeminiApiKey(activeProfile.email)
+            if (gKey.isNotBlank()) {
+                gemini.fetchAvailableModels(gKey).onSuccess { liveModels ->
+                    if (liveModels.isNotEmpty()) {
+                        availableGeminiModels = liveModels
+                        prefs.setCachedGeminiModels(liveModels)
+                    }
                 }
             }
         }
@@ -945,7 +975,7 @@ private fun FuturisticBloodTvApp(
                             val gKey = prefs.getGeminiApiKey()
                             if (gKey.isNotBlank()) {
                                 val allWatched = (prefs.getWatchedTitles(activeProfile.email) + traktWatchedTitles).distinct()
-                                gemini.generateDiscoverPicks(gKey, mood, nextSeed, activeProfile, weather, usageHistory, rawApps, allWatched, geminiModel.modelId)
+                                gemini.generateDiscoverPicks(gKey, mood, nextSeed, activeProfile, weather, usageHistory, rawApps, allWatched, selectedGeminiModelId)
                                     .onSuccess { aiPicks ->
                                         if (aiPicks.isNotEmpty()) {
                                             val enrichedAi = TvDataProviders.enrichMoviePicksWithArtwork(aiPicks, prefs.getTmdbApiKey())
@@ -971,7 +1001,7 @@ private fun FuturisticBloodTvApp(
                                 val gKey = prefs.getGeminiApiKey()
                                 if (gKey.isNotBlank()) {
                                     val allWatched = (prefs.getWatchedTitles(activeProfile.email) + traktWatchedTitles).distinct()
-                                    gemini.generateDiscoverPicks(gKey, discoverMood, nextSeed, activeProfile, weather, usageHistory, rawApps, allWatched, geminiModel.modelId)
+                                    gemini.generateDiscoverPicks(gKey, discoverMood, nextSeed, activeProfile, weather, usageHistory, rawApps, allWatched, selectedGeminiModelId)
                                         .onSuccess { aiPicks ->
                                             if (aiPicks.isNotEmpty()) {
                                                 val enrichedAi = TvDataProviders.enrichMoviePicksWithArtwork(aiPicks, prefs.getTmdbApiKey())
@@ -1062,7 +1092,8 @@ private fun FuturisticBloodTvApp(
                     traktUsername = remember(configVersion, activeProfile.email) { prefs.getTraktUsername(activeProfile.email) },
                     backgroundMode = backgroundMode,
                     allowReviewSpoilers = allowReviewSpoilers,
-                    geminiModel = geminiModel,
+                    availableGeminiModels = availableGeminiModels,
+                    selectedGeminiModelId = selectedGeminiModelId,
                     onSelectBackgroundMode = { mode ->
                         backgroundMode = mode
                         prefs.setBackgroundMode(mode)
@@ -1073,8 +1104,8 @@ private fun FuturisticBloodTvApp(
                         prefs.setAllowReviewSpoilers(next)
                     },
                     onSelectGeminiModel = { model ->
-                        geminiModel = model
-                        prefs.setGeminiModel(model)
+                        selectedGeminiModelId = model.modelId
+                        prefs.setGeminiModelId(model.modelId)
                         oauthStatusMsg = "Switched AI model to ${model.displayName} (${model.modelId})."
                     },
                     onConnectYouTube = {
@@ -1169,6 +1200,16 @@ private fun FuturisticBloodTvApp(
                             }
                             if (collected.isNotEmpty()) {
                                 extraWatchHistory = collected.distinct()
+                            }
+                            // Refresh live available Gemini models alongside Trakt & AI sync
+                            val gKeyRefresh = prefs.getGeminiApiKey(activeProfile.email)
+                            if (gKeyRefresh.isNotBlank()) {
+                                gemini.fetchAvailableModels(gKeyRefresh).onSuccess { liveModels ->
+                                    if (liveModels.isNotEmpty()) {
+                                        availableGeminiModels = liveModels
+                                        prefs.setCachedGeminiModels(liveModels)
+                                    }
+                                }
                             }
                             // Reset previous Gemini picks so Gemini generates a completely fresh batch from the latest Trakt data
                             geminiMoviePicks = emptyList()

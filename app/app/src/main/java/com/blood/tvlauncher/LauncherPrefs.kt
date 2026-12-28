@@ -291,11 +291,52 @@ class LauncherPrefs(context: Context) {
     fun getAllowReviewSpoilers(): Boolean = prefs.getBoolean("allow_review_spoilers", false)
     fun setAllowReviewSpoilers(allow: Boolean) = prefs.edit().putBoolean("allow_review_spoilers", allow).apply()
 
-    fun getGeminiModel(): GeminiModelOption {
-        val raw = prefs.getString("gemini_model_option", GeminiModelOption.FLASH_35_LITE.name)
-        return runCatching { GeminiModelOption.valueOf(raw ?: "") }.getOrDefault(GeminiModelOption.FLASH_35_LITE)
+    fun getGeminiModelId(): String {
+        val raw = prefs.getString("gemini_model_id", "").orEmpty().trim()
+        if (raw.isNotBlank()) return raw
+        // Migrate legacy enum-based preference if present
+        return when (prefs.getString("gemini_model_option", "")) {
+            "FLASH_25" -> "gemini-2.5-flash"
+            "PRO_25" -> "gemini-2.5-pro"
+            else -> GeminiModelOption.DEFAULT.modelId
+        }
     }
-    fun setGeminiModel(model: GeminiModelOption) = prefs.edit().putString("gemini_model_option", model.name).apply()
+    fun setGeminiModelId(modelId: String) = prefs.edit().putString("gemini_model_id", modelId.trim()).apply()
+
+    fun getCachedGeminiModels(): List<GeminiModelOption> {
+        val raw = prefs.getString("cached_gemini_models", "[]") ?: "[]"
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val id = o.optString("id", "").trim()
+                    if (id.isNotBlank()) {
+                        add(
+                            GeminiModelOption(
+                                modelId = id,
+                                displayName = o.optString("name", id),
+                                subtitle = o.optString("subtitle", "")
+                            )
+                        )
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun setCachedGeminiModels(models: List<GeminiModelOption>) {
+        val arr = org.json.JSONArray()
+        for (m in models) {
+            arr.put(
+                JSONObject()
+                    .put("id", m.modelId)
+                    .put("name", m.displayName)
+                    .put("subtitle", m.subtitle)
+            )
+        }
+        prefs.edit().putString("cached_gemini_models", arr.toString()).apply()
+    }
 
     fun getPinnedPackages(): Set<String> = prefs.getStringSet("pinned_pkgs", emptySet()) ?: emptySet()
 

@@ -123,7 +123,8 @@ internal fun SystemTabContent(
     traktUsername: String,
     backgroundMode: BackgroundMode,
     allowReviewSpoilers: Boolean,
-    geminiModel: GeminiModelOption,
+    availableGeminiModels: List<GeminiModelOption>,
+    selectedGeminiModelId: String,
     onSelectBackgroundMode: (BackgroundMode) -> Unit,
     onToggleReviewSpoilers: () -> Unit,
     onSelectGeminiModel: (GeminiModelOption) -> Unit,
@@ -204,7 +205,7 @@ internal fun SystemTabContent(
         DataSourceDetail(
             title = "Optional Gemini AI",
             badge = if (hasApiKey) "ACTIVE" else "OPTIONAL",
-            summary = "Google Gemini API (v1/interactions • gemini-3.5-flash-lite) via Phone QR setup",
+            summary = "Google Gemini API (v1/interactions • $selectedGeminiModelId) via Phone QR setup",
             collected = "When enabled: your first name, local weather, installed streaming app names, and top 7-day app summary to generate tailored picks.",
             staysLocal = "Your Gemini API key is stored locally on your TV only (`store: false` is sent on every API call so Google does not store interaction state).",
             externalEndpoints = "generativelanguage.googleapis.com/v1/interactions (ONLY when you configure a Gemini API key).",
@@ -360,23 +361,32 @@ internal fun SystemTabContent(
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val activeModel = availableGeminiModels.firstOrNull { it.modelId.equals(selectedGeminiModelId, ignoreCase = true) }
+                        ?: GeminiModelOption(selectedGeminiModelId, selectedGeminiModelId, "Live Gemini API model")
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("GEMINI AI MODEL", color = Color(0xFFC084FC), fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp)
-                        Text("${geminiModel.modelId} • ${geminiModel.subtitle}", color = TextMuted, fontSize = 11.sp)
+                        Text("GEMINI AI MODEL (LIVE)", color = Color(0xFFC084FC), fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp)
+                        Text(
+                            "${activeModel.modelId}${if (activeModel.subtitle.isNotBlank()) " • ${activeModel.subtitle}" else ""}",
+                            color = TextMuted,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        for (m in GeminiModelOption.entries) {
+                        val displayModels = if (availableGeminiModels.isEmpty()) listOf(GeminiModelOption.DEFAULT) else availableGeminiModels
+                        for (m in displayModels) {
                             CyberPill(
                                 label = m.displayName,
-                                active = m == geminiModel,
+                                active = m.modelId.equals(selectedGeminiModelId, ignoreCase = true),
                                 accent = Color(0xFFC084FC),
                                 onClick = { onSelectGeminiModel(m) }
                             )

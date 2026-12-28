@@ -37,6 +37,113 @@ class GeminiPersonalizer {
         .readTimeout(28, TimeUnit.SECONDS)
         .build()
 
+    /**
+     * Dynamically fetches the latest text-generation Gemini / Gemma models available to the
+     * user's API key via `GET v1beta/models`, filtering out legacy/non-text/duplicate snapshots
+     * so CallixTV never hardcodes stale models.
+     */
+    suspend fun fetchAvailableModels(
+        apiKey: String,
+        oauthBearerToken: String? = null
+    ): Result<List<GeminiModelOption>> = withContext(Dispatchers.IO) {
+        if (apiKey.isBlank() && oauthBearerToken.isNullOrBlank()) {
+            return@withContext Result.success(listOf(GeminiModelOption.DEFAULT))
+        }
+        runCatching {
+            val reqBuilder = Request.Builder()
+                .url("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200")
+                .get()
+            if (apiKey.isNotBlank()) {
+                reqBuilder.addHeader("x-goog-api-key", apiKey.trim())
+            } else if (!oauthBearerToken.isNullOrBlank()) {
+                reqBuilder.addHeader("Authorization", "Bearer $oauthBearerToken")
+            }
+
+            client.newCall(reqBuilder.build()).execute().use { response ->
+                val bodyStr = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    throw IllegalStateException("ListModels ${response.code}: ${bodyStr.take(120)}")
+                }
+                val arr = JSONObject(bodyStr).optJSONArray("models") ?: JSONArray()
+                val excludedTokens = listOf(
+                    "embedding", "aqa", "imagen", "veo", "lyria", "tts", "audio",
+                    "live", "transcribe", "robotics", "computer-use", "image",
+                    "omni", "decision", "genie", "nano-banana", "customtools",
+                    "tuning", "1.0", "1.5", "2.0", "-exp", "-latest"
+                )
+                val datedSnapshotRegex = Regex(".*-(00\\d|\\d{2}-\\d{2}|\\d{4})$")
+                val rawModels = mutableListOf<GeminiModelOption>()
+
+                for (i in 0 until arr.length()) {
+                    val m = arr.getJSONObject(i)
+                    val id = m.optString("name", "").removePrefix("models/").trim()
+                    if (id.isBlank()) continue
+                    val lower = id.lowercase()
+                    if (!lower.startsWith("gemini-") && !lower.startsWith("gemma-")) continue
+                    if (excludedTokens.any { lower.contains(it) }) continue
+                    if (datedSnapshotRegex.matches(lower)) continue
+
+                    val methods = m.optJSONArray("supportedGenerationMethods")
+                    var supportsGen = false
+                    if (methods != null) {
+                        for (j in 0 until methods.length()) {
+                            val method = methods.optString(j, "")
+                            if (method.equals("generateContent", ignoreCase = true) ||
+                                method.equals("createInteraction", ignoreCase = true)
+                            ) {
+                                supportsGen = true
+                                break
+                            }
+                        }
+                    }
+                    if (!supportsGen) continue
+
+                    val display = m.optString("displayName", id)
+                        .removePrefix("Gemini ")
+                        .trim()
+                        .ifBlank { id }
+                    val desc = m.optString("description", "")
+                        .substringBefore(". ")
+                        .trim()
+                        .take(56)
+                    rawModels.add(
+                        GeminiModelOption(
+                            modelId = id,
+                            displayName = if (lower.startsWith("gemma-")) m.optString("displayName", id).trim() else display,
+                            subtitle = desc.ifBlank { "Live Gemini API model" }
+                        )
+                    )
+                }
+
+                // Sort newest major.minor version first, with Gemini ahead of Gemma, and keep top 8 latest
+                val versionRegex = Regex("(?:gemini|gemma)-(\\d+)(?:\\.(\\d+))?")
+                val sorted = rawModels
+                    .distinctBy { it.modelId.lowercase() }
+                    .sortedWith(
+                        compareByDescending<GeminiModelOption> { it.modelId.startsWith("gemini-", ignoreCase = true) }
+                            .thenByDescending { opt ->
+                                val match = versionRegex.find(opt.modelId.lowercase())
+                                val major = match?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+                                val minor = match?.groupValues?.getOrNull(2)?.toIntOrNull() ?: 0
+                                major * 100 + minor
+                            }
+                            .thenBy { opt ->
+                                when {
+                                    opt.modelId.contains("flash-lite", true) -> 0
+                                    opt.modelId.contains("flash", true) -> 1
+                                    opt.modelId.contains("pro", true) -> 2
+                                    else -> 3
+                                }
+                            }
+                            .thenBy { it.modelId }
+                    )
+                    .take(8)
+
+                if (sorted.isEmpty()) listOf(GeminiModelOption.DEFAULT) else sorted
+            }
+        }
+    }
+
     suspend fun generatePersonalizedFeed(
         apiKey: String,
         oauthBearerToken: String?,
