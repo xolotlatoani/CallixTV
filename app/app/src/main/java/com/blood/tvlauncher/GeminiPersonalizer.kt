@@ -60,10 +60,12 @@ class GeminiPersonalizer {
         }
 
         runCatching {
-            val mediaApps = apps.filter { it.isMedia }.take(12)
+            val subAppsOnly = apps.filter { it.isMedia && !it.packageName.contains("youtube", true) }
+            val mediaApps = (if (subAppsOnly.isNotEmpty()) subAppsOnly else apps.filter { it.isMedia }).take(12)
                 .joinToString(", ") { "${it.label} [${it.packageName}]" }
-            val pending = if (watchNext.isEmpty()) "None" else {
-                watchNext.take(6).joinToString("; ") { "${it.title} (${it.progressPct}% on ${it.appPackage})" }
+            val nonYtWatchNext = watchNext.filterNot { it.appPackage.contains("youtube", true) }
+            val pending = if (nonYtWatchNext.isEmpty()) "None" else {
+                nonYtWatchNext.take(6).joinToString("; ") { "${it.title} (${it.progressPct}% on ${it.appPackage})" }
             }
             val calText = if (calendar.isEmpty()) "No upcoming synced events" else {
                 calendar.take(4).joinToString("; ") { "${it.title} at ${it.timeLabel}" }
@@ -79,9 +81,8 @@ class GeminiPersonalizer {
                 ""
             }
 
-            val ytLikedText = if (youtubeLiked.isEmpty()) "None" else youtubeLiked.take(8).joinToString("; ") { "${it.title} (${it.channelTitle})" }
-            val ytSubsText = if (youtubeChannels.isEmpty()) "None" else youtubeChannels.take(15).joinToString(", ")
-            val extraText = if (extraHistory.isEmpty()) "None" else extraHistory.take(12).joinToString(", ")
+            val ytSubsText = if (youtubeChannels.isEmpty()) "None" else youtubeChannels.take(8).joinToString(", ")
+            val extraText = if (extraHistory.isEmpty()) "None" else extraHistory.take(16).joinToString(", ")
             val watchedText = if (alreadyWatched.isEmpty()) "None" else alreadyWatched.take(25).joinToString(", ")
             val (watchModeName, watchModeGuide) = TvDataProviders.resolveAutoWatchMode()
             val varietySeed = (System.currentTimeMillis() / 1000L) % 9973L
@@ -91,19 +92,18 @@ class GeminiPersonalizer {
                 Local Weather: $weatherText
                 Upcoming Synced Calendar Events: $calText
                 Recent 7-Day Platform Watch History: $usageText
-                Pending Play Next Titles: $pending
-                Already Watched Titles (USE to infer taste, DO NOT recommend any of these again!): $watchedText
-                YouTube Subscribed Channels: $ytSubsText
-                YouTube Liked Videos: $ytLikedText
-                Cross-Platform Watchlist / Trakt History: $extraText
-                Installed Streaming & Media Platforms: $mediaApps
+                Pending Movie/TV Continue Watching: $pending
+                Already Watched Movies & Shows (PRIMARY taste signal — DO NOT recommend any of these again!): $watchedText
+                Cross-Platform Trakt / Reelgood / TMDB History & Watchlist (PRIMARY taste signal for movies & TV!): $extraText
+                YouTube Subscribed Channels (LIGHT background context ONLY — YouTube is mostly short-form videos, do NOT heavily weight this for movies/TV!): $ytSubsText
+                Installed Subscription Streaming Platforms (PRIORITIZE these, NEVER pick YouTube Rent/Buy!): $mediaApps
                 Freshness Seed: #$varietySeed
                 $userQuestion
 
                 Generate:
-                1. `viewer_persona`: An object with `archetype` (a cool 3-5 word viewer persona like "Late-Night Sci-Fi Explorer"), `summary` (2 concise sentences summarizing ${profile.name}'s viewing taste across their Google account & 7-day app habits), `tonight_plan` (1 crisp sentence recommending tonight's watch vibe based on weather & schedule), `hero_title` (punchy <= 30 char futuristic home headline for ${profile.name}), and `hero_subtitle` (<= 85 char personalized subheadline referencing their weather or top app).
+                1. `viewer_persona`: An object with `archetype` (a cool 3-5 word viewer persona like "Late-Night Sci-Fi Explorer"), `summary` (2 concise sentences summarizing ${profile.name}'s movie & TV taste across their streaming apps & Trakt/TMDB history), `tonight_plan` (1 crisp sentence recommending tonight's watch vibe based on weather & schedule), `hero_title` (punchy <= 30 char futuristic home headline for ${profile.name}), and `hero_subtitle` (<= 85 char personalized subheadline referencing their weather or top streaming app).
                 2. `cards` (4 concise, futuristic TV home brief cards tailored to the user's Google account, weather, schedule, and watch habits; titles <= 34 chars, bodies <= 92 chars).
-                3. `movie_picks` (12 diverse, fresh cross-platform movie and TV show recommendations specifically available across the user's INSTALLED streaming platforms above, inspired by their watch history, Continue Watching queue, time of day, and weather). Use Freshness Seed #$varietySeed to pick a DIFFERENT, varied mix every run — blend acclaimed hidden gems, cult favorites, and recent releases instead of repeating the same obvious top 5 titles. Spread recommendations across multiple installed platforms. For each pick, set `action_package` to the EXACT package name from Installed Streaming & Media Platforms above, `media_type` to "MOVIE" or "SERIES", and `match_pct` between 85 and 99.
+                3. `movie_picks` (12 diverse, fresh cross-platform movie and TV show recommendations specifically INCLUDED on the user's INSTALLED subscription streaming platforms above — NEVER recommend YouTube Rent/Buy movies. Base recommendations primarily on their Trakt/TMDB movie & TV watch history, Continue Watching shows/movies, time of day, and weather — do NOT heavily base movie/TV picks on short-form YouTube videos). Use Freshness Seed #$varietySeed to pick a DIFFERENT, varied mix every run — blend acclaimed hidden gems, cult favorites, and recent releases instead of repeating the same obvious top 5 titles. Spread recommendations across multiple installed platforms. For each pick, set `action_package` to the EXACT package name from Installed Subscription Streaming Platforms above, `media_type` to "MOVIE" or "SERIES", and `match_pct` between 85 and 99.
             """.trimIndent()
 
             val schema = JSONObject()
