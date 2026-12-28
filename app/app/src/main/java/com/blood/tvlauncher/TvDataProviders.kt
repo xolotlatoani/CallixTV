@@ -849,6 +849,8 @@ object TvDataProviders {
         val byKey = linkedMapOf<String, WatchNextItem>()
         for (item in items) {
             if (isTrailerTitle(item.title, item.subtitle)) continue
+            // Enforce >= 10% watched for auto-captured titles (manual "+ Play Next" items use id "saved_...")
+            if (!item.id.startsWith("saved_") && item.progressPct < 10L) continue
             val key = normalizeWatchTitle(item.title)
             if (key.isBlank() || watchedNormalized.contains(key)) continue
             val prev = byKey[key]
