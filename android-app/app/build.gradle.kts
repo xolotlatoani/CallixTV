@@ -12,8 +12,8 @@ android {
         applicationId = "com.callixtv.launcher"
         minSdk = 28
         targetSdk = 35
-        versionCode = (project.findProperty("callixVersionCode")?.toString()?.toIntOrNull()) ?: 2
-        versionName = (project.findProperty("callixVersionName")?.toString()) ?: "1.0.1"
+        versionCode = (project.findProperty("callixVersionCode")?.toString()?.toIntOrNull()) ?: 1
+        versionName = (project.findProperty("callixVersionName")?.toString()) ?: "0.1.0"
     }
 
     signingConfigs {
