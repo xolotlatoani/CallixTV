@@ -258,6 +258,8 @@ private fun FuturisticBloodTvApp(
         becauseYouWatchedTitle = ""
         becauseYouWatchedPicks = emptyList()
         youtubeVideos = emptyList()
+        youtubeChannels = emptyList()
+        extraWatchHistory = emptyList()
         configVersion++
     }
 
@@ -566,7 +568,7 @@ private fun FuturisticBloodTvApp(
                 }
             }
             val traktUser = prefs.getTraktUsername(activeProfile.email)
-            val traktCid = prefs.getTraktClientId()
+            val traktCid = prefs.getTraktClientId(activeProfile.email)
             if (traktUser.isNotBlank() && traktCid.isNotBlank()) {
                 YouTubeAndOAuth.fetchTraktRecentHistory(traktUser, traktCid).onSuccess { hist ->
                     collectedExtra.addAll(hist)
@@ -844,6 +846,8 @@ private fun FuturisticBloodTvApp(
                     oauthStatusMsg = oauthStatusMsg,
                     hasYouTubeConnected = youtubeVideos.isNotEmpty(),
                     hasTmdbSession = remember(configVersion) { prefs.getTmdbSessionId().isNotBlank() },
+                    hasTraktLinked = remember(configVersion, activeProfile.email) { prefs.isTraktLinked(activeProfile.email) },
+                    traktUsername = remember(configVersion, activeProfile.email) { prefs.getTraktUsername(activeProfile.email) },
                     onConnectYouTube = {
                         scope.launch {
                             oauthStatusMsg = "Connecting YouTube via TV Google Account..."
@@ -928,6 +932,10 @@ private fun FuturisticBloodTvApp(
                         HudChip(
                             if (youtubeVideos.isNotEmpty()) "✓ YOUTUBE" else "YOUTUBE",
                             if (youtubeVideos.isNotEmpty()) Color(0xFF4ADE80) else Color(0xFFFF0033)
+                        )
+                        HudChip(
+                            if (prefs.isTraktLinked(activeProfile.email)) "✓ TRAKT" else "TRAKT",
+                            if (prefs.isTraktLinked(activeProfile.email)) Color(0xFF4ADE80) else Color(0xFFED1C24)
                         )
                     }
                     Text(
@@ -1334,8 +1342,9 @@ private fun FuturisticBloodTvApp(
                         }
 
                         tag.contains("ACCOUNT") -> {
-                            val hasGeminiLinked = remember(configVersion) { prefs.getGeminiApiKey().isNotBlank() }
+                            val hasGeminiLinked = remember(configVersion, activeProfile.email) { prefs.getGeminiApiKey(activeProfile.email).isNotBlank() }
                             val hasTmdbLinked = remember(configVersion) { prefs.getTmdbSessionId().isNotBlank() }
+                            val hasTraktLinked = remember(configVersion, activeProfile.email) { prefs.isTraktLinked(activeProfile.email) }
                             val totalWatchMins = usageHistory.sumOf { line ->
                                 Regex("\\((\\d+)m").find(line)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
                             }
@@ -1387,6 +1396,7 @@ private fun FuturisticBloodTvApp(
                                         HudChip(if (hasGeminiLinked) "✦ GEMINI" else "LOCAL AI", if (hasGeminiLinked) Color(0xFFC084FC) else TextMuted)
                                         if (hasTmdbLinked) HudChip("✓ TMDB", theme.secondaryGlow)
                                         if (youtubeVideos.isNotEmpty()) HudChip("✓ YT", Color(0xFFFF0033))
+                                        if (hasTraktLinked) HudChip("✓ TRAKT", Color(0xFF4ADE80))
                                     }
 
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -3064,6 +3074,8 @@ private fun SystemTabContent(
     oauthStatusMsg: String?,
     hasYouTubeConnected: Boolean,
     hasTmdbSession: Boolean,
+    hasTraktLinked: Boolean,
+    traktUsername: String,
     onConnectYouTube: () -> Unit,
     onConnectTmdbOAuth: () -> Unit,
     onOpenPhoneSetup: () -> Unit,
@@ -3259,7 +3271,8 @@ private fun SystemTabContent(
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         HudChip("$profilesCount TV Acct", theme.primaryGlow)
                         HudChip("$calendarCount Events", Color(0xFF38BDF8))
-                        HudChip(if (hasApiKey) "Gemini ON" else "Local AI", if (hasApiKey) Color(0xFF4ADE80) else TextMuted)
+                        HudChip(if (hasApiKey) "✓ Gemini" else "Local AI", if (hasApiKey) Color(0xFF4ADE80) else TextMuted)
+                        if (hasTraktLinked) HudChip("✓ Trakt (@$traktUsername)", Color(0xFF4ADE80))
                     }
                     Text(
                         text = "Top 7-Day Apps: ${if (usageHistory.isEmpty()) "None recorded yet" else usageHistory.take(3).joinToString(" • ")}",
