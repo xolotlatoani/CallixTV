@@ -302,6 +302,55 @@ object YouTubeAndOAuth {
     }
 
     /**
+     * Fetches the signed-in user's personal Trakt Watchlist (`/users/me/watchlist`),
+     * which also automatically includes items synced from Reelgood's Trakt Two-Way Sync!
+     */
+    suspend fun fetchTraktAuthenticatedWatchlist(
+        accessToken: String,
+        clientId: String,
+        fallbackPkg: String
+    ): Result<List<MoviePick>> = withContext(Dispatchers.IO) {
+        if (accessToken.isBlank() || clientId.isBlank()) return@withContext Result.success(emptyList())
+        runCatching {
+            val req = Request.Builder()
+                .url("https://api.trakt.tv/users/me/watchlist?limit=20")
+                .header("Content-Type", "application/json")
+                .header("Authorization", "Bearer ${accessToken.trim()}")
+                .header("trakt-api-version", "2")
+                .header("trakt-api-key", clientId.trim())
+                .build()
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use emptyList()
+                val arr = org.json.JSONArray(res.body?.string().orEmpty())
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val item = arr.getJSONObject(i)
+                        val movie = item.optJSONObject("movie")
+                        val show = item.optJSONObject("show")
+                        val obj = movie ?: show ?: continue
+                        val title = obj.optString("title", "").trim()
+                        if (title.isBlank()) continue
+                        val year = obj.optInt("year", 0).let { if (it > 0) it.toString() else "" }
+                        val mediaType = if (movie != null) "MOVIE" else "SERIES"
+                        add(
+                            MoviePick(
+                                title = title,
+                                year = year.ifBlank { if (mediaType == "MOVIE") "Movie" else "TV" },
+                                genre = "Trakt Watchlist",
+                                mediaType = mediaType,
+                                platform = "Watchlist",
+                                matchPct = 98L,
+                                reason = "From your Trakt / Reelgood Watchlist",
+                                actionPackage = fallbackPkg
+                            )
+                        )
+                    }
+                }.distinctBy { "${it.mediaType}:${it.title.lowercase()}" }
+            }
+        }
+    }
+
+    /**
      * Legacy fallback: fetches public recently watched Movies & TV Shows by username + Client ID.
      */
     suspend fun fetchTraktRecentHistory(username: String, clientId: String): Result<List<String>> = withContext(Dispatchers.IO) {

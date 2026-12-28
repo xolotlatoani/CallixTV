@@ -588,9 +588,19 @@ private fun FuturisticBloodTvApp(
             val traktToken = prefs.getTraktAccessToken(activeProfile.email)
             val traktUser = prefs.getTraktUsername(activeProfile.email)
             val traktCid = prefs.getTraktClientId(activeProfile.email)
+            val fbMediaPkg = loadedApps.firstOrNull { it.isMedia && !it.packageName.contains("youtube", true) }?.packageName
+                ?: loadedApps.firstOrNull { it.isMedia }?.packageName.orEmpty()
             if (traktToken.isNotBlank() && traktCid.isNotBlank()) {
                 YouTubeAndOAuth.fetchTraktAuthenticatedHistory(traktToken, traktCid).onSuccess { hist ->
                     collectedExtra.addAll(hist)
+                }
+                YouTubeAndOAuth.fetchTraktAuthenticatedWatchlist(traktToken, traktCid, fbMediaPkg).onSuccess { traktWl ->
+                    if (traktWl.isNotEmpty()) {
+                        collectedExtra.addAll(traktWl.map { it.title })
+                        val enrichedWl = TvDataProviders.enrichMoviePicksWithArtwork(traktWl, prefs.getTmdbApiKey())
+                        geminiMoviePicks = (enrichedWl + geminiMoviePicks).distinctBy { it.title.lowercase(Locale.US) }
+                        recomputeWithBlood(loadedApps, loadedWatchNext, weather, loadedCal, localInsights, geminiMoviePicks)
+                    }
                 }
             } else if (traktUser.isNotBlank() && traktCid.isNotBlank()) {
                 YouTubeAndOAuth.fetchTraktRecentHistory(traktUser, traktCid).onSuccess { hist ->

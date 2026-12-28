@@ -435,7 +435,7 @@ class PhoneSetupServer(
 
                 <div class="card">
                   <h2>Trakt.tv Account (Active Profile) $traktStatus</h2>
-                  <p>1-tap sign in with your existing <b>Trakt.tv</b> account for <b>$prof</b> (OAuth PKCE — zero API keys!). Syncs your watched Netflix, HBO Max, Hulu, Disney+, Prime &amp; Plex history into Gemini.</p>
+                  <p>1-tap sign in with your existing <b>Trakt.tv</b> account for <b>$prof</b> (OAuth PKCE — zero API keys!). Syncs your Trakt watch history &amp; watchlist into Gemini. <i>Tip: Enable Trakt Two-Way Sync in Reelgood Settings to automatically bring your Reelgood watchlist here too.</i></p>
                   <a href="/trakt-start" class="btn" style="background:linear-gradient(135deg,#ed1c24,#ff4b55);color:#fff;">${if (hasTrakt) "↻ Switch / Reconnect Trakt Account" else "▶ Sign In with Trakt.tv (1-Tap)"}</a>
                   ${if (hasTrakt) "<a href='/trakt-logout' class='btn' style='background:#1e293b;color:#cbd5e1;margin-top:8px;'>Sign Out of Trakt</a>" else ""}
                 </div>
