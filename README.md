@@ -182,3 +182,7 @@ gradle assembleDebug --no-daemon
 For signed releases, push a `v*` tag (e.g. `git tag v0.2.0 && git push origin v0.2.0`) — [`.github/workflows/release.yml`](.github/workflows/release.yml) builds, signs using repository secrets, matches `versionName` to the tag, and publishes the release automatically (`v0.*` tags are marked as pre-releases).
 
 > **Security Note:** Never commit API keys, OAuth secrets, or signing keystores to Git.
+
+## License
+
+Licensed under the **[MIT + No Capture License (MITNC-1.1)](LICENSE)** (`LicenseRef-MITNC-1.1`).
