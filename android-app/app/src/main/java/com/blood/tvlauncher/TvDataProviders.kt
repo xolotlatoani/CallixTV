@@ -62,6 +62,15 @@ class LauncherPrefs(context: Context) {
     fun getTmdbSessionId(): String = prefs.getString("tmdb_session_id", "") ?: ""
     fun setTmdbSessionId(sid: String) = prefs.edit().putString("tmdb_session_id", sid.trim()).apply()
 
+    // Optional per-profile Trakt.tv cross-platform watch history sync
+    fun getTraktUsername(email: String = getActiveProfileEmail()): String =
+        prefs.getString(profileKey("trakt_username", email), "").orEmpty()
+    fun setTraktUsername(user: String, email: String = getActiveProfileEmail()) =
+        prefs.edit().putString(profileKey("trakt_username", email), user.trim()).apply()
+
+    fun getTraktClientId(): String = prefs.getString("trakt_client_id", "") ?: ""
+    fun setTraktClientId(id: String) = prefs.edit().putString("trakt_client_id", id.trim()).apply()
+
     fun getCityOverride(): String = prefs.getString("city_override", "") ?: ""
     fun setCityOverride(city: String) = prefs.edit().putString("city_override", city.trim()).apply()
 

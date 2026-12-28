@@ -104,6 +104,60 @@ object YouTubeAndOAuth {
     }
 
     /**
+     * Fetches the user's subscribed YouTube channel names via YouTube Data API v3
+     * to give Gemini rich insight into the user's real interests across topics & creators.
+     */
+    suspend fun fetchYouTubeSubscriptions(accessToken: String): Result<List<String>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val url = "https://www.googleapis.com/youtube/v3/subscriptions?part=snippet&mine=true&maxResults=20"
+            val req = Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer $accessToken")
+                .build()
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use emptyList()
+                val items = JSONObject(res.body?.string().orEmpty()).optJSONArray("items") ?: return@use emptyList()
+                buildList {
+                    for (i in 0 until items.length()) {
+                        val title = items.getJSONObject(i).optJSONObject("snippet")?.optString("title", "")?.trim().orEmpty()
+                        if (title.isNotBlank()) add(title)
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Fetches cross-platform recently watched Movies & TV Shows from a user's Trakt.tv profile
+     * (when they link their Trakt username & Client ID via Phone Setup).
+     */
+    suspend fun fetchTraktRecentHistory(username: String, clientId: String): Result<List<String>> = withContext(Dispatchers.IO) {
+        if (username.isBlank() || clientId.isBlank()) return@withContext Result.success(emptyList())
+        runCatching {
+            val url = "https://api.trakt.tv/users/${Uri.encode(username.trim())}/history?limit=15"
+            val req = Request.Builder()
+                .url(url)
+                .header("Content-Type", "application/json")
+                .header("trakt-api-version", "2")
+                .header("trakt-api-key", clientId.trim())
+                .build()
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use emptyList()
+                val arr = org.json.JSONArray(res.body?.string().orEmpty())
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val item = arr.getJSONObject(i)
+                        val title = item.optJSONObject("movie")?.optString("title")
+                            ?: item.optJSONObject("show")?.optString("title")
+                            ?: ""
+                        if (title.isNotBlank()) add(title)
+                    }
+                }.distinct()
+            }
+        }
+    }
+
+    /**
      * Starts TMDB phone-approval OAuth flow: user opens the returned URL on their phone
      * and taps Approve, then returns to the TV.
      */
