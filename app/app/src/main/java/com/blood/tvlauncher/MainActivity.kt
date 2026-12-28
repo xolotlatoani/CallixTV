@@ -541,10 +541,19 @@ private fun FuturisticBloodTvApp(
             }
         }
 
-        // 3. Silently refresh YouTube OAuth feed + Subscriptions, TMDB Watchlist & Trakt history
+        // 3. Silently refresh Google real first name, YouTube OAuth feed + Subscriptions, TMDB Watchlist & Trakt history
         scope.launch {
             val collectedExtra = mutableListOf<String>()
             if (activeProfile.isGoogleAccount) {
+                // Fetch real Google Account first name (given_name) if not cached yet
+                if (prefs.getCachedGoogleFirstName(activeProfile.email).isBlank()) {
+                    val givenName = YouTubeAndOAuth.fetchGoogleGivenName(context, activeProfile.email, null)
+                    if (!givenName.isNullOrBlank()) {
+                        prefs.setCachedGoogleFirstName(activeProfile.email, givenName)
+                        profiles = TvDataProviders.loadProfiles(context, prefs)
+                        recomputeWithBlood(loadedApps, loadedWatchNext, weather, loadedCal, localInsights, geminiMoviePicks)
+                    }
+                }
                 val (ytTok, _) = YouTubeAndOAuth.getYouTubeOAuthToken(context, activeProfile.email, null)
                 if (!ytTok.isNullOrBlank()) {
                     YouTubeAndOAuth.fetchYouTubePersonalFeed(ytTok).onSuccess { vids ->
@@ -602,6 +611,20 @@ private fun FuturisticBloodTvApp(
                         }
                 }
             }
+        }
+    }
+
+    // Auto-populate Discover's non-AI Movies & TV Shows catalog on entry so all 4 rails are always rich
+    LaunchedEffect(activeTab, activeProfileIdx) {
+        if (activeTab == NavTab.DISCOVER && liveSearchResults.isEmpty() && discoverPrompt.isBlank()) {
+            isSearchingLive = true
+            val nextSeed = discoverPageSeed + 1
+            discoverPageSeed = nextSeed
+            val baseRaw = TvDataProviders.discoverByGenre(discoverMood, nextSeed, rawApps, prefs.getTmdbApiKey())
+            val base = TvDataProviders.enrichMoviePicksWithArtwork(baseRaw, prefs.getTmdbApiKey())
+            val aiPicks = homeState.moviePicks.filter { it.reason.startsWith("✦ AI") }
+            liveSearchResults = (aiPicks + base).distinctBy { "${it.mediaType}:${it.title.lowercase(Locale.US)}" }
+            isSearchingLive = false
         }
     }
 
@@ -2158,7 +2181,7 @@ private fun HubTabContent(
                 items(profiles.indices.toList()) { idx ->
                     val p = profiles[idx]
                     val isSelected = idx == activeProfileIdx
-                    val shortName = p.name.substringAfterLast(' ').ifBlank { p.name }
+                    val shortName = p.name.substringBefore(' ').ifBlank { p.name }
                     var focused by remember { mutableStateOf(false) }
                     val scale by animateFloatAsState(if (focused) 1.06f else 1f, label = "profScale")
                     Row(
@@ -2241,7 +2264,7 @@ private fun HubTabContent(
             }
             val safeIdx = if (featuredPicks.isNotEmpty()) heroPickIdx % featuredPicks.size else 0
             val activePick = featuredPicks.getOrNull(safeIdx)
-            val firstName = profile.name.substringAfterLast(' ').ifBlank { profile.name }
+            val firstName = profile.name.substringBefore(' ').ifBlank { profile.name }
             val welcomeGreetings = listOf(
                 "Welcome back, $firstName",
                 "Glad you're back, $firstName",
@@ -2697,17 +2720,29 @@ private fun DiscoverTabContent(
         personalMoods
     }
 
-    val availablePlatforms = remember(homeState.moviePicks) {
-        listOf("All") + homeState.moviePicks.map { it.platform }.distinct()
-    }
-
     val q = promptDraft.trim()
     val matchingApps = remember(q, allApps) {
         if (q.isBlank()) emptyList()
         else allApps.filter { it.label.contains(q, ignoreCase = true) || it.packageName.contains(q, ignoreCase = true) }
     }
 
-    val sourceCatalog = if (liveSearchResults.isNotEmpty()) liveSearchResults else homeState.moviePicks
+    val sourceCatalog = remember(liveSearchResults, homeState.moviePicks, q, selectedMood) {
+        if (q.isNotBlank() && liveSearchResults.isNotEmpty()) {
+            liveSearchResults
+        } else if (liveSearchResults.isNotEmpty()) {
+            val aiFromHome = if (selectedMood == "All") {
+                homeState.moviePicks.filter { it.reason.startsWith("✦ AI") }
+            } else {
+                emptyList()
+            }
+            (liveSearchResults + aiFromHome).distinctBy { "${it.mediaType}:${it.title.lowercase(Locale.US)}" }
+        } else {
+            homeState.moviePicks
+        }
+    }
+    val availablePlatforms = remember(sourceCatalog) {
+        listOf("All") + sourceCatalog.map { it.platform }.distinct()
+    }
     val filteredCatalog = remember(sourceCatalog, selectedMood, selectedPlatform, q) {
         sourceCatalog.filter { p ->
             val moodOk = liveSearchResults.isNotEmpty() || selectedMood == "All" ||
@@ -2930,7 +2965,7 @@ private fun DiscoverTabContent(
             }
         }
 
-        if (movies.isEmpty() && shows.isEmpty() && matchingApps.isEmpty() && !isSearching) {
+        if (aiMovies.isEmpty() && aiShows.isEmpty() && movies.isEmpty() && shows.isEmpty() && matchingApps.isEmpty() && !isSearching) {
             item {
                 Box(
                     modifier = Modifier

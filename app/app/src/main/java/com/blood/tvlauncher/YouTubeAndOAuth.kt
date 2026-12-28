@@ -38,6 +38,45 @@ object YouTubeAndOAuth {
         .build()
 
     /**
+     * Fetches the user's real first name (`given_name`) from their signed-in Google Account
+     * via Google's OAuth2 UserInfo endpoint (`userinfo.profile` scope).
+     */
+    suspend fun fetchGoogleGivenName(
+        context: Context,
+        email: String,
+        activity: Activity? = null
+    ): String? = withContext(Dispatchers.IO) {
+        if (email.isBlank() || email == "tv.local") return@withContext null
+        runCatching {
+            val am = AccountManager.get(context)
+            val acct = am.getAccountsByType("com.google")
+                .firstOrNull { it.name.equals(email, ignoreCase = true) }
+                ?: return@withContext null
+            val scope = "oauth2:https://www.googleapis.com/auth/userinfo.profile"
+            val future = if (activity != null) {
+                am.getAuthToken(acct, scope, null, activity, null, null)
+            } else {
+                am.getAuthToken(acct, scope, null, false, null, null)
+            }
+            val token = future.result?.getString(AccountManager.KEY_AUTHTOKEN)
+            if (token.isNullOrBlank()) return@withContext null
+
+            val req = Request.Builder()
+                .url("https://www.googleapis.com/oauth2/v3/userinfo")
+                .header("Authorization", "Bearer $token")
+                .build()
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                val obj = JSONObject(res.body?.string().orEmpty())
+                val given = obj.optString("given_name", "").trim()
+                if (given.isNotBlank()) return@use given
+                val full = obj.optString("name", "").trim()
+                full.substringBefore(' ').trim().ifBlank { null }
+            }
+        }.getOrNull()
+    }
+
+    /**
      * Requests a YouTube read-only OAuth token using the user's already-signed-in
      * Android TV Google account via AccountManager (zero keyboard typing on TV).
      */
