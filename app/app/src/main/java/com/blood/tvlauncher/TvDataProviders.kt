@@ -112,9 +112,15 @@ class LauncherPrefs(context: Context) {
         getTraktAccessToken(email).isNotBlank() ||
             (getTraktUsername(email).isNotBlank() && getTraktClientId(email).isNotBlank())
 
-    // Trailer launch cooldown so MediaCaptureService never records preview trailers in Continue Watching
-    fun markTrailerLaunched() = prefs.edit().putLong("last_trailer_launch_ms", System.currentTimeMillis()).apply()
-    fun isWithinTrailerWindow(windowMs: Long = TimeUnit.MINUTES.toMillis(5)): Boolean {
+    // Trailer launch cooldown + title memory so MediaCaptureService never records preview trailers in Continue Watching
+    fun markTrailerLaunched(title: String = "") {
+        prefs.edit()
+            .putLong("last_trailer_launch_ms", System.currentTimeMillis())
+            .putString("last_trailer_title", TvDataProviders.normalizeWatchTitle(title))
+            .apply()
+    }
+    fun getLastTrailerTitle(): String = prefs.getString("last_trailer_title", "").orEmpty()
+    fun isWithinTrailerWindow(windowMs: Long = TimeUnit.MINUTES.toMillis(10)): Boolean {
         val ts = prefs.getLong("last_trailer_launch_ms", 0L)
         return ts > 0L && (System.currentTimeMillis() - ts) in 0L..windowMs
     }
@@ -198,7 +204,7 @@ class LauncherPrefs(context: Context) {
             ?: if (getLinkedGoogleEmail().isBlank() || getLinkedGoogleEmail().equals(email, ignoreCase = true)) {
                 prefs.getString("saved_watch_next", "[]") ?: "[]"
             } else "[]"
-        return runCatching {
+        val parsed = runCatching {
             val arr = org.json.JSONArray(raw)
             buildList {
                 for (i in 0 until arr.length()) {
@@ -218,16 +224,38 @@ class LauncherPrefs(context: Context) {
                 }
             }
         }.getOrDefault(emptyList())
+        val watched = getWatchedTitles(email).map { TvDataProviders.normalizeWatchTitle(it) }.toSet()
+        return TvDataProviders.deduplicateWatchNext(parsed, watched)
     }
 
     fun addSavedWatchNext(item: WatchNextItem, email: String = getActiveProfileEmail()) {
-        val current = getSavedWatchNext(email).filterNot { it.title.equals(item.title, ignoreCase = true) }.toMutableList()
-        current.add(0, item)
+        if (TvDataProviders.isTrailerTitle(item.title, item.subtitle)) return
+        val newKey = TvDataProviders.normalizeWatchTitle(item.title)
+        if (newKey.isBlank()) return
+        val existingList = getSavedWatchNext(email)
+        val existingMatch = existingList.firstOrNull { TvDataProviders.normalizeWatchTitle(it.title) == newKey }
+        val mergedItem = if (existingMatch != null) {
+            item.copy(
+                posterUri = item.posterUri.ifBlank { existingMatch.posterUri },
+                intentUri = item.intentUri.ifBlank { existingMatch.intentUri },
+                appPackage = item.appPackage.ifBlank { existingMatch.appPackage }
+            )
+        } else {
+            item
+        }
+        val current = existingList
+            .filterNot { TvDataProviders.normalizeWatchTitle(it.title) == newKey }
+            .toMutableList()
+        current.add(0, mergedItem)
         saveWatchNextList(current.take(12), email)
     }
 
     fun removeSavedWatchNext(title: String, email: String = getActiveProfileEmail()) {
-        val next = getSavedWatchNext(email).filterNot { it.title.equals(title, ignoreCase = true) }
+        val targetKey = TvDataProviders.normalizeWatchTitle(title)
+        val next = getSavedWatchNext(email).filterNot {
+            it.title.equals(title, ignoreCase = true) ||
+                (targetKey.isNotBlank() && TvDataProviders.normalizeWatchTitle(it.title) == targetKey)
+        }
         saveWatchNextList(next, email)
     }
 
@@ -779,9 +807,71 @@ object TvDataProviders {
      * Always launches trailers in the main YouTube TV app (never YouTube Kids) and passes
      * the main profile's Google account hint so trailers don't get trapped in a kid profile.
      */
+    private val trailerKeywords = listOf(
+        "trailer", "teaser", "sneak peek", "movie clip", "official clip",
+        "first look", "official look", "final look", "tv spot", "promo",
+        "preview", "featurette", "behind the scenes", "red band", "opening scene"
+    )
+
+    fun isTrailerTitle(title: String, subtitle: String = ""): Boolean {
+        val combined = "$title $subtitle".lowercase(Locale.US)
+        return trailerKeywords.any { combined.contains(it) }
+    }
+
+    /**
+     * Normalizes a movie/show title so variations of the same unfinished title
+     * (e.g. "The Bear", "The Bear - S1E2", "The Bear (2022)", "The Bear | Hulu")
+     * collapse to a single canonical key and never duplicate in Continue Watching.
+     */
+    fun normalizeWatchTitle(raw: String): String {
+        var s = raw.trim().lowercase(Locale.US)
+        if (s.isBlank()) return ""
+        // Strip trailing pipe / em-dash metadata (e.g. "Title | Official ..." or "Title — Season 1")
+        s = s.substringBefore(" | ").substringBefore(" — ")
+        // Strip season/episode suffixes (S01E02, S1 E2, Season 1, Episode 4, Ep. 4)
+        s = s.replace(Regex("[-:•\\s]+s\\d{1,2}\\s*e\\d{1,3}.*$"), "")
+        s = s.replace(Regex("[-:•\\s]+(season|episode|ep\\.?|series)\\s*\\d+.*$"), "")
+        // Strip parenthetical/bracketed year or quality tags: (2024), [4K], (UHD), (HD)
+        s = s.replace(Regex("\\s*[\\(\\[]\\s*(19\\d{2}|20\\d{2}|4k|uhd|hd|hdr|official|sub|dub)[^\\)\\]]*[\\)\\]]"), "")
+        // Collapse punctuation & whitespace
+        s = s.replace(Regex("[^a-z0-9]+"), " ").trim()
+        return s
+    }
+
+    /**
+     * Removes trailers, already-watched titles, and duplicate entries for the same unfinished title,
+     * preserving the most recently engaged entry (while keeping the best available artwork/intent).
+     */
+    fun deduplicateWatchNext(
+        items: List<WatchNextItem>,
+        watchedNormalized: Set<String> = emptySet()
+    ): List<WatchNextItem> {
+        val byKey = linkedMapOf<String, WatchNextItem>()
+        for (item in items) {
+            if (isTrailerTitle(item.title, item.subtitle)) continue
+            val key = normalizeWatchTitle(item.title)
+            if (key.isBlank() || watchedNormalized.contains(key)) continue
+            val prev = byKey[key]
+            if (prev == null) {
+                byKey[key] = item
+            } else {
+                // Keep the newer / higher-progress entry, preserving poster & intentUri if either has one
+                val winner = if (item.lastEngagedMs >= prev.lastEngagedMs) item else prev
+                val fallback = if (winner === item) prev else item
+                byKey[key] = winner.copy(
+                    posterUri = winner.posterUri.ifBlank { fallback.posterUri },
+                    intentUri = winner.intentUri.ifBlank { fallback.intentUri },
+                    appPackage = winner.appPackage.ifBlank { fallback.appPackage },
+                    progressPct = maxOf(winner.progressPct, fallback.progressPct)
+                )
+            }
+        }
+        return byKey.values.sortedByDescending { it.lastEngagedMs }
+    }
+
     fun launchTrailer(context: Context, trailerUrl: String, title: String, mainAccountEmail: String = "") {
         if (trailerUrl.isBlank()) return
-        LauncherPrefs(context).markTrailerLaunched()
+        LauncherPrefs(context).markTrailerLaunched(title)
         val mainYtPkg = "com.google.android.youtube.tv"
         val isAdultEmail = mainAccountEmail.isNotBlank() && mainAccountEmail != "tv.local"
 

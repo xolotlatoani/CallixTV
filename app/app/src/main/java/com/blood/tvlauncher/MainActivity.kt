@@ -29,6 +29,8 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -184,6 +186,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FuturisticBloodTvApp(
     prefs: LauncherPrefs,
@@ -511,7 +514,8 @@ private fun FuturisticBloodTvApp(
         // Continue Watching shows ACTUAL movie/show/video titles only (captured via MediaSession, WatchNext, or launched picks)
         val sysWatchNext = withContext(Dispatchers.IO) { TvDataProviders.loadWatchNext(context) }
         val savedWatchNext = prefs.getSavedWatchNext()
-        val loadedWatchNext = (sysWatchNext + savedWatchNext).distinctBy { it.title.lowercase(Locale.US) }
+        val watchedNorm = prefs.getWatchedTitles(activeProfile.email).map { TvDataProviders.normalizeWatchTitle(it) }.toSet()
+        val loadedWatchNext = TvDataProviders.deduplicateWatchNext(sysWatchNext + savedWatchNext, watchedNorm)
         val loadedCal = withContext(Dispatchers.IO) { TvDataProviders.loadTodayCalendarEvents(context, activeProfile.email) }
         val loadedUsage = withContext(Dispatchers.IO) { TvDataProviders.loadRecentPlatformUsage(context, loadedApps) }
         val loadedTel = withContext(Dispatchers.IO) { TvDataProviders.loadTelemetry(context, loadedUsage) }
@@ -1007,7 +1011,10 @@ private fun FuturisticBloodTvApp(
             ) {
                 QrCodeBox(content = url, sizeDp = 172)
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         HudChip(
                             if (prefs.getGeminiApiKey().isNotBlank()) "✓ GEMINI" else "GEMINI",
                             if (prefs.getGeminiApiKey().isNotBlank()) Color(0xFF4ADE80) else Color(0xFFC084FC)
@@ -1478,7 +1485,11 @@ private fun FuturisticBloodTvApp(
                                         }
                                     }
 
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    FlowRow(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
                                         HudChip(if (activeProfile.isGoogleAccount) "GOOGLE" else "LOCAL", if (activeProfile.isGoogleAccount) Color(0xFF4ADE80) else modalAccent)
                                         HudChip(if (hasGeminiLinked) "✦ GEMINI" else "LOCAL AI", if (hasGeminiLinked) Color(0xFFC084FC) else TextMuted)
                                         if (hasTmdbLinked) HudChip("✓ TMDB", theme.secondaryGlow)
@@ -1884,7 +1895,7 @@ private fun FuturisticBloodTvApp(
                                     lastEngagedMs = System.currentTimeMillis()
                                 )
                                 prefs.addSavedWatchNext(watchedItem)
-                                val updatedWn = listOf(watchedItem) + rawWatchNext.filterNot { it.title.equals(pick.title, ignoreCase = true) }
+                                val updatedWn = TvDataProviders.deduplicateWatchNext(listOf(watchedItem) + rawWatchNext)
                                 rawWatchNext = updatedWn
                                 recomputeWithBlood(watchNext = updatedWn)
                                 selectedPick = null
@@ -1924,7 +1935,9 @@ private fun FuturisticBloodTvApp(
                                 } else {
                                     prefs.markTitleWatched(pick.title, activeProfile.email)
                                     isWatched = true
-                                    rawWatchNext = rawWatchNext.filterNot { it.title.equals(pick.title, ignoreCase = true) }
+                                    rawWatchNext = rawWatchNext.filterNot {
+                                        TvDataProviders.normalizeWatchTitle(it.title) == TvDataProviders.normalizeWatchTitle(pick.title)
+                                    }
                                     recomputeWithBlood(watchNext = rawWatchNext)
                                 }
                             }
@@ -1945,7 +1958,7 @@ private fun FuturisticBloodTvApp(
                                     lastEngagedMs = System.currentTimeMillis()
                                 )
                                 prefs.addSavedWatchNext(newItem)
-                                val updatedWn = (rawWatchNext.filterNot { it.title.equals(pick.title, ignoreCase = true) } + newItem)
+                                val updatedWn = TvDataProviders.deduplicateWatchNext(listOf(newItem) + rawWatchNext)
                                 rawWatchNext = updatedWn
                                 recomputeWithBlood(watchNext = updatedWn)
                                 selectedPick = null
@@ -3155,6 +3168,7 @@ private data class DataSourceDetail(
     val controls: String
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SystemTabContent(
     theme: LauncherTheme,
@@ -3298,7 +3312,11 @@ private fun SystemTabContent(
                 if (!oauthStatusMsg.isNullOrBlank()) {
                     Text(oauthStatusMsg, color = theme.secondaryGlow, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     CyberPill("Setup From Phone (QR)", true, theme.primaryGlow, onOpenPhoneSetup)
                     CyberPill("Link TV Google Account", false, theme.secondaryGlow, onLinkGoogleAccount)
                     CyberPill(
@@ -3374,7 +3392,11 @@ private fun SystemTabContent(
                             Text(profile.email, color = TextMuted, fontSize = 12.sp)
                         }
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         HudChip("$profilesCount TV Acct", theme.primaryGlow)
                         HudChip("$calendarCount Events", Color(0xFF38BDF8))
                         HudChip(if (hasApiKey) "✓ Gemini" else "Local AI", if (hasApiKey) Color(0xFF4ADE80) else TextMuted)
@@ -3742,7 +3764,15 @@ private fun HudChip(text: String, accent: Color) {
             .border(1.dp, accent.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
             .padding(horizontal = 11.dp, vertical = 5.dp)
     ) {
-        Text(text, fontSize = 11.sp, color = TextBright, fontWeight = FontWeight.SemiBold)
+        Text(
+            text = text,
+            fontSize = 11.sp,
+            color = TextBright,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

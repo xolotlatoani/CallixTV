@@ -102,21 +102,19 @@ class MediaCaptureService : NotificationListenerService() {
         if (pkg == packageName) return
 
         val durationMs = meta.getLong(MediaMetadata.METADATA_KEY_DURATION).coerceAtLeast(0L)
-        val titleLower = title.lowercase(Locale.US)
-        val isTrailerTitle = titleLower.contains("trailer") ||
-            titleLower.contains("official teaser") ||
-            titleLower.contains("teaser") ||
-            titleLower.contains("sneak peek") ||
-            titleLower.contains("movie clip") ||
-            titleLower.contains("official clip")
-        if (isTrailerTitle) return
-        if (prefs.isWithinTrailerWindow() && (pkg.contains("youtube", ignoreCase = true) || durationMs in 1L..270_000L)) {
-            return
-        }
-
         val subtitleRaw = meta.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)?.trim().orEmpty()
             .ifBlank { meta.getString(MediaMetadata.METADATA_KEY_ARTIST)?.trim().orEmpty() }
             .ifBlank { meta.getString(MediaMetadata.METADATA_KEY_ALBUM)?.trim().orEmpty() }
+
+        // Never track trailers, teasers, clips, or anything played right after clicking "Trailer"
+        if (TvDataProviders.isTrailerTitle(title, subtitleRaw)) return
+        val normTitle = TvDataProviders.normalizeWatchTitle(title)
+        val lastTrailer = prefs.getLastTrailerTitle()
+        val matchesLaunchedTrailer = lastTrailer.isNotBlank() &&
+            (normTitle == lastTrailer || normTitle.contains(lastTrailer) || lastTrailer.contains(normTitle))
+        if (prefs.isWithinTrailerWindow() && (pkg.contains("youtube", ignoreCase = true) || durationMs in 1L..300_000L || matchesLaunchedTrailer)) {
+            return
+        }
 
         val posMs = ctrl.playbackState?.position?.coerceAtLeast(0L) ?: 0L
         val pct = if (durationMs > 0L) ((posMs * 100L) / durationMs).coerceIn(1L, 100L) else 15L
