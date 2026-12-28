@@ -1350,149 +1350,116 @@ private fun FuturisticBloodTvApp(
                                 .take(3)
                                 .map { it.key }
 
-                            // 1. Profile Identity Header
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(modalAccent.copy(alpha = 0.12f))
-                                    .border(1.dp, modalAccent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
-                                    .padding(14.dp),
-                                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(50.dp)
-                                        .clip(CircleShape)
-                                        .background(modalAccent.copy(alpha = 0.25f))
-                                        .border(2.dp, modalAccent, CircleShape),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(activeProfile.name.take(1).uppercase(), fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = TextBright)
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(activeProfile.name, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextBright)
-                                    Text(activeProfile.email, fontSize = 12.sp, color = TextMuted)
-                                }
-                                HudChip(if (activeProfile.isGoogleAccount) "GOOGLE" else "LOCAL", if (activeProfile.isGoogleAccount) Color(0xFF4ADE80) else modalAccent)
-                            }
+                            // 2-Column Side-by-Side Layout so EVERYTHING fits cleanly with ZERO top/bottom cut-off!
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                // Left Column: Identity + Connected Badges + 2x2 KPI Grid
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(modalAccent.copy(alpha = 0.12f))
+                                            .border(1.dp, modalAccent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                                            .padding(12.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .clip(CircleShape)
+                                                .background(modalAccent.copy(alpha = 0.25f))
+                                                .border(2.dp, modalAccent, CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(activeProfile.name.take(1).uppercase(), fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = TextBright)
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(activeProfile.name, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TextBright, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(activeProfile.email, fontSize = 11.sp, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
 
-                            // 2. Connected Services Status Row
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                HudChip(if (hasGeminiLinked) "✦ GEMINI AI" else "LOCAL AI", if (hasGeminiLinked) Color(0xFFC084FC) else TextMuted)
-                                if (hasTmdbLinked) HudChip("✓ TMDB", theme.secondaryGlow)
-                                if (youtubeVideos.isNotEmpty()) HudChip("✓ YOUTUBE", Color(0xFFFF0033))
-                                if (weather.city.isNotBlank()) HudChip(weather.city, Color(0xFFFFB86C))
-                            }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        HudChip(if (activeProfile.isGoogleAccount) "GOOGLE" else "LOCAL", if (activeProfile.isGoogleAccount) Color(0xFF4ADE80) else modalAccent)
+                                        HudChip(if (hasGeminiLinked) "✦ GEMINI" else "LOCAL AI", if (hasGeminiLinked) Color(0xFFC084FC) else TextMuted)
+                                        if (hasTmdbLinked) HudChip("✓ TMDB", theme.secondaryGlow)
+                                        if (youtubeVideos.isNotEmpty()) HudChip("✓ YT", Color(0xFFFF0033))
+                                    }
 
-                            // 3. 4-Column KPI Metrics Strip
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(GlassCard)
-                                        .padding(10.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Text("${homeState.totalApps}", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = theme.primaryGlow)
-                                    Text("Apps", fontSize = 10.sp, color = TextMuted)
-                                }
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(GlassCard)
-                                        .padding(10.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Text(watchLbl, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF4ADE80))
-                                    Text("7d Watch", fontSize = 10.sp, color = TextMuted)
-                                }
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(GlassCard)
-                                        .padding(10.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Text("${homeState.playNext.size}", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = theme.secondaryGlow)
-                                    Text("Resume", fontSize = 10.sp, color = TextMuted)
-                                }
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(GlassCard)
-                                        .padding(10.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Text("${calendarEvents.size}", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF38BDF8))
-                                    Text("Events", fontSize = 10.sp, color = TextMuted)
-                                }
-                            }
-
-                            // 4. Gemini AI Viewer Intelligence Panel (D-pad focusable so long profiles scroll smoothly!)
-                            if (hasGeminiLinked) {
-                                var personaFocused by remember { mutableStateOf(false) }
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(Color(0xFFC084FC).copy(alpha = if (personaFocused) 0.18f else 0.12f))
-                                        .border(if (personaFocused) 2.dp else 1.dp, if (personaFocused) Color.White else Color(0xFFC084FC).copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-                                        .onFocusChanged { personaFocused = it.isFocused }
-                                        .focusable()
-                                        .padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            text = if (geminiPersona.archetype.isNotBlank()) "✦ ${geminiPersona.archetype.uppercase()}" else "✦ GEMINI VIEWER PROFILE",
-                                            color = Color(0xFFC084FC),
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            letterSpacing = 1.sp
-                                        )
-                                        Text("${aiPicksList.size} AI picks active", color = TextMuted, fontSize = 10.sp)
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Column(
+                                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(GlassCard).padding(9.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Text("${homeState.totalApps}", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = theme.primaryGlow)
+                                            Text("Apps", fontSize = 10.sp, color = TextMuted)
+                                        }
+                                        Column(
+                                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(GlassCard).padding(9.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Text(watchLbl, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF4ADE80))
+                                            Text("7d Watch", fontSize = 10.sp, color = TextMuted)
+                                        }
                                     }
-                                    if (geminiPersona.summary.isNotBlank()) {
-                                        Text(geminiPersona.summary, color = TextBright, fontSize = 12.sp, lineHeight = 16.sp)
-                                    }
-                                    if (geminiPersona.tonightPlan.isNotBlank()) {
-                                        Text("Tonight: ${geminiPersona.tonightPlan}", color = Color(0xFFE2E8F0), fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                                    }
-                                    if (topGenres.isNotEmpty()) {
-                                        Text("Taste Affinity: ${topGenres.joinToString(" • ")}", color = theme.primaryGlow, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                                    }
-                                    if (usageHistory.isNotEmpty()) {
-                                        Text("Top TV Apps (7d): ${usageHistory.take(3).joinToString(" • ")}", color = Color(0xFFCBD5E1), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                    if (calendarEvents.isNotEmpty()) {
-                                        Text("Next on Calendar: ${calendarEvents.first().title} (${calendarEvents.first().timeLabel})", color = Color(0xFF38BDF8), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                    if (geminiPersona.summary.isBlank()) {
-                                        aiInsightCards.firstOrNull()?.let { aiCard ->
-                                            Text("${aiCard.title}: ${aiCard.body}", color = Color(0xFFE2E8F0), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Column(
+                                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(GlassCard).padding(9.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Text("${homeState.playNext.size}", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = theme.secondaryGlow)
+                                            Text("Resume", fontSize = 10.sp, color = TextMuted)
+                                        }
+                                        Column(
+                                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(GlassCard).padding(9.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Text("${calendarEvents.size}", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF38BDF8))
+                                            Text("Events 36h", fontSize = 10.sp, color = TextMuted)
                                         }
                                     }
                                 }
-                            } else if (telemetry.topPlatformThisWeek.isNotBlank()) {
+
+                                // Right Column: Gemini Viewer Profile (or Local Viewing Summary for non-Gemini users)
                                 Column(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(GlassCard)
-                                        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
-                                        .padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        .weight(1.15f)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(if (hasGeminiLinked) Color(0xFFC084FC).copy(alpha = 0.12f) else GlassCard)
+                                        .border(1.dp, if (hasGeminiLinked) Color(0xFFC084FC).copy(alpha = 0.35f) else Color.White.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Text("VIEWING SUMMARY", color = theme.secondaryGlow, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                                    Text("Top Platform: ${telemetry.topPlatformThisWeek}", color = TextBright, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        text = when {
+                                            hasGeminiLinked && geminiPersona.archetype.isNotBlank() -> "✦ ${geminiPersona.archetype.uppercase()}"
+                                            hasGeminiLinked -> "✦ GEMINI VIEWER PROFILE"
+                                            else -> "VIEWING SUMMARY"
+                                        },
+                                        color = if (hasGeminiLinked) Color(0xFFC084FC) else theme.secondaryGlow,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        letterSpacing = 1.sp
+                                    )
+                                    if (hasGeminiLinked && geminiPersona.summary.isNotBlank()) {
+                                        Text(geminiPersona.summary, color = TextBright, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                                    } else if (hasGeminiLinked && aiInsightCards.isNotEmpty()) {
+                                        Text("${aiInsightCards.first().title}: ${aiInsightCards.first().body}", color = TextBright, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                    } else if (!hasGeminiLinked) {
+                                        Text("Personalized locally with Blood wasm32 using your 7-day TV habits. Connect optional Gemini AI via Phone QR for deeper viewer insights.", color = Color(0xFFCBD5E1), fontSize = 12.sp, lineHeight = 16.sp)
+                                    }
+                                    if (hasGeminiLinked && geminiPersona.tonightPlan.isNotBlank()) {
+                                        Text("Tonight: ${geminiPersona.tonightPlan}", color = Color(0xFFE2E8F0), fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    }
                                     if (topGenres.isNotEmpty()) {
-                                        Text("Matched Genres: ${topGenres.joinToString(" • ")}", color = TextMuted, fontSize = 11.sp)
+                                        Text("Top Genres: ${topGenres.joinToString(" • ")}", color = theme.primaryGlow, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    if (usageHistory.isNotEmpty()) {
+                                        Text("Top Apps: ${usageHistory.take(3).joinToString(" • ")}", color = Color(0xFFCBD5E1), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    if (weather.city.isNotBlank()) {
+                                        Text("TV Area: ${weather.city} (${weather.tempF}°F)", color = Color(0xFFFFB86C), fontSize = 11.sp, maxLines = 1)
                                     }
                                 }
                             }
@@ -2179,11 +2146,13 @@ private fun HubTabContent(
             }
         }
 
-        // 1. Welcome Back Hero Banner — Auto-Rotates 3 Picks; DPAD Left/Right switches when focused
+        // 1. Welcome Back Hero Banner — Fresh Shuffled 3 Rotating Picks + Explicit AI "Why"
         item {
-            val featuredPicks = remember(homeState.moviePicks) {
+            val heroSessionSeed = remember(profile.email) { System.currentTimeMillis() }
+            val featuredPicks = remember(homeState.moviePicks, heroSessionSeed) {
                 val withArt = homeState.moviePicks.filter { it.posterUrl.isNotBlank() }
-                (if (withArt.size >= 3) withArt else homeState.moviePicks).take(3)
+                val pool = if (withArt.size >= 3) withArt else homeState.moviePicks
+                pool.shuffled(java.util.Random(heroSessionSeed)).take(3)
             }
             var heroPickIdx by remember { mutableIntStateOf(0) }
             var heroFocused by remember { mutableStateOf(false) }
@@ -2331,7 +2300,7 @@ private fun HubTabContent(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         val subtitleLine = if (activePick != null) {
-                            "${activePick.platform}  •  ${activePick.matchPct}% Match  •  ${activePick.year} ${activePick.genre}  —  ${activePick.reason}"
+                            "${activePick.platform}  •  ${activePick.matchPct}% Match  •  ${activePick.year} ${activePick.genre}"
                         } else {
                             homeState.hero.description
                         }
@@ -2342,7 +2311,12 @@ private fun HubTabContent(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (activeAiBrief != null) {
+                        val whyLine = when {
+                            activePick != null && activePick.reason.isNotBlank() -> activePick.reason
+                            activeAiBrief != null -> "${activeAiBrief.title}: ${activeAiBrief.body}"
+                            else -> ""
+                        }
+                        if (whyLine.isNotBlank()) {
                             Spacer(modifier = Modifier.height(6.dp))
                             Row(
                                 modifier = Modifier
@@ -2353,9 +2327,9 @@ private fun HubTabContent(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Text("✦ AI", color = Color(0xFFC084FC), fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                                Text("✦ WHY", color = Color(0xFFC084FC), fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
                                 Text(
-                                    text = "${activeAiBrief.title}: ${activeAiBrief.body}",
+                                    text = whyLine.removePrefix("✦ AI • ").trim(),
                                     color = TextBright,
                                     fontSize = 11.sp,
                                     maxLines = 1,
@@ -2628,7 +2602,28 @@ private fun DiscoverTabContent(
     onLaunchPick: (MoviePick) -> Unit,
     onLaunchApp: (InstalledApp) -> Unit
 ) {
-    val moods = listOf("All", "Sci-Fi", "Thriller", "Anime", "Action", "Comedy", "Drama", "Family")
+    // Dynamic watch-based mood pills + expandable "+ More" hardcoded genre catalog
+    var showMoreGenres by remember { mutableStateOf(false) }
+    val hardcodedExtraGenres = listOf("Sci-Fi", "Thriller", "Anime", "Action", "Comedy", "Drama", "Horror", "Documentary", "Mystery", "Fantasy", "Crime", "Family", "Adventure")
+    val personalMoods = remember(homeState.moviePicks) {
+        val fromWatched = homeState.moviePicks
+            .map { it.genre.substringBefore(" /").substringBefore(",").trim() }
+            .filter { it.length in 3..15 && !it.equals("Movie", true) && !it.equals("Series", true) && !it.equals("TV Series", true) }
+            .groupingBy { it }
+            .eachCount()
+            .entries
+            .sortedByDescending { it.value }
+            .map { it.key }
+            .take(5)
+        val defaults = listOf("Sci-Fi", "Thriller", "Action", "Comedy", "Drama")
+        (listOf("All") + (fromWatched + defaults).distinct().take(5))
+    }
+    val visibleMoods = if (showMoreGenres) {
+        (personalMoods + hardcodedExtraGenres).distinct()
+    } else {
+        personalMoods
+    }
+
     val availablePlatforms = remember(homeState.moviePicks) {
         listOf("All") + homeState.moviePicks.map { it.platform }.distinct()
     }
@@ -2656,18 +2651,11 @@ private fun DiscoverTabContent(
     }
 
     val aiTagged = filteredCatalog.filter { it.reason.startsWith("✦ AI") }
-    val aiRecommendations = remember(filteredCatalog, aiTagged, selectedMood) {
-        if (aiTagged.isNotEmpty()) {
-            aiTagged.shuffled()
-        } else {
-            filteredCatalog.shuffled().take(10)
-        }
-    }
+    val aiMovies = remember(aiTagged) { aiTagged.filter { it.mediaType.equals("MOVIE", ignoreCase = true) }.shuffled() }
+    val aiShows = remember(aiTagged) { aiTagged.filter { !it.mediaType.equals("MOVIE", ignoreCase = true) }.shuffled() }
     val aiTitles = remember(aiTagged) { aiTagged.map { it.title.lowercase(Locale.US) }.toSet() }
     val movies = filteredCatalog.filter { it.mediaType.equals("MOVIE", ignoreCase = true) && !aiTitles.contains(it.title.lowercase(Locale.US)) }
-        .ifEmpty { filteredCatalog.filter { it.mediaType.equals("MOVIE", ignoreCase = true) } }
     val shows = filteredCatalog.filter { !it.mediaType.equals("MOVIE", ignoreCase = true) && !aiTitles.contains(it.title.lowercase(Locale.US)) }
-        .ifEmpty { filteredCatalog.filter { !it.mediaType.equals("MOVIE", ignoreCase = true) } }
     var showSearchDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
@@ -2687,14 +2675,22 @@ private fun DiscoverTabContent(
                     .padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Row 1: Interactive Mood / Genre Filter Chips (lands here first on DPAD_DOWN)
+                // Row 1: Dynamic Personal Mood Chips + "+ More" Hardcoded Genres (lands here first on DPAD_DOWN)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(moods) { mood ->
+                    items(visibleMoods) { mood ->
                         CyberPill(
                             label = mood,
                             active = selectedMood == mood,
                             accent = theme.primaryGlow,
                             onClick = { onMoodSelect(mood) }
+                        )
+                    }
+                    item {
+                        CyberPill(
+                            label = if (showMoreGenres) "− Less" else "+ More Genres",
+                            active = showMoreGenres,
+                            accent = Color(0xFFC084FC),
+                            onClick = { showMoreGenres = !showMoreGenres }
                         )
                     }
                 }
@@ -2773,17 +2769,13 @@ private fun DiscoverTabContent(
             }
         }
 
-        // 1. AI Recommendations Rail FIRST (Gemini AI when configured, smart ranked fallback otherwise)
-        if (aiRecommendations.isNotEmpty()) {
+        // 1. AI Recommended Movies (shown when Gemini is active; cleanly skipped for non-Gemini users)
+        if (aiMovies.isNotEmpty()) {
             item {
                 Box(modifier = Modifier.padding(horizontal = 44.dp)) {
                     SectionTitle(
-                        title = "✦ AI Recommendations",
-                        subtitle = if (aiTagged.isNotEmpty()) {
-                            "${aiTagged.size} Gemini AI picks tailored to your watch habits & $selectedMood mood"
-                        } else {
-                            "${aiRecommendations.size} top-matched smart picks • Connect Gemini via Phone QR for live AI curation"
-                        },
+                        title = "✦ AI Recommended Movies",
+                        subtitle = "${aiMovies.size} Gemini AI movies tailored to your watch habits & $selectedMood mood",
                         accent = Color(0xFFC084FC)
                     )
                 }
@@ -2792,14 +2784,36 @@ private fun DiscoverTabContent(
                     contentPadding = PaddingValues(horizontal = 44.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    items(aiRecommendations) { pick ->
+                    items(aiMovies) { pick ->
                         MoviePickCard(pick = pick, theme = theme, onClick = { onLaunchPick(pick) })
                     }
                 }
             }
         }
 
-        // 2. Movies Rail
+        // 2. AI Recommended TV Shows (shown when Gemini is active)
+        if (aiShows.isNotEmpty()) {
+            item {
+                Box(modifier = Modifier.padding(horizontal = 44.dp)) {
+                    SectionTitle(
+                        title = "✦ AI Recommended TV Shows",
+                        subtitle = "${aiShows.size} Gemini AI series & anime tailored to your watch habits & $selectedMood mood",
+                        accent = Color(0xFFC084FC)
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 44.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    items(aiShows) { pick ->
+                        MoviePickCard(pick = pick, theme = theme, onClick = { onLaunchPick(pick) })
+                    }
+                }
+            }
+        }
+
+        // 3. Movies For You (Catalog / Non-AI — works seamlessly even without Gemini!)
         if (movies.isNotEmpty()) {
             item {
                 Box(modifier = Modifier.padding(horizontal = 44.dp)) {
@@ -3440,7 +3454,7 @@ private fun CallixModal(
     ) {
         Box(
             modifier = Modifier
-                .width(700.dp)
+                .width(740.dp)
                 .clip(RoundedCornerShape(24.dp))
                 .background(
                     Brush.verticalGradient(
@@ -3500,7 +3514,7 @@ private fun CallixModal(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 360.dp)
+                        .heightIn(max = 430.dp)
                         .verticalScroll(rememberScrollState())
                 ) {
                     content()
