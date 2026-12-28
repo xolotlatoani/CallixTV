@@ -366,9 +366,9 @@ object YouTubeAndOAuth {
     }.getOrDefault(false)
 
     /**
-     * Fetches the signed-in user's watched Movies & TV Shows from Trakt.tv (`/users/me/history?limit=40`)
-     * as structured [MoviePick] items for both excluding already-watched titles from recommendations
-     * and powering the "Watch Again" rail.
+     * Fetches 100% of the signed-in user's watched Movies (`/users/me/watched/movies`)
+     * and TV Shows (`/users/me/watched/shows?extended=noseasons`), sorted most-recently-watched first.
+     * Excludes every watched title from recommendations and feeds the newest favorites into "Watch Again" & Gemini.
      */
     suspend fun fetchTraktWatchedPicks(
         accessToken: String,
@@ -377,41 +377,48 @@ object YouTubeAndOAuth {
     ): Result<List<MoviePick>> = withContext(Dispatchers.IO) {
         if (accessToken.isBlank() || clientId.isBlank()) return@withContext Result.success(emptyList())
         runCatching {
-            val req = Request.Builder()
-                .url("https://api.trakt.tv/users/me/history?limit=40")
-                .header("Content-Type", "application/json")
-                .header("Authorization", "Bearer ${accessToken.trim()}")
-                .header("trakt-api-version", "2")
-                .header("trakt-api-key", clientId.trim())
-                .build()
-            http.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) return@use emptyList()
-                val arr = org.json.JSONArray(res.body?.string().orEmpty())
-                buildList {
-                    for (i in 0 until arr.length()) {
-                        val item = arr.getJSONObject(i)
-                        val movie = item.optJSONObject("movie")
-                        val show = item.optJSONObject("show")
-                        val obj = movie ?: show ?: continue
-                        val title = obj.optString("title", "").trim()
-                        if (title.isBlank()) continue
-                        val year = obj.optInt("year", 0).let { if (it > 0) it.toString() else "" }
-                        val mediaType = if (movie != null) "MOVIE" else "SERIES"
-                        add(
-                            MoviePick(
-                                title = title,
-                                year = year.ifBlank { if (mediaType == "MOVIE") "Movie" else "TV" },
-                                genre = "Watched on Trakt",
-                                mediaType = mediaType,
-                                platform = "Watch Again",
-                                matchPct = 96L,
-                                reason = "Watched before • Rewatch anytime (Trakt.tv)",
-                                actionPackage = fallbackPkg
+            fun fetchEndpoint(url: String, itemKey: String, mediaType: String): List<Pair<String, MoviePick>> {
+                val req = Request.Builder()
+                    .url(url)
+                    .header("Content-Type", "application/json")
+                    .header("Authorization", "Bearer ${accessToken.trim()}")
+                    .header("trakt-api-version", "2")
+                    .header("trakt-api-key", clientId.trim())
+                    .build()
+                return http.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) return@use emptyList()
+                    val arr = org.json.JSONArray(res.body?.string().orEmpty())
+                    buildList {
+                        for (i in 0 until arr.length()) {
+                            val item = arr.getJSONObject(i)
+                            val obj = item.optJSONObject(itemKey) ?: continue
+                            val title = obj.optString("title", "").trim()
+                            if (title.isBlank()) continue
+                            val year = obj.optInt("year", 0).let { if (it > 0) it.toString() else "" }
+                            val lastWatched = item.optString("last_watched_at", "")
+                            add(
+                                lastWatched to MoviePick(
+                                    title = title,
+                                    year = year.ifBlank { if (mediaType == "MOVIE") "Movie" else "TV" },
+                                    genre = "Watched on Trakt",
+                                    mediaType = mediaType,
+                                    platform = "Watch Again",
+                                    matchPct = 96L,
+                                    reason = "Watched before • Rewatch anytime (Trakt.tv)",
+                                    actionPackage = fallbackPkg
+                                )
                             )
-                        )
+                        }
                     }
-                }.distinctBy { TvDataProviders.normalizeWatchTitle(it.title) }
+                }
             }
+
+            val movies = fetchEndpoint("https://api.trakt.tv/users/me/watched/movies", "movie", "MOVIE")
+            val shows = fetchEndpoint("https://api.trakt.tv/users/me/watched/shows?extended=noseasons", "show", "SERIES")
+            (movies + shows)
+                .sortedByDescending { it.first }
+                .map { it.second }
+                .distinctBy { TvDataProviders.normalizeWatchTitle(it.title) }
         }
     }
 
@@ -575,7 +582,7 @@ object YouTubeAndOAuth {
         if (accessToken.isBlank() || clientId.isBlank()) return@withContext Result.success(emptyList())
         runCatching {
             val req = Request.Builder()
-                .url("https://api.trakt.tv/users/me/watchlist?limit=20")
+                .url("https://api.trakt.tv/users/me/watchlist")
                 .header("Content-Type", "application/json")
                 .header("Authorization", "Bearer ${accessToken.trim()}")
                 .header("trakt-api-version", "2")
