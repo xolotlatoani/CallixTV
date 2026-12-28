@@ -866,7 +866,32 @@ object TvDataProviders {
                 )
             }
         }
-        return byKey.values.sortedByDescending { it.lastEngagedMs }
+        val deduped = byKey.values.sortedByDescending { it.lastEngagedMs }.toMutableList()
+        // Self-heal stale duplicate local thumbnails captured during app track transitions:
+        // keep the thumbnail on the older (original) video and clear duplicate copies on newer entries.
+        val seenFileSig = mutableMapOf<String, Int>()
+        for (i in deduped.indices.reversed()) {
+            val uri = deduped[i].posterUri
+            if (uri.startsWith("file:")) {
+                val f = runCatching { java.io.File(java.net.URI(uri)) }.getOrNull()
+                if (f == null || !f.exists() || f.length() <= 0L) {
+                    deduped[i] = deduped[i].copy(posterUri = "")
+                } else {
+                    val sig = runCatching {
+                        val bytes = f.readBytes()
+                        "${bytes.size}:${bytes.contentHashCode()}"
+                    }.getOrNull()
+                    if (sig != null) {
+                        if (seenFileSig.containsKey(sig)) {
+                            deduped[i] = deduped[i].copy(posterUri = "")
+                        } else {
+                            seenFileSig[sig] = i
+                        }
+                    }
+                }
+            }
+        }
+        return deduped
     }
 
     fun launchTrailer(context: Context, trailerUrl: String, title: String, mainAccountEmail: String = "") {
