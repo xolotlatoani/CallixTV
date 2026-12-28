@@ -54,7 +54,10 @@ jobs:
           CALLIX_KEYSTORE_PASSWORD: ${{ secrets.CALLIX_KEYSTORE_PASSWORD }}
           CALLIX_KEY_ALIAS: ${{ secrets.CALLIX_KEY_ALIAS }}
           CALLIX_KEY_PASSWORD: ${{ secrets.CALLIX_KEY_PASSWORD }}
-        run: gradle assembleRelease --no-daemon
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          VER="${TAG#v}"
+          gradle assembleRelease --no-daemon -PcallixVersionName="$VER"
 
       - name: Prepare Release Artifact
         id: meta

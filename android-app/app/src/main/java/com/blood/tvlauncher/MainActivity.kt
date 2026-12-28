@@ -227,6 +227,8 @@ private fun FuturisticBloodTvApp(
     var selectedPick by remember { mutableStateOf<MoviePick?>(null) }
     var selectedInsight by remember { mutableStateOf<InsightCard?>(null) }
     var youtubeVideos by remember { mutableStateOf<List<YouTubeVideoItem>>(emptyList()) }
+    var youtubeChannels by remember { mutableStateOf<List<String>>(emptyList()) }
+    var extraWatchHistory by remember { mutableStateOf<List<String>>(emptyList()) }
     var oauthStatusMsg by remember { mutableStateOf<String?>(null) }
     var tmdbPendingAuth by remember { mutableStateOf<TmdbAuthStart?>(null) }
     var phoneSetupUrl by remember { mutableStateOf<String?>(null) }
@@ -418,6 +420,9 @@ private fun FuturisticBloodTvApp(
                 usageHistory = usage,
                 apps = apps,
                 watchNext = watchNext,
+                youtubeLiked = youtubeVideos,
+                youtubeChannels = youtubeChannels,
+                extraHistory = extraWatchHistory,
                 customPrompt = customPrompt
             )
             res.onSuccess { bundle ->
@@ -532,13 +537,17 @@ private fun FuturisticBloodTvApp(
             }
         }
 
-        // 3. Silently refresh YouTube OAuth feed or TMDB Watchlist if already authorized
+        // 3. Silently refresh YouTube OAuth feed + Subscriptions, TMDB Watchlist & Trakt history
         scope.launch {
+            val collectedExtra = mutableListOf<String>()
             if (activeProfile.isGoogleAccount) {
                 val (ytTok, _) = YouTubeAndOAuth.getYouTubeOAuthToken(context, activeProfile.email, null)
                 if (!ytTok.isNullOrBlank()) {
                     YouTubeAndOAuth.fetchYouTubePersonalFeed(ytTok).onSuccess { vids ->
                         youtubeVideos = vids
+                    }
+                    YouTubeAndOAuth.fetchYouTubeSubscriptions(ytTok).onSuccess { subs ->
+                        youtubeChannels = subs
                     }
                 }
             }
@@ -548,10 +557,21 @@ private fun FuturisticBloodTvApp(
                 val fbPkg = loadedApps.firstOrNull { it.isMedia }?.packageName.orEmpty()
                 YouTubeAndOAuth.fetchTmdbWatchlist(tmdbKey, tmdbSid, fbPkg).onSuccess { wl ->
                     if (wl.isNotEmpty()) {
+                        collectedExtra.addAll(wl.map { it.title })
                         geminiMoviePicks = (wl + geminiMoviePicks).distinctBy { it.title.lowercase(Locale.US) }
                         recomputeWithBlood(loadedApps, loadedWatchNext, weather, loadedCal, localInsights, geminiMoviePicks)
                     }
                 }
+            }
+            val traktUser = prefs.getTraktUsername(activeProfile.email)
+            val traktCid = prefs.getTraktClientId()
+            if (traktUser.isNotBlank() && traktCid.isNotBlank()) {
+                YouTubeAndOAuth.fetchTraktRecentHistory(traktUser, traktCid).onSuccess { hist ->
+                    collectedExtra.addAll(hist)
+                }
+            }
+            if (collectedExtra.isNotEmpty()) {
+                extraWatchHistory = collectedExtra.distinct()
             }
         }
 
@@ -1414,16 +1434,19 @@ private fun FuturisticBloodTvApp(
                                 }
                             }
 
-                            // 4. Gemini AI Viewer Intelligence Panel (rich profile insights when Gemini is linked!)
+                            // 4. Gemini AI Viewer Intelligence Panel (D-pad focusable so long profiles scroll smoothly!)
                             if (hasGeminiLinked) {
+                                var personaFocused by remember { mutableStateOf(false) }
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(Color(0xFFC084FC).copy(alpha = 0.12f))
-                                        .border(1.dp, Color(0xFFC084FC).copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                                        .background(Color(0xFFC084FC).copy(alpha = if (personaFocused) 0.18f else 0.12f))
+                                        .border(if (personaFocused) 2.dp else 1.dp, if (personaFocused) Color.White else Color(0xFFC084FC).copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                                        .onFocusChanged { personaFocused = it.isFocused }
+                                        .focusable()
                                         .padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    verticalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                         Text(
@@ -2268,8 +2291,13 @@ private fun HubTabContent(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        val heroBadgeText = if (homeState.hero.badge.equals("CONTINUE WATCHING", ignoreCase = true) || homeState.hero.badge.isBlank()) {
+                            "✦ TOP PICK"
+                        } else {
+                            homeState.hero.badge
+                        }
                         Text(
-                            text = "$welcomeLine  •  ${homeState.hero.badge}",
+                            text = "$welcomeLine  •  $heroBadgeText",
                             color = theme.primaryGlow,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
@@ -4185,16 +4213,36 @@ private fun CozyWeatherBackground(
         val w = size.width
         val h = size.height
 
-        // Cozy warm hearth / indoor lamp glow that shifts smoothly across variants
+        // Rich Dual-Layer Cozy Warm Hearth / Indoor Lamp Glow (clearly visible even on foggy/cloudy nights!)
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(warmGlow.copy(alpha = 0.22f * breathe), Color.Transparent),
+                colors = listOf(warmGlow.copy(alpha = 0.34f * breathe), warmGlow.copy(alpha = 0.12f), Color.Transparent),
                 center = Offset(w * hearthX, h * 0.96f),
-                radius = w * 0.54f
+                radius = w * 0.58f
             ),
-            radius = w * 0.54f,
+            radius = w * 0.58f,
             center = Offset(w * hearthX, h * 0.96f)
         )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(Color(0xFFFFD699).copy(alpha = 0.22f * breathe), Color.Transparent),
+                center = Offset(w * hearthX, h * 1.02f),
+                radius = w * 0.26f
+            ),
+            radius = w * 0.26f,
+            center = Offset(w * hearthX, h * 1.02f)
+        )
+
+        // Gentle warm cozy firelight / lamp motes rising softly near the hearth glow
+        for (m in 0 until 14) {
+            val mx = w * hearthX + kotlin.math.sin((drift * 6.28f + m * 1.3f).toDouble()).toFloat() * (w * 0.22f)
+            val my = h * (1.0f - ((drift + m * 0.08f) % 0.65f))
+            drawCircle(
+                color = warmGlow.copy(alpha = 0.28f),
+                radius = 1.8f + (m % 3) * 1.0f,
+                center = Offset(mx.coerceIn(0f, w), my)
+            )
+        }
 
         // Subtle atmospheric moon / sky glow from opposite upper corner
         val skyGlowX = if (hearthX > 0.5f) 0.16f else 0.85f

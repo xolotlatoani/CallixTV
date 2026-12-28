@@ -152,6 +152,8 @@ class PhoneSetupServer(
                 val form = parseForm(body)
                 form["tmdb_key"]?.let { if (it.isNotBlank()) prefs.setTmdbApiKey(it) }
                 form["gemini_key"]?.let { if (it.isNotBlank()) prefs.setGeminiApiKey(it) }
+                form["trakt_username"]?.let { prefs.setTraktUsername(it) }
+                form["trakt_client_id"]?.let { if (it.isNotBlank()) prefs.setTraktClientId(it) }
                 form["profile_name"]?.let { if (it.isNotBlank()) prefs.setCustomProfileName(it) }
                 savedBanner = "<div class='ok'>✓ Saved! Your TV is now refreshing personalized AI picks live.</div>"
                 onConfigUpdated()
@@ -315,6 +317,17 @@ class PhoneSetupServer(
                     <input name="tmdb_key" placeholder="${if (hasTmdbKey) "TMDB Key Saved (paste new key to replace)" else "Paste TMDB API key or Read Access Token"}" onpaste="autoSubmit('tmdbForm')" />
                     <button type="submit" class="btn">Save TMDB Key to TV</button>
                     <div class="hint">Free key: <a href="https://www.themoviedb.org/settings/api" target="_blank">themoviedb.org/settings/api</a> (supports both API Key &amp; Read Access Token)</div>
+                  </form>
+                </div>
+
+                <div class="card">
+                  <h2>Trakt.tv Cross-Platform History <span class='badge blue'>OPTIONAL</span></h2>
+                  <p>Pull your watched movies &amp; shows from Netflix, HBO Max, Hulu, Disney+, Prime &amp; Plex into Gemini recommendations.</p>
+                  <form method="POST" action="/">
+                    <input name="trakt_username" value="${esc(prefs.getTraktUsername())}" placeholder="Trakt username (e.g. juan_tv)" />
+                    <input name="trakt_client_id" style="margin-top:8px;" placeholder="${if (prefs.getTraktClientId().isNotBlank()) "Trakt Client ID Saved (leave blank to keep)" else "Trakt API Client ID"}" />
+                    <button type="submit" class="btn">Save Trakt History Sync</button>
+                    <div class="hint">Free app key: <a href="https://trakt.tv/oauth/applications" target="_blank">trakt.tv/oauth/applications</a></div>
                   </form>
                 </div>
 
