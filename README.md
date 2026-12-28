@@ -13,7 +13,7 @@
   &nbsp;•&nbsp;
   <a href="#installing-callixtv-on-your-android-tv">Install Guide</a>
   &nbsp;•&nbsp;
-  <a href="#setting-up-youtube-personal-feed-google-cloud-oauth">YouTube OAuth</a>
+  <a href="#setting-up-youtube-personal-feed">YouTube Feed</a>
   &nbsp;•&nbsp;
   <a href="AGENTS.md">AGENTS.md</a>
 </p>
@@ -116,22 +116,21 @@ Because the Blood engine compiles to portable 32-bit `wasm32-wasi` and runs insi
 
 ---
 
-## Setting Up YouTube Personal Feed (Google Cloud OAuth)
+## Setting Up YouTube Personal Feed
 
-Android TV's Google Play Services (`AccountManager`) only issues a read-only YouTube OAuth token (`youtube.readonly`) to APKs whose **package name** and **signing certificate SHA-1** are registered in Google Cloud Console.
-
-- **If you install an official signed Release APK from Releases:** Once the publisher's Google Cloud OAuth consent screen is published for the release certificate SHA-1 (`53:FC:C3:ED:01:9F:93:BD:0C:B9:47:67:6B:88:03:46:21:81:84:BF`), simply click **System → Connect YouTube** and tap **Allow** once.
-- **If you build your own debug or self-signed APK from source:**
+- **Installing an Official Signed Release APK (Easiest):** No Google Cloud setup or API keys required — just click **System → Connect YouTube** on your TV (or **Connect YouTube on TV** from Phone Setup) and tap **Allow** once on Google's native TV consent prompt. CallixTV reconnects automatically on every launch and profile switch.
+- **Building Your Own Debug / Self-Signed APK From Source:**
+  Because Android TV's Google Play Services (`AccountManager`) only issues a `youtube.readonly` OAuth token to APKs whose package name and signing SHA-1 are registered in Google Cloud Console:
   1. Open **[Google Cloud Console → YouTube Data API v3](https://console.cloud.google.com/apis/library/youtube.googleapis.com)**, select or create a project (e.g. `CallixTV`), and click **Enable**.
   2. Go to **APIs & Services → OAuth consent screen**, choose **External**, and add your TV's Google account email under **Test users**.
   3. Get the **SHA-1 fingerprint** of your signing keystore:
      ```bash
      keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android
      ```
-  4. Go to **APIs & Services → Credentials → Create Credentials → OAuth client ID → Android**, set package name `com.callixtv.launcher` and paste your SHA-1, then click **Create**.
+  4. Go to **APIs & Services → Credentials → Create Credentials → OAuth client ID → Android**, enter package name `com.callixtv.launcher` and your SHA-1, then click **Create**.
   5. Wait ~1–2 minutes, then click **System → Connect YouTube** on your TV and tap **Allow**.
 
-> **Note:** Google deprecated the YouTube Data API v3 `watchHistory` (`HL`) playlist for privacy reasons. Once connected, CallixTV pulls your **YouTube Liked Videos** and **YouTube Subscriptions** (to enrich Gemini), while videos you actively play in YouTube TV are captured automatically in **Continue Watching** via `MediaCaptureService`.
+> **Note:** Google deprecated the YouTube Data API v3 `watchHistory` (`HL`) playlist for privacy reasons. Once connected, CallixTV pulls your **YouTube Liked Videos** and **YouTube Subscriptions** (to enrich Gemini), while videos you actively play in YouTube TV are captured automatically in **Continue Watching** via `MediaCaptureService`. Official signed releases are verified with certificate SHA-1 `53:FC:C3:ED:01:9F:93:BD:0C:B9:47:67:6B:88:03:46:21:81:84:BF`.
 
 ---
 
