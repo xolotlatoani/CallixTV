@@ -16,6 +16,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -82,6 +83,7 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -381,10 +383,10 @@ internal fun CyberPill(
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (focused) 1.07f else 1f, label = "pillScale")
+    val scale by animateFloatAsState(if (focused) 1.07f else 1f, animationSpec = tween(150, easing = FastOutSlowInEasing), label = "pillScale")
     Box(
         modifier = Modifier
-            .scale(scale)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(RoundedCornerShape(20.dp))
             .background(
                 when {
@@ -423,12 +425,12 @@ internal fun MoviePickCard(
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (focused) 1.06f else 1f, label = "pickScale")
+    val scale by animateFloatAsState(if (focused) 1.06f else 1f, animationSpec = tween(150, easing = FastOutSlowInEasing), label = "pickScale")
     val platformColor = platformAccentColor(pick.platform, theme.secondaryGlow)
 
     Box(
         modifier = modifier
-            .scale(scale)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
             .width(276.dp)
             .height(164.dp)
             .clip(RoundedCornerShape(16.dp))
@@ -575,7 +577,7 @@ internal fun RichInsightWidget(
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (focused) 1.06f else 1f, label = "widgetScale")
+    val scale by animateFloatAsState(if (focused) 1.06f else 1f, animationSpec = tween(150, easing = FastOutSlowInEasing), label = "widgetScale")
     val tag = card.tag.uppercase(Locale.US)
     val accent = when {
         tag.contains("WEATHER") -> Color(0xFFFFB86C)
@@ -587,7 +589,7 @@ internal fun RichInsightWidget(
 
     Column(
         modifier = Modifier
-            .scale(scale)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
             .width(310.dp)
             .height(156.dp)
             .clip(RoundedCornerShape(18.dp))
@@ -769,10 +771,10 @@ internal fun RichInsightWidget(
 @Composable
 internal fun InsightCardTile(card: InsightCard, theme: LauncherTheme, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (focused) 1.05f else 1f, label = "insightScale")
+    val scale by animateFloatAsState(if (focused) 1.05f else 1f, animationSpec = tween(150, easing = FastOutSlowInEasing), label = "insightScale")
     Column(
         modifier = Modifier
-            .scale(scale)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
             .width(290.dp)
             .height(126.dp)
             .clip(RoundedCornerShape(16.dp))
@@ -821,11 +823,11 @@ internal fun WatchNextCard(
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (focused) 1.05f else 1f, label = "wnScale")
+    val scale by animateFloatAsState(if (focused) 1.05f else 1f, animationSpec = tween(150, easing = FastOutSlowInEasing), label = "wnScale")
     val fallbackBmp = remember(item.appPackage) { appBanner?.toSafeBitmap() }
     Column(
         modifier = Modifier
-            .scale(scale)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
             .width(240.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(if (focused) GlassCardFocused else GlassCard)
@@ -892,12 +894,12 @@ internal fun AppTile(
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (focused) 1.06f else 1f, label = "appScale")
+    val scale by animateFloatAsState(if (focused) 1.06f else 1f, animationSpec = tween(150, easing = FastOutSlowInEasing), label = "appScale")
     val bitmap = remember(app.packageName) { (app.banner ?: app.icon)?.toSafeBitmap() }
 
     Box(
         modifier = modifier
-            .scale(scale)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
             .height(114.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(if (focused) GlassCardFocused else GlassCard)
@@ -1054,6 +1056,7 @@ internal fun CozyWeatherBackground(
     Canvas(
         modifier = Modifier
             .fillMaxSize()
+            .graphicsLayer()
             .background(Brush.verticalGradient(listOf(skyTop, skyMid, skyBottom)))
     ) {
         val w = size.width
@@ -1283,5 +1286,6 @@ internal fun Drawable.toSafeBitmap(): Bitmap? = runCatching {
     draw(canvas)
     bmp
 }.getOrNull()
+
 
 

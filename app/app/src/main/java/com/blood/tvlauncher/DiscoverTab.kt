@@ -329,7 +329,7 @@ internal fun DiscoverTabContent(
                     contentPadding = PaddingValues(horizontal = 44.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    items(aiMovies) { pick ->
+                    items(aiMovies, key = { "aim_${it.title}" }) { pick ->
                         MoviePickCard(pick = pick, theme = theme, onClick = { onLaunchPick(pick) })
                     }
                 }
@@ -351,7 +351,7 @@ internal fun DiscoverTabContent(
                     contentPadding = PaddingValues(horizontal = 44.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    items(aiShows) { pick ->
+                    items(aiShows, key = { "ais_${it.title}" }) { pick ->
                         MoviePickCard(pick = pick, theme = theme, onClick = { onLaunchPick(pick) })
                     }
                 }
@@ -373,7 +373,7 @@ internal fun DiscoverTabContent(
                     contentPadding = PaddingValues(horizontal = 44.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    items(movies) { pick ->
+                    items(movies, key = { "catm_${it.title}" }) { pick ->
                         MoviePickCard(pick = pick, theme = theme, onClick = { onLaunchPick(pick) })
                     }
                 }
@@ -395,7 +395,7 @@ internal fun DiscoverTabContent(
                     contentPadding = PaddingValues(horizontal = 44.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    items(shows) { pick ->
+                    items(shows, key = { "cats_${it.title}" }) { pick ->
                         MoviePickCard(pick = pick, theme = theme, onClick = { onLaunchPick(pick) })
                     }
                 }

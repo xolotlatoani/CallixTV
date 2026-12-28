@@ -16,6 +16,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -80,6 +81,7 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -233,10 +235,10 @@ internal fun StockTabItem(
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (focused) 1.06f else 1f, label = "tabScale")
+    val scale by animateFloatAsState(if (focused) 1.06f else 1f, animationSpec = tween(150, easing = FastOutSlowInEasing), label = "tabScale")
     Column(
         modifier = Modifier
-            .scale(scale)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(RoundedCornerShape(18.dp))
             .background(
                 when {
@@ -328,10 +330,10 @@ internal fun HubTabContent(
                     val isSelected = idx == activeProfileIdx
                     val shortName = p.name.substringBefore(' ').ifBlank { p.name }
                     var focused by remember { mutableStateOf(false) }
-                    val scale by animateFloatAsState(if (focused) 1.06f else 1f, label = "profScale")
+                    val scale by animateFloatAsState(if (focused) 1.06f else 1f, animationSpec = tween(150, easing = FastOutSlowInEasing), label = "profScale")
                     Row(
                         modifier = Modifier
-                            .scale(scale)
+                            .graphicsLayer { scaleX = scale; scaleY = scale }
                             .clip(RoundedCornerShape(22.dp))
                             .background(
                                 when {
@@ -418,13 +420,13 @@ internal fun HubTabContent(
             val welcomeLine = welcomeGreetings[safeIdx % welcomeGreetings.size]
             val aiBriefs = homeState.insights.filter { it.tag.contains("✦ AI") }
             val activeAiBrief = if (aiBriefs.isNotEmpty()) aiBriefs[safeIdx % aiBriefs.size] else null
-            val heroScale by animateFloatAsState(if (heroFocused) 1.015f else 1f, label = "heroScale")
+            val heroScale by animateFloatAsState(if (heroFocused) 1.015f else 1f, animationSpec = tween(160, easing = FastOutSlowInEasing), label = "heroScale")
 
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 44.dp)
-                    .scale(heroScale)
+                    .graphicsLayer { scaleX = heroScale; scaleY = heroScale }
                     .height(212.dp)
                     .clip(RoundedCornerShape(20.dp))
                     .background(
@@ -875,4 +877,5 @@ internal fun HubTabContent(
         }
     }
 }
+
 
