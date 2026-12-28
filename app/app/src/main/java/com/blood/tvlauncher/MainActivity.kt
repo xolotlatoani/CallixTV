@@ -288,6 +288,7 @@ private fun FuturisticBloodTvApp(
     var selectedInsight by remember { mutableStateOf<InsightCard?>(null) }
     var youtubeVideos by remember { mutableStateOf<List<YouTubeVideoItem>>(emptyList()) }
     var youtubeChannels by remember { mutableStateOf<List<String>>(emptyList()) }
+    var watchLaterPicks by remember { mutableStateOf<List<MoviePick>>(emptyList()) }
     var extraWatchHistory by remember { mutableStateOf<List<String>>(emptyList()) }
     var oauthStatusMsg by remember { mutableStateOf<String?>(null) }
     var tmdbPendingAuth by remember { mutableStateOf<TmdbAuthStart?>(null) }
@@ -320,6 +321,7 @@ private fun FuturisticBloodTvApp(
         becauseYouWatchedPicks = emptyList()
         youtubeVideos = emptyList()
         youtubeChannels = emptyList()
+        watchLaterPicks = emptyList()
         extraWatchHistory = emptyList()
         configVersion++
     }
@@ -591,6 +593,9 @@ private fun FuturisticBloodTvApp(
         val savedWatchNext = prefs.getSavedWatchNext()
         val watchedNorm = prefs.getWatchedTitles(activeProfile.email).map { TvDataProviders.normalizeWatchTitle(it) }.toSet()
         val loadedWatchNext = TvDataProviders.deduplicateWatchNext(sysWatchNext + savedWatchNext, watchedNorm)
+        val localWatchlist = prefs.getWatchlistPicks(activeProfile.email)
+            .filterNot { watchedNorm.contains(TvDataProviders.normalizeWatchTitle(it.title)) }
+        watchLaterPicks = localWatchlist
         val loadedCal = withContext(Dispatchers.IO) { TvDataProviders.loadTodayCalendarEvents(context, activeProfile.email) }
         val loadedUsage = withContext(Dispatchers.IO) { TvDataProviders.loadRecentPlatformUsage(context, loadedApps) }
         val loadedTel = withContext(Dispatchers.IO) { TvDataProviders.loadTelemetry(context, loadedUsage) }
@@ -673,6 +678,9 @@ private fun FuturisticBloodTvApp(
                     if (traktWl.isNotEmpty()) {
                         collectedExtra.addAll(traktWl.map { it.title })
                         val enrichedWl = TvDataProviders.enrichMoviePicksWithArtwork(traktWl, prefs.getTmdbApiKey())
+                        watchLaterPicks = (watchLaterPicks + enrichedWl)
+                            .distinctBy { TvDataProviders.normalizeWatchTitle(it.title) }
+                            .filterNot { watchedNorm.contains(TvDataProviders.normalizeWatchTitle(it.title)) }
                         geminiMoviePicks = (enrichedWl + geminiMoviePicks).distinctBy { it.title.lowercase(Locale.US) }
                         recomputeWithBlood(loadedApps, loadedWatchNext, weather, loadedCal, localInsights, geminiMoviePicks)
                     }
@@ -787,6 +795,8 @@ private fun FuturisticBloodTvApp(
                     ),
                     becauseYouWatchedTitle = becauseYouWatchedTitle,
                     becauseYouWatchedPicks = becauseYouWatchedPicks,
+                    watchLaterPicks = watchLaterPicks,
+                    hasTraktLinked = remember(configVersion, activeProfile.email) { prefs.isTraktLinked(activeProfile.email) },
                     youtubeVideos = youtubeVideos,
                     weather = weather,
                     usageHistory = usageHistory,
@@ -1747,6 +1757,13 @@ private fun FuturisticBloodTvApp(
         var providerInfo by remember(pick.title) { mutableStateOf<WatchProviderInfo?>(null) }
         var isModalDetailsLoading by remember(pick.title) { mutableStateOf(true) }
         var isWatched by remember(pick.title) { mutableStateOf(prefs.isTitleWatched(pick.title, activeProfile.email)) }
+        var inWatchlist by remember(pick.title, watchLaterPicks) {
+            val norm = TvDataProviders.normalizeWatchTitle(pick.title)
+            mutableStateOf(
+                prefs.isTitleInWatchlist(pick.title, activeProfile.email) ||
+                    watchLaterPicks.any { TvDataProviders.normalizeWatchTitle(it.title) == norm }
+            )
+        }
         var expandDesc by remember(pick.title) { mutableStateOf(false) }
 
         // Fetch all modal details in parallel and commit together in ONE atomic update (zero jumping/flashing!)
@@ -2084,6 +2101,11 @@ private fun FuturisticBloodTvApp(
                                     isWatched = false
                                 } else {
                                     prefs.markTitleWatched(pick.title, activeProfile.email)
+                                    prefs.removeTitleFromWatchlist(pick.title, activeProfile.email)
+                                    watchLaterPicks = watchLaterPicks.filterNot {
+                                        TvDataProviders.normalizeWatchTitle(it.title) == TvDataProviders.normalizeWatchTitle(pick.title)
+                                    }
+                                    inWatchlist = false
                                     isWatched = true
                                     rawWatchNext = rawWatchNext.filterNot {
                                         TvDataProviders.normalizeWatchTitle(it.title) == TvDataProviders.normalizeWatchTitle(pick.title)
@@ -2101,25 +2123,41 @@ private fun FuturisticBloodTvApp(
                             }
                         )
                         CyberPill(
-                            label = "+ Play Next",
-                            active = false,
-                            accent = theme.secondaryGlow,
+                            label = if (inWatchlist) "✓ In Watchlist" else "+ Watch Later",
+                            active = inWatchlist,
+                            accent = Color(0xFFED1C24),
                             onClick = {
-                                val newItem = WatchNextItem(
-                                    id = "saved_${System.currentTimeMillis()}",
-                                    title = pick.title,
-                                    subtitle = "${pick.platform} • ${pick.genre}",
-                                    appPackage = pick.actionPackage,
-                                    intentUri = "",
-                                    posterUri = resolvedPoster,
-                                    progressPct = 10L,
-                                    lastEngagedMs = System.currentTimeMillis()
+                                val enrichedPick = pick.copy(
+                                    platform = effectivePlatform,
+                                    actionPackage = effectivePackage,
+                                    posterUrl = resolvedPoster,
+                                    overview = resolvedOverview,
+                                    accessType = effectiveAccess
                                 )
-                                prefs.addSavedWatchNext(newItem)
-                                val updatedWn = TvDataProviders.deduplicateWatchNext(listOf(newItem) + rawWatchNext)
-                                rawWatchNext = updatedWn
-                                recomputeWithBlood(watchNext = updatedWn)
-                                selectedPick = null
+                                val traktTok = prefs.getTraktAccessToken(activeProfile.email)
+                                val traktCid = prefs.getTraktClientId(activeProfile.email)
+                                if (inWatchlist) {
+                                    prefs.removeTitleFromWatchlist(pick.title, activeProfile.email)
+                                    watchLaterPicks = watchLaterPicks.filterNot {
+                                        TvDataProviders.normalizeWatchTitle(it.title) == TvDataProviders.normalizeWatchTitle(pick.title)
+                                    }
+                                    inWatchlist = false
+                                    if (traktTok.isNotBlank() && traktCid.isNotBlank()) {
+                                        scope.launch {
+                                            YouTubeAndOAuth.syncTitleToTraktWatchlist(traktTok, traktCid, pick.title, pick.mediaType, remove = true)
+                                        }
+                                    }
+                                } else {
+                                    prefs.addTitleToWatchlist(enrichedPick, activeProfile.email)
+                                    watchLaterPicks = (listOf(enrichedPick) + watchLaterPicks)
+                                        .distinctBy { TvDataProviders.normalizeWatchTitle(it.title) }
+                                    inWatchlist = true
+                                    if (traktTok.isNotBlank() && traktCid.isNotBlank()) {
+                                        scope.launch {
+                                            YouTubeAndOAuth.syncTitleToTraktWatchlist(traktTok, traktCid, pick.title, pick.mediaType, remove = false)
+                                        }
+                                    }
+                                }
                             }
                         )
                         CyberPill(
