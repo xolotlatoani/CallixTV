@@ -170,8 +170,54 @@ class MainActivity : ComponentActivity() {
                     return true
                 }
             }
+            if (handleStreamingShortcutKey(event)) {
+                return true
+            }
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    private fun handleStreamingShortcutKey(event: android.view.KeyEvent): Boolean {
+        val code = event.keyCode
+        val scan = event.scanCode
+        val name = android.view.KeyEvent.keyCodeToString(code).uppercase(Locale.US)
+
+        val targetPkg: String? = when {
+            name.contains("NETFLIX") || code == 265 -> "com.netflix.ninja"
+            name.contains("YOUTUBE") || code == 293 || scan == 245 -> "com.google.android.youtube.tv"
+            name.contains("AMAZON") || name.contains("PRIME") || code == 295 || scan == 244 -> "com.amazon.amazonvideo.livingroom"
+            name.contains("VUDU") || name.contains("FANDANGO") || scan == 258 -> "air.com.vudu.air.DownloaderTablet"
+            name.contains("HULU") || code == 296 || scan == 248 || scan == 469 -> "com.hulu.livingroomplus"
+            name.contains("DISNEY") || code == 607 || scan == 481 -> "com.disney.disneyplus"
+            name.contains("PEACOCK") || code == 608 || scan == 483 -> "com.peacocktv.peacockandroid"
+            name.contains("TUBI") || code == 606 || scan == 482 -> "com.tubitv"
+            name.contains("SLING") || scan == 243 -> "com.sling"
+            name.contains("GOOGLE_PLAY") || code == 303 || scan == 260 -> "com.android.vending"
+            name.contains("HBO") || name.contains("HBOMAX") -> "com.wbd.stream"
+            name.contains("PARAMOUNT") -> "com.cbs.ott"
+            name.contains("APPLE") -> "com.apple.atve.androidtv.appletv"
+            else -> null
+        }
+
+        if (targetPkg != null) {
+            val launchIntent = packageManager.getLeanbackLaunchIntentForPackage(targetPkg)
+                ?: packageManager.getLaunchIntentForPackage(targetPkg)
+            if (launchIntent != null) {
+                launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                prefs.recordLaunch(targetPkg)
+                runCatching { startActivity(launchIntent) }
+            } else {
+                // App not installed — open its Play Store page cleanly
+                runCatching {
+                    startActivity(
+                        Intent(Intent.ACTION_VIEW, android.net.Uri.parse("market://details?id=$targetPkg"))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                }
+            }
+            return true
+        }
+        return false
     }
 
     private fun applyIntentExtras(intent: Intent?) {
@@ -644,7 +690,8 @@ private fun FuturisticBloodTvApp(
                 cal = loadedCal,
                 usage = loadedUsage
             )
-            val anchor = loadedWatchNext.firstOrNull()
+            // Prefer a real movie/TV show (not a short-form YouTube video) as the "Because You Watched" anchor
+            val anchor = loadedWatchNext.firstOrNull { !it.appPackage.contains("youtube", ignoreCase = true) }
             if (anchor != null && anchor.title.isNotBlank()) {
                 scope.launch {
                     gemini.generateBecauseYouWatchedPicks(gKey, anchor.title, anchor.subtitle, loadedApps, weather)
