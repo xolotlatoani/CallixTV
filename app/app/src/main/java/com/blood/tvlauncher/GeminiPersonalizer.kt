@@ -389,22 +389,26 @@ class GeminiPersonalizer {
         profile: ProfileInfo,
         weather: WeatherInfo,
         usageHistory: List<String>,
-        apps: List<InstalledApp>
+        apps: List<InstalledApp>,
+        alreadyWatched: List<String> = emptyList()
     ): Result<List<MoviePick>> = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) return@withContext Result.success(emptyList())
         runCatching {
-            val mediaApps = apps.filter { it.isMedia }.take(12)
+            val subApps = apps.filter { it.isMedia && !it.packageName.contains("youtube", true) }
+            val mediaApps = (if (subApps.isNotEmpty()) subApps else apps.filter { it.isMedia }).take(12)
                 .joinToString(", ") { "${it.label} [${it.packageName}]" }
             val usageText = if (usageHistory.isEmpty()) "General TV viewer" else usageHistory.joinToString(", ")
+            val watchedText = if (alreadyWatched.isEmpty()) "None" else alreadyWatched.take(40).joinToString(", ")
             val varietySeed = pageSeed * 31 + ((System.currentTimeMillis() / 1000L) % 997).toInt()
             val prompt = """
                 User: ${profile.name} | Top 7-Day Apps: $usageText | Weather: ${weather.tempF}F ${weather.condition}
-                Installed Streaming Platforms: $mediaApps
+                Installed Subscription Streaming Platforms (NEVER pick YouTube Rent/Buy!): $mediaApps
+                Already Watched Titles (DO NOT recommend ANY of these again!): $watchedText
                 Discover Mood: $mood | Freshness Seed: #$varietySeed
 
-                Recommend 10 distinct, real, well-known titles (5 MOVIE and 5 SERIES) that fit the "$mood" mood and are available on the user's installed streaming platforms above.
+                Recommend 10 distinct, real, well-known titles (5 MOVIE and 5 SERIES) that fit the "$mood" mood, are INCLUDED on the user's installed subscription streaming platforms above, and are NOT in Already Watched Titles.
                 IMPORTANT: Always produce a fresh, different mix for Freshness Seed #$varietySeed — mix acclaimed hidden gems, international hits, cult classics, and recent releases so the user never sees the same static list twice.
-                For each item set `media_type` to exactly "MOVIE" or "SERIES", `action_package` to the exact package name from Installed Streaming Platforms, and `reason` to a short 1-line personalized pitch (<= 65 chars).
+                For each item set `media_type` to exactly "MOVIE" or "SERIES", `action_package` to the exact package name from Installed Subscription Streaming Platforms, and `reason` to a short 1-line personalized pitch (<= 65 chars).
             """.trimIndent()
 
             val schema = JSONObject()

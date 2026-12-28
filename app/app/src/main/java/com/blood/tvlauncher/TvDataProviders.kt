@@ -577,7 +577,10 @@ object TvDataProviders {
      * collapse to a single canonical key and never duplicate in Continue Watching.
      */
     fun normalizeWatchTitle(raw: String): String {
-        var s = raw.trim().lowercase(Locale.US)
+        // Strip accents/diacritics first so "Shōgun" == "Shogun" and "Amélie" == "Amelie"
+        var s = java.text.Normalizer.normalize(raw.trim(), java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+            .lowercase(Locale.US)
         if (s.isBlank()) return ""
         // Strip trailing pipe / em-dash metadata (e.g. "Title | Official ..." or "Title — Season 1")
         s = s.substringBefore(" | ").substringBefore(" — ")

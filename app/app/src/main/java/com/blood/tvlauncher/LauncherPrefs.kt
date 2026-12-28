@@ -159,6 +159,26 @@ class LauncherPrefs(context: Context) {
         prefs.edit().putString(profileKey("watched_titles", email), arr.toString()).apply()
     }
 
+    // Cached full Trakt.tv watched library per profile (prevents cold-start race with Gemini & modal "Watched" badge!)
+    fun getCachedTraktWatchedTitles(email: String = getActiveProfileEmail()): List<String> {
+        val raw = prefs.getString(profileKey("trakt_watched_cache", email), "[]") ?: "[]"
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val t = arr.optString(i, "").trim()
+                    if (t.isNotBlank()) add(t)
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun setCachedTraktWatchedTitles(titles: List<String>, email: String = getActiveProfileEmail()) {
+        val arr = org.json.JSONArray()
+        titles.distinct().take(1500).forEach { arr.put(it) }
+        prefs.edit().putString(profileKey("trakt_watched_cache", email), arr.toString()).apply()
+    }
+
     // Per-profile Watch Later / Watchlist (two-way synced with Trakt.tv /sync/watchlist!)
     fun getWatchlistPicks(email: String = getActiveProfileEmail()): List<MoviePick> {
         val raw = prefs.getString(profileKey("watchlist_picks", email), "[]") ?: "[]"

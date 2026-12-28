@@ -400,11 +400,11 @@ object YouTubeAndOAuth {
                                 lastWatched to MoviePick(
                                     title = title,
                                     year = year.ifBlank { if (mediaType == "MOVIE") "Movie" else "TV" },
-                                    genre = "Watched on Trakt",
+                                    genre = "Watched Before",
                                     mediaType = mediaType,
                                     platform = "Watch Again",
                                     matchPct = 96L,
-                                    reason = "Watched before • Rewatch anytime (Trakt.tv)",
+                                    reason = "In your watched history • Rewatch anytime",
                                     actionPackage = fallbackPkg
                                 )
                             )

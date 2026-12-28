@@ -290,7 +290,7 @@ private fun FuturisticBloodTvApp(
     var youtubeChannels by remember { mutableStateOf<List<String>>(emptyList()) }
     var watchLaterPicks by remember { mutableStateOf<List<MoviePick>>(emptyList()) }
     var watchAgainPicks by remember { mutableStateOf<List<MoviePick>>(emptyList()) }
-    var traktWatchedTitles by remember { mutableStateOf<List<String>>(emptyList()) }
+    var traktWatchedTitles by remember { mutableStateOf<List<String>>(prefs.getCachedTraktWatchedTitles()) }
     var extraWatchHistory by remember { mutableStateOf<List<String>>(emptyList()) }
     var oauthStatusMsg by remember { mutableStateOf<String?>(null) }
     var tmdbPendingAuth by remember { mutableStateOf<TmdbAuthStart?>(null) }
@@ -327,7 +327,7 @@ private fun FuturisticBloodTvApp(
         youtubeChannels = emptyList()
         watchLaterPicks = emptyList()
         watchAgainPicks = emptyList()
-        traktWatchedTitles = emptyList()
+        traktWatchedTitles = prefs.getCachedTraktWatchedTitles(nextProf.email)
         extraWatchHistory = emptyList()
         configVersion++
     }
@@ -600,7 +600,14 @@ private fun FuturisticBloodTvApp(
         // Continue Watching shows ACTUAL movie/show/video titles only (captured via MediaSession, WatchNext, or launched picks)
         val sysWatchNext = withContext(Dispatchers.IO) { TvDataProviders.loadWatchNext(context) }
         val savedWatchNext = prefs.getSavedWatchNext()
-        val watchedNorm = prefs.getWatchedTitles(activeProfile.email).map { TvDataProviders.normalizeWatchTitle(it) }.toSet()
+        val cachedTraktWatched = prefs.getCachedTraktWatchedTitles(activeProfile.email)
+        if (cachedTraktWatched.isNotEmpty() && traktWatchedTitles.isEmpty()) {
+            traktWatchedTitles = cachedTraktWatched
+        }
+        val watchedNorm = (prefs.getWatchedTitles(activeProfile.email) + cachedTraktWatched)
+            .map { TvDataProviders.normalizeWatchTitle(it) }
+            .filter { it.isNotBlank() }
+            .toSet()
         val loadedWatchNext = TvDataProviders.deduplicateWatchNext(sysWatchNext + savedWatchNext, watchedNorm)
         val localWatchlist = prefs.getWatchlistPicks(activeProfile.email)
             .filterNot { watchedNorm.contains(TvDataProviders.normalizeWatchTitle(it.title)) }
@@ -704,6 +711,7 @@ private fun FuturisticBloodTvApp(
                     if (traktWatched.isNotEmpty()) {
                         val titles = traktWatched.map { it.title }
                         traktWatchedTitles = titles
+                        prefs.setCachedTraktWatchedTitles(titles, activeProfile.email)
                         collectedExtra.addAll(titles)
                         val enrichedWatched = TvDataProviders.enrichMoviePicksWithArtwork(traktWatched.take(18), prefs.getTmdbApiKey())
                         watchAgainPicks = (watchAgainPicks + enrichedWatched)
@@ -921,7 +929,8 @@ private fun FuturisticBloodTvApp(
                             liveSearchResults = base
                             val gKey = prefs.getGeminiApiKey()
                             if (gKey.isNotBlank()) {
-                                gemini.generateDiscoverPicks(gKey, mood, nextSeed, activeProfile, weather, usageHistory, rawApps)
+                                val allWatched = (prefs.getWatchedTitles(activeProfile.email) + traktWatchedTitles).distinct()
+                                gemini.generateDiscoverPicks(gKey, mood, nextSeed, activeProfile, weather, usageHistory, rawApps, allWatched)
                                     .onSuccess { aiPicks ->
                                         if (aiPicks.isNotEmpty()) {
                                             val enrichedAi = TvDataProviders.enrichMoviePicksWithArtwork(aiPicks, prefs.getTmdbApiKey())
@@ -946,7 +955,8 @@ private fun FuturisticBloodTvApp(
                                 liveSearchResults = base
                                 val gKey = prefs.getGeminiApiKey()
                                 if (gKey.isNotBlank()) {
-                                    gemini.generateDiscoverPicks(gKey, discoverMood, nextSeed, activeProfile, weather, usageHistory, rawApps)
+                                    val allWatched = (prefs.getWatchedTitles(activeProfile.email) + traktWatchedTitles).distinct()
+                                    gemini.generateDiscoverPicks(gKey, discoverMood, nextSeed, activeProfile, weather, usageHistory, rawApps, allWatched)
                                         .onSuccess { aiPicks ->
                                             if (aiPicks.isNotEmpty()) {
                                                 val enrichedAi = TvDataProviders.enrichMoviePicksWithArtwork(aiPicks, prefs.getTmdbApiKey())
@@ -1099,6 +1109,7 @@ private fun FuturisticBloodTvApp(
                                     if (watched.isNotEmpty()) {
                                         val titles = watched.map { it.title }
                                         traktWatchedTitles = titles
+                                        prefs.setCachedTraktWatchedTitles(titles, activeProfile.email)
                                         collected.addAll(titles)
                                         val enrichedWatched = TvDataProviders.enrichMoviePicksWithArtwork(watched.take(18), prefs.getTmdbApiKey())
                                         watchAgainPicks = (enrichedWatched + watchAgainPicks)
@@ -1915,9 +1926,10 @@ private fun FuturisticBloodTvApp(
         var isModalDetailsLoading by remember(pick.title) { mutableStateOf(true) }
         var isWatched by remember(pick.title, traktWatchedTitles) {
             val norm = TvDataProviders.normalizeWatchTitle(pick.title)
+            val allWatched = prefs.getWatchedTitles(activeProfile.email) + traktWatchedTitles + prefs.getCachedTraktWatchedTitles(activeProfile.email)
             mutableStateOf(
                 prefs.isTitleWatched(pick.title, activeProfile.email) ||
-                    traktWatchedTitles.any { TvDataProviders.normalizeWatchTitle(it) == norm }
+                    allWatched.any { TvDataProviders.normalizeWatchTitle(it) == norm }
             )
         }
         var inWatchlist by remember(pick.title, watchLaterPicks) {
@@ -2365,7 +2377,9 @@ private fun FuturisticBloodTvApp(
                                 val norm = TvDataProviders.normalizeWatchTitle(pick.title)
                                 if (isWatched) {
                                     prefs.unmarkTitleWatched(pick.title, activeProfile.email)
-                                    traktWatchedTitles = traktWatchedTitles.filterNot { TvDataProviders.normalizeWatchTitle(it) == norm }
+                                    val updatedTrakt = traktWatchedTitles.filterNot { TvDataProviders.normalizeWatchTitle(it) == norm }
+                                    traktWatchedTitles = updatedTrakt
+                                    prefs.setCachedTraktWatchedTitles(updatedTrakt, activeProfile.email)
                                     watchAgainPicks = watchAgainPicks.filterNot { TvDataProviders.normalizeWatchTitle(it.title) == norm }
                                     isWatched = false
                                     if (traktTok.isNotBlank() && traktCid.isNotBlank()) {
