@@ -1070,8 +1070,54 @@ private fun FuturisticBloodTvApp(
                         phoneSetupUrl = phoneSetupServer.start()
                     },
                     onRefreshAll = {
-                        profiles = TvDataProviders.loadProfiles(context, prefs)
-                        runGeminiPersonalization(interactiveOAuth = false)
+                        scope.launch {
+                            oauthStatusMsg = "Syncing Trakt.tv history, Watchlist & refreshing Gemini AI..."
+                            profiles = TvDataProviders.loadProfiles(context, prefs)
+                            val collected = mutableListOf<String>()
+                            val traktTok = prefs.getTraktAccessToken(activeProfile.email)
+                            val traktCid = prefs.getTraktClientId(activeProfile.email)
+                            val traktUser = prefs.getTraktUsername(activeProfile.email)
+                            val fbPkg = rawApps.firstOrNull { it.isMedia && !it.packageName.contains("youtube", true) }?.packageName
+                                ?: rawApps.firstOrNull { it.isMedia }?.packageName.orEmpty()
+                            if (traktTok.isNotBlank() && traktCid.isNotBlank()) {
+                                YouTubeAndOAuth.fetchTraktWatchedPicks(traktTok, traktCid, fbPkg).onSuccess { watched ->
+                                    if (watched.isNotEmpty()) {
+                                        val titles = watched.map { it.title }
+                                        traktWatchedTitles = titles
+                                        collected.addAll(titles)
+                                        val enrichedWatched = TvDataProviders.enrichMoviePicksWithArtwork(watched.take(18), prefs.getTmdbApiKey())
+                                        watchAgainPicks = (enrichedWatched + watchAgainPicks)
+                                            .distinctBy { TvDataProviders.normalizeWatchTitle(it.title) }
+                                            .take(24)
+                                    }
+                                }
+                                YouTubeAndOAuth.fetchTraktAuthenticatedWatchlist(traktTok, traktCid, fbPkg).onSuccess { wl ->
+                                    if (wl.isNotEmpty()) {
+                                        collected.addAll(wl.map { it.title })
+                                        val enrichedWl = TvDataProviders.enrichMoviePicksWithArtwork(wl, prefs.getTmdbApiKey())
+                                        val allWatchedNorm = (prefs.getWatchedTitles(activeProfile.email) + traktWatchedTitles)
+                                            .map { TvDataProviders.normalizeWatchTitle(it) }.toSet()
+                                        watchLaterPicks = (enrichedWl + prefs.getWatchlistPicks(activeProfile.email))
+                                            .distinctBy { TvDataProviders.normalizeWatchTitle(it.title) }
+                                            .filterNot { allWatchedNorm.contains(TvDataProviders.normalizeWatchTitle(it.title)) }
+                                    }
+                                }
+                            } else if (traktUser.isNotBlank() && traktCid.isNotBlank()) {
+                                YouTubeAndOAuth.fetchTraktRecentHistory(traktUser, traktCid).onSuccess { hist ->
+                                    traktWatchedTitles = hist
+                                    collected.addAll(hist)
+                                }
+                            }
+                            if (collected.isNotEmpty()) {
+                                extraWatchHistory = collected.distinct()
+                            }
+                            // Reset previous Gemini picks so Gemini generates a completely fresh batch from the latest Trakt data
+                            geminiMoviePicks = emptyList()
+                            geminiCards = emptyList()
+                            liveSearchResults = emptyList()
+                            runGeminiPersonalization(interactiveOAuth = false)
+                            oauthStatusMsg = "Synced ${traktWatchedTitles.size} watched & ${watchLaterPicks.size} watchlist titles — Gemini AI refreshed!"
+                        }
                     }
                 )
             }

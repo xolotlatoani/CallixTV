@@ -277,6 +277,12 @@ internal fun SystemTabContent(
                         Color(0xFFED1C24),
                         onConnectTrakt
                     )
+                    CyberPill(
+                        "↻ Sync Trakt & Refresh AI",
+                        false,
+                        Color(0xFFC084FC),
+                        onRefreshAll
+                    )
                     CyberPill("Android Settings", false, Color.White.copy(alpha = 0.25f), onOpenAndroidSettings)
                 }
             }
