@@ -1,0 +1,46 @@
+name: Bug Report
+description: Report a bug or crash in CallixTV
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue with **CallixTV**! Please fill out the details below so we can reproduce and fix it quickly.
+  - type: input
+    id: version
+    attributes:
+      label: CallixTV Version
+      placeholder: "e.g. v0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Android TV Device & OS Version
+      placeholder: "e.g. Hisense 4K Android TV 10 (armeabi-v7a) / NVIDIA Shield TV (arm64-v8a)"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear description of the bug and what you expected to happen instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Go to '...'
+        2. Press '...' on remote
+        3. See error
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or Screenshots (Optional)
+      description: Paste any relevant `adb logcat` output (please remove any personal API keys or emails).
+      render: shell
