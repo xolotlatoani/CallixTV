@@ -79,7 +79,15 @@ data class MoviePick(
     val reason: String,
     val actionPackage: String = "",
     val posterUrl: String = "",
-    val overview: String = ""
+    val overview: String = "",
+    val accessType: String = ""
+)
+
+data class WatchProviderInfo(
+    val platform: String,
+    val actionPackage: String,
+    val accessType: String,
+    val detailLine: String
 )
 
 data class HeroSpotlight(
