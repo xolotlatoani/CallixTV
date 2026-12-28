@@ -48,7 +48,7 @@ jobs:
           echo "$CALLIX_KEYSTORE_BASE64" | base64 --decode > "${{ runner.temp }}/callixtv-release.jks"
 
       - name: Build Signed Release APK
-        working-directory: android-app
+        working-directory: app
         env:
           CALLIX_KEYSTORE_PATH: ${{ runner.temp }}/callixtv-release.jks
           CALLIX_KEYSTORE_PASSWORD: ${{ secrets.CALLIX_KEYSTORE_PASSWORD }}
@@ -65,7 +65,7 @@ jobs:
           TAG="${{ github.event.inputs.tag || github.ref_name }}"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           APK_OUT="CallixTV-${TAG}-universal.apk"
-          cp android-app/app/build/outputs/apk/release/app-release.apk "$APK_OUT"
+          cp app/app/build/outputs/apk/release/app-release.apk "$APK_OUT"
           echo "apk=$APK_OUT" >> "$GITHUB_OUTPUT"
           sha256sum "$APK_OUT" > "${APK_OUT}.sha256"
 

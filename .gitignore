@@ -3,12 +3,12 @@
 *.wasm.tmp
 
 # Android / Gradle
-android-app/.gradle/
-android-app/build/
-android-app/app/build/
-android-app/local.properties
-android-app/captures/
-android-app/.idea/
+app/.gradle/
+app/build/
+app/app/build/
+app/local.properties
+app/captures/
+app/.idea/
 *.iml
 *.apk
 *.aab
