@@ -26,21 +26,21 @@ Because the Blood engine compiles to portable 32-bit `wasm32-wasi` and runs insi
   <tr>
     <td align="center" width="50%">
       <strong>For You — Multi-User Profile Switcher, Rotating AI Hero Carousel &amp; Cozy Weather Hearth</strong><br/>
-      <img src="https://raw.githubusercontent.com/xolotlatoani/CallixTV/main/docs/screenshots/home-hero.png" alt="CallixTV Home Hero Carousel" width="100%" />
+      <img src="https://raw.githubusercontent.com/xolotlatoani/CallixTV/main/docs/screenshots/home-hero.png?v=2" alt="CallixTV Home Hero Carousel" width="100%" />
     </td>
     <td align="center" width="50%">
       <strong>Discover — Dynamic Mood Chips, ✦ AI Recommended Movies/Shows &amp; Live Catalog</strong><br/>
-      <img src="https://raw.githubusercontent.com/xolotlatoani/CallixTV/main/docs/screenshots/discover.png" alt="CallixTV Discover AI Recommendations" width="100%" />
+      <img src="https://raw.githubusercontent.com/xolotlatoani/CallixTV/main/docs/screenshots/discover.png?v=2" alt="CallixTV Discover AI Recommendations" width="100%" />
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
       <strong>Full-Bleed Cinematic Title Modal — US Content Ratings, Advisories, Full Synopsis &amp; Trailer</strong><br/>
-      <img src="https://raw.githubusercontent.com/xolotlatoani/CallixTV/main/docs/screenshots/title-modal.png" alt="CallixTV Full-Bleed Cinematic Title Modal" width="100%" />
+      <img src="https://raw.githubusercontent.com/xolotlatoani/CallixTV/main/docs/screenshots/title-modal.png?v=2" alt="CallixTV Full-Bleed Cinematic Title Modal" width="100%" />
     </td>
     <td align="center" width="50%">
       <strong>Apps — Clean Ad-Free Grid &amp; Pin Favorites</strong><br/>
-      <img src="https://raw.githubusercontent.com/xolotlatoani/CallixTV/main/docs/screenshots/apps.png" alt="CallixTV Apps Grid" width="100%" />
+      <img src="https://raw.githubusercontent.com/xolotlatoani/CallixTV/main/docs/screenshots/apps.png?v=2" alt="CallixTV Apps Grid" width="100%" />
     </td>
   </tr>
 </table>
