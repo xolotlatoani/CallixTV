@@ -341,8 +341,9 @@ private fun FuturisticBloodTvApp(
                     query = ""
                 )
             }
+            val watchedSet = prefs.getWatchedTitles(activeProfile.email).map { it.lowercase(Locale.US) }.toSet()
             val personalizedPicks = TvDataProviders.personalizeMoviePicksUpfront(
-                picks = computed.moviePicks,
+                picks = computed.moviePicks.filterNot { watchedSet.contains(it.title.lowercase(Locale.US)) },
                 usageHistory = usageHistory,
                 weather = wx,
                 hour = now.get(Calendar.HOUR_OF_DAY)
@@ -423,6 +424,7 @@ private fun FuturisticBloodTvApp(
                 youtubeLiked = youtubeVideos,
                 youtubeChannels = youtubeChannels,
                 extraHistory = extraWatchHistory,
+                alreadyWatched = prefs.getWatchedTitles(activeProfile.email),
                 customPrompt = customPrompt
             )
             res.onSuccess { bundle ->
@@ -1544,6 +1546,7 @@ private fun FuturisticBloodTvApp(
         var contentRating by remember(pick.title) { mutableStateOf("") }
         var ratingAdvisory by remember(pick.title) { mutableStateOf("") }
         var trailerUrl by remember(pick.title) { mutableStateOf("") }
+        var isWatched by remember(pick.title) { mutableStateOf(prefs.isTitleWatched(pick.title, activeProfile.email)) }
         var expandDesc by remember(pick.title) { mutableStateOf(false) }
 
         LaunchedEffect(pick.title) {
@@ -1769,6 +1772,22 @@ private fun FuturisticBloodTvApp(
                                 onClick = { expandDesc = !expandDesc }
                             )
                         }
+                        CyberPill(
+                            label = if (isWatched) "✓ Watched" else "Mark Watched",
+                            active = isWatched,
+                            accent = Color(0xFF4ADE80),
+                            onClick = {
+                                if (isWatched) {
+                                    prefs.unmarkTitleWatched(pick.title, activeProfile.email)
+                                    isWatched = false
+                                } else {
+                                    prefs.markTitleWatched(pick.title, activeProfile.email)
+                                    isWatched = true
+                                    rawWatchNext = rawWatchNext.filterNot { it.title.equals(pick.title, ignoreCase = true) }
+                                    recomputeWithBlood(watchNext = rawWatchNext)
+                                }
+                            }
+                        )
                         CyberPill(
                             label = "+ Play Next",
                             active = false,
