@@ -296,6 +296,21 @@ internal fun DiscoverTabContent(
             }
         }
 
+        // Shimmer Skeleton Row while Discover is loading fresh catalog/AI picks (zero blank flash!)
+        if (isSearching && aiMovies.isEmpty() && movies.isEmpty() && shows.isEmpty()) {
+            item {
+                Box(modifier = Modifier.padding(horizontal = 44.dp)) {
+                    SectionTitle(
+                        title = "Curating Your Streaming Picks...",
+                        subtitle = "Matching titles included on your installed apps",
+                        accent = theme.primaryGlow
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                CallixShimmerCardRow(count = 4, accent = theme.primaryGlow)
+            }
+        }
+
         // 1. AI Recommended Movies (shown when Gemini is active; cleanly skipped for non-Gemini users)
         if (aiMovies.isNotEmpty()) {
             item {

@@ -302,6 +302,67 @@ object YouTubeAndOAuth {
     }
 
     /**
+     * Automatically scrobbles / syncs a finished (>=80%) or manually marked-watched Movie/Show
+     * straight into the active profile's Trakt.tv history (`POST /sync/history`) using their PKCE OAuth token.
+     */
+    suspend fun syncTitleToTraktHistory(
+        accessToken: String,
+        clientId: String,
+        title: String,
+        mediaTypeHint: String = ""
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (accessToken.isBlank() || clientId.isBlank() || title.isBlank()) return@withContext false
+        syncTitleToTraktHistorySync(accessToken, clientId, title, mediaTypeHint)
+    }
+
+    fun syncTitleToTraktHistorySync(
+        accessToken: String,
+        clientId: String,
+        title: String,
+        mediaTypeHint: String = ""
+    ): Boolean = runCatching {
+        if (accessToken.isBlank() || clientId.isBlank() || title.isBlank()) return@runCatching false
+        val cleanTitle = TvDataProviders.normalizeWatchTitle(title).ifBlank { title.trim() }
+        val searchType = when {
+            mediaTypeHint.equals("MOVIE", ignoreCase = true) -> "movie"
+            mediaTypeHint.equals("SERIES", ignoreCase = true) -> "show"
+            else -> "movie,show"
+        }
+        val searchReq = Request.Builder()
+            .url("https://api.trakt.tv/search/$searchType?query=${Uri.encode(cleanTitle)}&limit=1")
+            .header("Content-Type", "application/json")
+            .header("trakt-api-version", "2")
+            .header("trakt-api-key", clientId.trim())
+            .build()
+
+        var kind = ""
+        var traktId = -1
+        http.newCall(searchReq).execute().use { res ->
+            if (!res.isSuccessful) return@use
+            val arr = org.json.JSONArray(res.body?.string().orEmpty())
+            if (arr.length() == 0) return@use
+            val first = arr.getJSONObject(0)
+            kind = first.optString("type", "")
+            val obj = first.optJSONObject(kind) ?: return@use
+            traktId = obj.optJSONObject("ids")?.optInt("trakt", -1) ?: -1
+        }
+        if (traktId <= 0 || (kind != "movie" && kind != "show")) return@runCatching false
+
+        val payloadKey = if (kind == "movie") "movies" else "shows"
+        val entry = JSONObject().put("ids", JSONObject().put("trakt", traktId))
+        val body = JSONObject().put(payloadKey, org.json.JSONArray().put(entry)).toString()
+        val syncReq = Request.Builder()
+            .url("https://api.trakt.tv/sync/history")
+            .header("Content-Type", "application/json")
+            .header("Authorization", "Bearer ${accessToken.trim()}")
+            .header("trakt-api-version", "2")
+            .header("trakt-api-key", clientId.trim())
+            .post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+        http.newCall(syncReq).execute().use { it.isSuccessful }
+    }.getOrDefault(false)
+
+    /**
      * Fetches the signed-in user's personal Trakt Watchlist (`/users/me/watchlist`),
      * which also automatically includes items synced from Reelgood's Trakt Two-Way Sync!
      */
