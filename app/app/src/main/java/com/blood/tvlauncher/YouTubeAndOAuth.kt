@@ -31,21 +31,15 @@ data class TmdbAuthStart(
     val approveUrl: String
 )
 
-data class TraktDeviceAuthStart(
-    val deviceCode: String,
-    val userCode: String,
-    val verificationUrl: String,
-    val expiresInSec: Int,
-    val intervalSec: Int
+data class PkcePair(
+    val verifier: String,
+    val challenge: String
 )
 
-sealed class TraktPollResult {
-    data object Pending : TraktPollResult()
-    data class Authorized(val accessToken: String, val refreshToken: String) : TraktPollResult()
-    data object Expired : TraktPollResult()
-    data object Denied : TraktPollResult()
-    data class Error(val message: String) : TraktPollResult()
-}
+data class TraktTokenBundle(
+    val accessToken: String,
+    val refreshToken: String
+)
 
 object YouTubeAndOAuth {
     private val http = OkHttpClient.Builder()
@@ -183,73 +177,77 @@ object YouTubeAndOAuth {
     }
 
     /**
-     * Starts Trakt.tv Device Authentication OAuth so end users sign in with their existing
-     * Trakt account at trakt.tv/activate (no developer app or API key needed per user).
+     * Generates a cryptographic PKCE verifier (64 chars) and S256 base64url challenge
+     * for Trakt.tv OAuth 2.0 PKCE sign-in (requires ONLY Client ID — no Client Secret).
      */
-    suspend fun startTraktDeviceOAuth(clientId: String): Result<TraktDeviceAuthStart> = withContext(Dispatchers.IO) {
-        if (clientId.isBlank()) {
-            return@withContext Result.failure(
-                IllegalStateException("Trakt OAuth app credentials are not configured in this build.")
-            )
-        }
+    fun generatePkcePair(): PkcePair {
+        val bytes = ByteArray(48)
+        java.security.SecureRandom().nextBytes(bytes)
+        val verifier = android.util.Base64.encodeToString(
+            bytes,
+            android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP
+        )
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII))
+        val challenge = android.util.Base64.encodeToString(
+            digest,
+            android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP
+        )
+        return PkcePair(verifier = verifier, challenge = challenge)
+    }
+
+    /**
+     * Builds the Trakt.tv OAuth 2.0 PKCE authorize URL so users sign in with their existing
+     * Trakt account and bounce straight back to the TV.
+     */
+    fun buildTraktPkceAuthUrl(
+        clientId: String,
+        redirectUri: String,
+        codeChallenge: String,
+        state: String
+    ): String {
+        return "https://auth.trakt.tv/oauth/authorize" +
+            "?response_type=code" +
+            "&client_id=${Uri.encode(clientId.trim())}" +
+            "&redirect_uri=${Uri.encode(redirectUri.trim())}" +
+            "&code_challenge=${Uri.encode(codeChallenge)}" +
+            "&code_challenge_method=S256" +
+            "&state=${Uri.encode(state)}"
+    }
+
+    /**
+     * Exchanges a Trakt PKCE authorization code + verifier for OAuth tokens (Client ID only, no secret!).
+     */
+    suspend fun exchangeTraktPkceCode(
+        code: String,
+        clientId: String,
+        redirectUri: String,
+        codeVerifier: String
+    ): Result<TraktTokenBundle> = withContext(Dispatchers.IO) {
         runCatching {
-            val payload = JSONObject().put("client_id", clientId.trim()).toString()
+            val payload = JSONObject()
+                .put("code", code.trim())
+                .put("client_id", clientId.trim())
+                .put("redirect_uri", redirectUri.trim())
+                .put("grant_type", "authorization_code")
+                .put("code_verifier", codeVerifier)
+                .toString()
             val req = Request.Builder()
-                .url("https://api.trakt.tv/oauth/device/code")
+                .url("https://auth.trakt.tv/oauth/token")
                 .header("Content-Type", "application/json")
+                .header("trakt-api-version", "2")
+                .header("trakt-api-key", clientId.trim())
                 .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
             http.newCall(req).execute().use { res ->
                 val body = res.body?.string().orEmpty()
-                if (!res.isSuccessful) throw IllegalStateException("Trakt device code error ${res.code}")
+                if (!res.isSuccessful) throw IllegalStateException("Trakt PKCE token error ${res.code}")
                 val o = JSONObject(body)
-                TraktDeviceAuthStart(
-                    deviceCode = o.optString("device_code", ""),
-                    userCode = o.optString("user_code", ""),
-                    verificationUrl = o.optString("verification_url", "https://trakt.tv/activate"),
-                    expiresInSec = o.optInt("expires_in", 600),
-                    intervalSec = o.optInt("interval", 5).coerceAtLeast(3)
-                )
+                val access = o.optString("access_token", "")
+                val refresh = o.optString("refresh_token", "")
+                if (access.isBlank()) throw IllegalStateException("Empty Trakt access token")
+                TraktTokenBundle(accessToken = access, refreshToken = refresh)
             }
         }
-    }
-
-    /**
-     * Polls Trakt.tv Device OAuth token endpoint until the user approves on trakt.tv/activate.
-     */
-    suspend fun pollTraktDeviceToken(
-        deviceCode: String,
-        clientId: String,
-        clientSecret: String
-    ): TraktPollResult = withContext(Dispatchers.IO) {
-        runCatching {
-            val payload = JSONObject()
-                .put("code", deviceCode)
-                .put("client_id", clientId.trim())
-                .put("client_secret", clientSecret.trim())
-                .toString()
-            val req = Request.Builder()
-                .url("https://api.trakt.tv/oauth/device/token")
-                .header("Content-Type", "application/json")
-                .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
-                .build()
-            http.newCall(req).execute().use { res ->
-                when (res.code) {
-                    200 -> {
-                        val o = JSONObject(res.body?.string().orEmpty())
-                        val access = o.optString("access_token", "")
-                        val refresh = o.optString("refresh_token", "")
-                        if (access.isNotBlank()) TraktPollResult.Authorized(access, refresh)
-                        else TraktPollResult.Error("Empty Trakt access token")
-                    }
-                    400 -> TraktPollResult.Pending
-                    404, 410 -> TraktPollResult.Expired
-                    418 -> TraktPollResult.Denied
-                    429 -> TraktPollResult.Pending
-                    else -> TraktPollResult.Error("Trakt HTTP ${res.code}")
-                }
-            }
-        }.getOrElse { TraktPollResult.Error(it.message ?: "Trakt poll error") }
     }
 
     /**

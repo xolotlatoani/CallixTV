@@ -25,8 +25,10 @@ android {
         targetSdk = 35
         versionCode = (project.findProperty("callixVersionCode")?.toString()?.toIntOrNull()) ?: 1
         versionName = (project.findProperty("callixVersionName")?.toString()) ?: "0.1.0"
-        buildConfigField("String", "TRAKT_CLIENT_ID", "\"${secretProp("CALLIX_TRAKT_CLIENT_ID", "callix.trakt.clientId")}\"")
-        buildConfigField("String", "TRAKT_CLIENT_SECRET", "\"${secretProp("CALLIX_TRAKT_CLIENT_SECRET", "callix.trakt.clientSecret")}\"")
+        val traktClientId = secretProp("CALLIX_TRAKT_CLIENT_ID", "callix.trakt.clientId")
+            .ifBlank { "x20u7Kb0-tCl1_qjeecAiqvnb0-5mtKKNdSyamBm7uc" }
+        buildConfigField("String", "TRAKT_CLIENT_ID", "\"$traktClientId\"")
+        buildConfigField("String", "TRAKT_REDIRECT_URI", "\"https://xolotlatoani.github.io/CallixTV/trakt-callback.html\"")
     }
 
     signingConfigs {

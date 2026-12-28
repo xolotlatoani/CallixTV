@@ -105,16 +105,8 @@ class LauncherPrefs(context: Context) {
             .putString("trakt_app_client_id", id.trim())
             .apply()
 
-    fun getTraktClientSecret(): String {
-        val builtIn = BuildConfig.TRAKT_CLIENT_SECRET.trim()
-        if (builtIn.isNotBlank()) return builtIn
-        return prefs.getString("trakt_app_client_secret", "").orEmpty()
-    }
-    fun setTraktClientSecret(secret: String) =
-        prefs.edit().putString("trakt_app_client_secret", secret.trim()).apply()
-
     fun hasTraktAppCredentials(): Boolean =
-        getTraktClientId().isNotBlank() && getTraktClientSecret().isNotBlank()
+        getTraktClientId().isNotBlank()
 
     fun isTraktLinked(email: String = getActiveProfileEmail()): Boolean =
         getTraktAccessToken(email).isNotBlank() ||
