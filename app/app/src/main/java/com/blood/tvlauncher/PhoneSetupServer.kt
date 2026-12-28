@@ -246,6 +246,8 @@ class PhoneSetupServer(
         val hasTmdbKey = prefs.getTmdbApiKey().isNotBlank()
         val hasTmdbSession = prefs.getTmdbSessionId().isNotBlank()
         val hasGemini = prefs.getGeminiApiKey().isNotBlank()
+        val traktUser = prefs.getTraktUsername()
+        val hasTrakt = prefs.isTraktLinked()
         val prof = esc(prefs.getActiveProfileEmail().ifBlank { prefs.getCustomProfileName() })
 
         val tmdbStatus = when {
@@ -254,6 +256,7 @@ class PhoneSetupServer(
             else -> "<span class='badge muted'>NEEDS APP KEY</span>"
         }
         val geminiStatus = if (hasGemini) "<span class='badge green'>AI ACTIVE</span>" else "<span class='badge muted'>OPTIONAL</span>"
+        val traktStatus = if (hasTrakt) "<span class='badge green'>✓ LINKED (@${esc(traktUser)})</span>" else "<span class='badge muted'>OPTIONAL</span>"
 
         return """
             <!doctype html>
@@ -321,12 +324,12 @@ class PhoneSetupServer(
                 </div>
 
                 <div class="card">
-                  <h2>Trakt.tv Cross-Platform History <span class='badge blue'>OPTIONAL</span></h2>
-                  <p>Pull your watched movies &amp; shows from Netflix, HBO Max, Hulu, Disney+, Prime &amp; Plex into Gemini recommendations.</p>
+                  <h2>Trakt.tv History (Active Profile) $traktStatus</h2>
+                  <p>Saved uniquely for <b>$prof</b>. Pulls your watched Netflix, HBO Max, Hulu, Disney+, Prime &amp; Plex history into Gemini.</p>
                   <form method="POST" action="/">
-                    <input name="trakt_username" value="${esc(prefs.getTraktUsername())}" placeholder="Trakt username (e.g. juan_tv)" />
+                    <input name="trakt_username" value="${esc(traktUser)}" placeholder="Trakt username (e.g. juan_tv)" />
                     <input name="trakt_client_id" style="margin-top:8px;" placeholder="${if (prefs.getTraktClientId().isNotBlank()) "Trakt Client ID Saved (leave blank to keep)" else "Trakt API Client ID"}" />
-                    <button type="submit" class="btn">Save Trakt History Sync</button>
+                    <button type="submit" class="btn">${if (hasTrakt) "✓ Update Trakt Sync" else "Save Trakt History Sync"}</button>
                     <div class="hint">Free app key: <a href="https://trakt.tv/oauth/applications" target="_blank">trakt.tv/oauth/applications</a></div>
                   </form>
                 </div>
