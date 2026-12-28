@@ -866,60 +866,77 @@ private fun FuturisticBloodTvApp(
         }
     }
 
-    // Phone Setup Modal (configure Weather City, TMDB, Gemini right from your phone browser!)
+    // Standardized CallixModal: Phone Setup QR (connect Gemini AI, YouTube & TMDB from your phone!)
     phoneSetupUrl?.let { url ->
-        AlertDialog(
-            onDismissRequest = {
+        CallixModal(
+            badge = "PHONE SETUP • WI-FI",
+            title = "Set Up CallixTV From Your Phone",
+            accent = theme.primaryGlow,
+            onDismiss = {
                 phoneSetupServer.stop()
                 phoneSetupUrl = null
             },
-            containerColor = Color(0xFF121622),
-            title = { Text("Set Up From Your Phone", color = TextBright) },
-            text = {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(18.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    QrCodeBox(content = url, sizeDp = 160)
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = "Scan this QR code with your phone camera (same Wi-Fi) to connect Gemini AI personalization and TMDB Watchlist with zero TV typing:",
-                            color = TextMuted,
-                            fontSize = 13.sp
+            actions = {
+                CyberPill(
+                    label = "Done",
+                    active = true,
+                    accent = theme.primaryGlow,
+                    onClick = {
+                        phoneSetupServer.stop()
+                        phoneSetupUrl = null
+                    }
+                )
+            }
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(22.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                QrCodeBox(content = url, sizeDp = 172)
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        HudChip(
+                            if (prefs.getGeminiApiKey().isNotBlank()) "✓ GEMINI" else "GEMINI",
+                            if (prefs.getGeminiApiKey().isNotBlank()) Color(0xFF4ADE80) else Color(0xFFC084FC)
                         )
+                        HudChip(
+                            if (prefs.getTmdbSessionId().isNotBlank()) "✓ TMDB" else "TMDB",
+                            if (prefs.getTmdbSessionId().isNotBlank()) Color(0xFF4ADE80) else theme.secondaryGlow
+                        )
+                        HudChip(
+                            if (youtubeVideos.isNotEmpty()) "✓ YOUTUBE" else "YOUTUBE",
+                            if (youtubeVideos.isNotEmpty()) Color(0xFF4ADE80) else Color(0xFFFF0033)
+                        )
+                    }
+                    Text(
+                        text = "Scan with your phone camera (same Wi-Fi) to configure Gemini AI for ${activeProfile.name}, connect YouTube, and 1-tap sign in to TMDB:",
+                        color = Color(0xFFCBD5E1),
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(GlassCard)
+                            .border(1.dp, theme.secondaryGlow.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                    ) {
                         Text(
                             text = url,
                             color = theme.secondaryGlow,
                             fontSize = 17.sp,
                             fontWeight = FontWeight.ExtraBold
                         )
-                        Text(
-                            text = "Tap \"Send & Save to TV\" on your phone and your TV updates live.",
-                            color = TextMuted,
-                            fontSize = 12.sp
-                        )
                     }
-                }
-            },
-            confirmButton = {
-                Button(
-                    colors = ButtonDefaults.buttonColors(containerColor = theme.primaryGlow),
-                    onClick = {
-                        phoneSetupServer.stop()
-                        phoneSetupUrl = null
-                        if (prefs.getTmdbApiKey().isNotBlank() && prefs.getTmdbSessionId().isBlank()) {
-                            scope.launch {
-                                YouTubeAndOAuth.startTmdbPhoneOAuth(prefs.getTmdbApiKey()).onSuccess { start ->
-                                    tmdbPendingAuth = start
-                                }
-                            }
-                        }
-                    }
-                ) {
-                    Text("Done", color = Color.Black, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "Changes sync straight to your TV in real time — zero remote typing.",
+                        color = TextMuted,
+                        fontSize = 12.sp
+                    )
                 }
             }
-        )
+        }
     }
 
     // TMDB Phone-Approval OAuth Modal (approve on your phone, zero typing on TV!)
@@ -990,7 +1007,7 @@ private fun FuturisticBloodTvApp(
         )
     }
 
-    // Feature-Rich Contextual Modal for Personal Brief Cards (Weather / Watch Habits / Vibe / Calendar / Health / Account)
+    // Standardized CallixModal for Personal Brief & Profile Cards
     selectedInsight?.let { card ->
         val tag = card.tag.uppercase(Locale.US)
         val modalAccent = when {
@@ -1000,41 +1017,70 @@ private fun FuturisticBloodTvApp(
             tag.contains("CALENDAR") -> Color(0xFF38BDF8)
             else -> theme.secondaryGlow
         }
-        AlertDialog(
-            onDismissRequest = { selectedInsight = null },
-            containerColor = Color(0xFF0F1422),
-            title = {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(modalAccent)
-                            )
-                            Text(
-                                text = tag,
-                                color = modalAccent,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = 1.4.sp
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(card.title, color = TextBright, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        CallixModal(
+            badge = tag,
+            title = card.title,
+            accent = modalAccent,
+            onDismiss = { selectedInsight = null },
+            actions = {
+                when {
+                    tag.contains("WEATHER") -> {
+                        CyberPill(
+                            label = "↻ Refresh Weather",
+                            active = true,
+                            accent = modalAccent,
+                            onClick = {
+                                selectedInsight = null
+                                scope.launch {
+                                    val fresh = TvDataProviders.fetchWeather(context, prefs)
+                                    if (fresh.condition.isNotBlank()) {
+                                        weather = fresh
+                                        recomputeWithBlood(wx = fresh)
+                                    }
+                                }
+                            }
+                        )
+                    }
+                    tag.contains("ACCOUNT") -> {
+                        CyberPill(
+                            label = "Switch Account",
+                            active = true,
+                            accent = modalAccent,
+                            onClick = {
+                                selectedInsight = null
+                                launchTvGoogleAccountPicker()
+                            }
+                        )
+                    }
+                    tag.contains("VIBE") -> {
+                        CyberPill(
+                            label = "✦ Explore Discover",
+                            active = true,
+                            accent = modalAccent,
+                            onClick = {
+                                selectedInsight = null
+                                activeTab = NavTab.DISCOVER
+                            }
+                        )
+                    }
+                    else -> {
+                        CyberPill(
+                            label = "Done",
+                            active = true,
+                            accent = modalAccent,
+                            onClick = { selectedInsight = null }
+                        )
                     }
                 }
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                CyberPill(
+                    label = "Close",
+                    active = false,
+                    accent = Color.White.copy(alpha = 0.3f),
+                    onClick = { selectedInsight = null }
+                )
+            }
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     when {
                         tag.contains("WEATHER") -> {
                             // Hero Temperature & Condition Glass Card
@@ -1498,64 +1544,7 @@ private fun FuturisticBloodTvApp(
                         }
                     }
                 }
-            },
-            confirmButton = {
-                when {
-                    tag.contains("WEATHER") -> {
-                        Button(
-                            colors = ButtonDefaults.buttonColors(containerColor = modalAccent),
-                            onClick = {
-                                selectedInsight = null
-                                scope.launch {
-                                    val fresh = TvDataProviders.fetchWeather(context, prefs)
-                                    if (fresh.condition.isNotBlank()) {
-                                        weather = fresh
-                                        recomputeWithBlood(wx = fresh)
-                                    }
-                                }
-                            }
-                        ) {
-                            Text("Refresh Weather", color = Color.Black, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                    tag.contains("ACCOUNT") -> {
-                        Button(
-                            colors = ButtonDefaults.buttonColors(containerColor = modalAccent),
-                            onClick = {
-                                selectedInsight = null
-                                launchTvGoogleAccountPicker()
-                            }
-                        ) {
-                            Text("Switch Account", color = Color.Black, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                    tag.contains("VIBE") -> {
-                        Button(
-                            colors = ButtonDefaults.buttonColors(containerColor = modalAccent),
-                            onClick = {
-                                selectedInsight = null
-                                activeTab = NavTab.DISCOVER
-                            }
-                        ) {
-                            Text("Explore Discover", color = Color.Black, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                    else -> {
-                        Button(
-                            colors = ButtonDefaults.buttonColors(containerColor = modalAccent),
-                            onClick = { selectedInsight = null }
-                        ) {
-                            Text("Done", color = Color.Black, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { selectedInsight = null }) {
-                    Text("Close", color = TextMuted)
-                }
-            }
-        )
+        }
     }
 
     // Full-Bleed Cinematic Title Detail Modal (Backdrop Artwork + Content Rating/Advisories + Expandable Description + Watch)
@@ -2194,6 +2183,8 @@ private fun HubTabContent(
                 "Ready to watch, $firstName"
             )
             val welcomeLine = welcomeGreetings[safeIdx % welcomeGreetings.size]
+            val aiBriefs = homeState.insights.filter { it.tag.contains("✦ AI") }
+            val activeAiBrief = if (aiBriefs.isNotEmpty()) aiBriefs[safeIdx % aiBriefs.size] else null
             val heroScale by animateFloatAsState(if (heroFocused) 1.015f else 1f, label = "heroScale")
 
             Box(
@@ -2323,6 +2314,27 @@ private fun HubTabContent(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        if (activeAiBrief != null) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFFC084FC).copy(alpha = 0.14f))
+                                    .border(1.dp, Color(0xFFC084FC).copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text("✦ AI", color = Color(0xFFC084FC), fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                                Text(
+                                    text = "${activeAiBrief.title}: ${activeAiBrief.body}",
+                                    color = TextBright,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
 
                     // Bottom: Clean Watch Hint + 3-Dot Carousel Indicator
@@ -2545,11 +2557,14 @@ private fun HubTabContent(
                 )
             }
             Spacer(modifier = Modifier.height(4.dp))
+            val localOnlyInsights = remember(homeState.insights) {
+                homeState.insights.filterNot { it.tag.contains("✦ AI") }
+            }
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 44.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                items(homeState.insights) { card ->
+                items(localOnlyInsights) { card ->
                     RichInsightWidget(
                         card = card,
                         weather = weather,
@@ -3266,7 +3281,7 @@ private fun SystemTabContent(
         }
     }
 
-    // Interactive Data Source & Privacy Inspector Modal
+    // Standardized Feature-Rich Data Source & Privacy Inspector Modal
     selectedDataSource?.let { src ->
         val badgeColor = when (src.badge) {
             "ON-DEVICE", "LOCAL ONLY" -> Color(0xFF4ADE80)
@@ -3274,68 +3289,204 @@ private fun SystemTabContent(
             "TMDB SYNCED", "ACTIVE" -> theme.primaryGlow
             else -> theme.secondaryGlow
         }
-        AlertDialog(
-            onDismissRequest = { selectedDataSource = null },
-            containerColor = Color(0xFF0F1422),
-            title = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    HudChip(src.badge, badgeColor)
-                    Text(src.title, color = TextBright, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold)
-                }
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        val isPureLocal = src.badge == "ON-DEVICE" || src.badge == "LOCAL ONLY"
+        CallixModal(
+            badge = "TRANSPARENCY  •  ${src.badge}",
+            title = src.title,
+            accent = badgeColor,
+            onDismiss = { selectedDataSource = null },
+            actions = {
+                CyberPill(
+                    label = "Got It",
+                    active = true,
+                    accent = badgeColor,
+                    onClick = { selectedDataSource = null }
+                )
+            }
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                // 1. 3-Column Privacy Telemetry KPI Strip
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Column(
                         modifier = Modifier
-                            .fillMaxWidth()
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(badgeColor.copy(alpha = 0.12f))
+                            .border(1.dp, badgeColor.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                            .padding(11.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(if (isPureLocal) "100% LOCAL" else "DIRECT API", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = badgeColor)
+                        Text("Processing", fontSize = 10.sp, color = TextMuted)
+                    }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF4ADE80).copy(alpha = 0.10f))
+                            .border(1.dp, Color(0xFF4ADE80).copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                            .padding(11.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text("ZERO", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF4ADE80))
+                        Text("Cloud Storage", fontSize = 10.sp, color = TextMuted)
+                    }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
                             .clip(RoundedCornerShape(12.dp))
                             .background(GlassCard)
-                            .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(12.dp))
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+                            .padding(11.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Text("WHAT THIS FEATURE READS (ZERO CLOUD COLLECTION)", color = theme.primaryGlow, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
+                        Text("NO TRACKERS", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = TextBright)
+                        Text("Telemetry", fontSize = 10.sp, color = TextMuted)
+                    }
+                }
+
+                // 2. 2-Column Structured Read vs. Stays-Local Cards
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(GlassCard)
+                            .border(1.dp, theme.primaryGlow.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Text("WHAT THIS FEATURE READS", color = theme.primaryGlow, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
                         Text(src.collected, color = TextBright, fontSize = 12.sp, lineHeight = 17.sp)
                     }
 
                     Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
                             .background(Color(0xFF4ADE80).copy(alpha = 0.10f))
-                            .border(1.dp, Color(0xFF4ADE80).copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                            .border(1.dp, Color(0xFF4ADE80).copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Text("WHAT STAYS 100% LOCAL ON YOUR TV", color = Color(0xFF4ADE80), fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
+                        Text("STAYS 100% ON YOUR TV", color = Color(0xFF4ADE80), fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
                         Text(src.staysLocal, color = TextBright, fontSize = 12.sp, lineHeight = 17.sp)
                     }
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(GlassCard)
-                            .border(1.dp, badgeColor.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Text("EXTERNAL REQUESTS", color = badgeColor, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
-                        Text(src.externalEndpoints, color = Color(0xFFCBD5E1), fontSize = 12.sp, lineHeight = 17.sp)
-                    }
-
-                    Text("Control: ${src.controls}", color = TextMuted, fontSize = 11.sp)
                 }
-            },
-            confirmButton = {
-                Button(
-                    colors = ButtonDefaults.buttonColors(containerColor = badgeColor),
-                    onClick = { selectedDataSource = null }
+
+                // 3. External Network & Controls Bar
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(GlassCard)
+                        .border(1.dp, badgeColor.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text("Got It", color = Color.Black, fontWeight = FontWeight.Bold)
+                    Text("EXTERNAL NETWORK REQUESTS", color = badgeColor, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
+                    Text(src.externalEndpoints, color = Color(0xFFCBD5E1), fontSize = 12.sp, lineHeight = 17.sp)
+                    Text("Your Control: ${src.controls}", color = TextMuted, fontSize = 11.sp)
                 }
             }
-        )
+        }
+    }
+}
+
+/**
+ * Standardized CallixTV glass modal shell used across Personal Brief, Profile, Phone Setup,
+ * and Data Sources so every pop-up shares the same futuristic 10-foot TV visual language.
+ */
+@Composable
+private fun CallixModal(
+    badge: String,
+    title: String,
+    accent: Color,
+    onDismiss: () -> Unit,
+    actions: @Composable () -> Unit,
+    content: @Composable () -> Unit
+) {
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .width(700.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color(0xFF101626),
+                            Color(0xFF0A0E18)
+                        )
+                    )
+                )
+                .border(1.5.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(24.dp))
+        ) {
+            // Subtle top-right ambient accent glow matching the card's color
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(Color.Transparent, accent.copy(alpha = 0.08f))
+                        )
+                    )
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(26.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(accent)
+                        )
+                        Text(
+                            text = badge,
+                            color = accent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 1.4.sp
+                        )
+                    }
+                    Text(
+                        text = title,
+                        color = TextBright,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    content()
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    actions()
+                }
+            }
+        }
     }
 }
 
