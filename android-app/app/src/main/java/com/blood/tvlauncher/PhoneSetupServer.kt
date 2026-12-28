@@ -244,7 +244,7 @@ class PhoneSetupServer(
         val hasTmdbKey = prefs.getTmdbApiKey().isNotBlank()
         val hasTmdbSession = prefs.getTmdbSessionId().isNotBlank()
         val hasGemini = prefs.getGeminiApiKey().isNotBlank()
-        val prof = esc(prefs.getCustomProfileName())
+        val prof = esc(prefs.getActiveProfileEmail().ifBlank { prefs.getCustomProfileName() })
 
         val tmdbStatus = when {
             hasTmdbSession -> "<span class='badge green'>CONNECTED</span>"
@@ -292,8 +292,8 @@ class PhoneSetupServer(
                 </div>
 
                 <div class="card">
-                  <h2>Gemini AI Personalization $geminiStatus</h2>
-                  <p>Automatically personalizes Play Next, Discover moods, and Personal Briefs in the background using your watch habits &amp; installed apps — zero prompting needed.</p>
+                  <h2>Gemini AI Personalization (Active Profile) $geminiStatus</h2>
+                  <p>Saved uniquely for <b>$prof</b>. Automatically personalizes Play Next, Discover, and Personal Briefs in the background.</p>
                   <form method="POST" action="/" id="geminiForm">
                     <input name="gemini_key" placeholder="${if (hasGemini) "Gemini AI Active (paste new key to replace)" else "Paste Gemini API key (auto-saves on paste)"}" onpaste="autoSubmit('geminiForm')" />
                     <button type="submit" class="btn btn-gemini">Enable Gemini AI on TV</button>
@@ -308,7 +308,7 @@ class PhoneSetupServer(
                 </div>
 
                 <div class="card">
-                  <h2>TMDB Watchlist $tmdbStatus</h2>
+                  <h2>TMDB Catalog &amp; Watchlist (Shared TV) $tmdbStatus</h2>
                   <p>Sign in with your TMDB account — redirects straight back to your TV automatically after you tap Approve.</p>
                   <a href="/tmdb-start" class="btn btn-tmdb">${if (hasTmdbSession) "↻ Reconnect TMDB (1-Tap)" else "▶ Sign In with TMDB (1-Tap)"}</a>
                   <form method="POST" action="/" id="tmdbForm" style="margin-top:12px;">

@@ -33,9 +33,29 @@ import java.util.concurrent.TimeUnit
 class LauncherPrefs(context: Context) {
     private val prefs = context.getSharedPreferences("blood_tv_prefs", Context.MODE_PRIVATE)
 
-    fun getGeminiApiKey(): String = prefs.getString("gemini_api_key", "") ?: ""
-    fun setGeminiApiKey(key: String) = prefs.edit().putString("gemini_api_key", key.trim()).apply()
+    private fun profileKey(base: String, email: String = getActiveProfileEmail()): String {
+        val clean = email.trim().lowercase(Locale.US).replace(Regex("[^a-z0-9]"), "_")
+        return if (clean.isBlank() || clean == "tv_local") base else "${base}_$clean"
+    }
 
+    fun getActiveProfileEmail(): String = prefs.getString("active_profile_email", "") ?: ""
+    fun setActiveProfileEmail(email: String) = prefs.edit().putString("active_profile_email", email.trim()).apply()
+
+    // Unique per Google profile (falls back to legacy global key for the primary profile if unset)
+    fun getGeminiApiKey(email: String = getActiveProfileEmail()): String {
+        val scoped = prefs.getString(profileKey("gemini_api_key", email), "").orEmpty()
+        if (scoped.isNotBlank()) return scoped
+        val linked = getLinkedGoogleEmail()
+        if (linked.isBlank() || linked.equals(email, ignoreCase = true)) {
+            return prefs.getString("gemini_api_key", "") ?: ""
+        }
+        return ""
+    }
+    fun setGeminiApiKey(key: String, email: String = getActiveProfileEmail()) {
+        prefs.edit().putString(profileKey("gemini_api_key", email), key.trim()).apply()
+    }
+
+    // Shared / generic across all profiles on the TV
     fun getTmdbApiKey(): String = prefs.getString("tmdb_api_key", "") ?: ""
     fun setTmdbApiKey(key: String) = prefs.edit().putString("tmdb_api_key", key.trim()).apply()
 
@@ -71,8 +91,12 @@ class LauncherPrefs(context: Context) {
         prefs.edit().putLong("launch_$pkg", getLaunchCount(pkg) + 1L).apply()
     }
 
-    fun getSavedWatchNext(): List<WatchNextItem> {
-        val raw = prefs.getString("saved_watch_next", "[]") ?: "[]"
+    fun getSavedWatchNext(email: String = getActiveProfileEmail()): List<WatchNextItem> {
+        val k = profileKey("saved_watch_next", email)
+        val raw = prefs.getString(k, null)
+            ?: if (getLinkedGoogleEmail().isBlank() || getLinkedGoogleEmail().equals(email, ignoreCase = true)) {
+                prefs.getString("saved_watch_next", "[]") ?: "[]"
+            } else "[]"
         return runCatching {
             val arr = org.json.JSONArray(raw)
             buildList {
@@ -95,18 +119,18 @@ class LauncherPrefs(context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    fun addSavedWatchNext(item: WatchNextItem) {
-        val current = getSavedWatchNext().filterNot { it.title.equals(item.title, ignoreCase = true) }.toMutableList()
+    fun addSavedWatchNext(item: WatchNextItem, email: String = getActiveProfileEmail()) {
+        val current = getSavedWatchNext(email).filterNot { it.title.equals(item.title, ignoreCase = true) }.toMutableList()
         current.add(0, item)
-        saveWatchNextList(current.take(12))
+        saveWatchNextList(current.take(12), email)
     }
 
-    fun removeSavedWatchNext(title: String) {
-        val next = getSavedWatchNext().filterNot { it.title.equals(title, ignoreCase = true) }
-        saveWatchNextList(next)
+    fun removeSavedWatchNext(title: String, email: String = getActiveProfileEmail()) {
+        val next = getSavedWatchNext(email).filterNot { it.title.equals(title, ignoreCase = true) }
+        saveWatchNextList(next, email)
     }
 
-    private fun saveWatchNextList(items: List<WatchNextItem>) {
+    private fun saveWatchNextList(items: List<WatchNextItem>, email: String = getActiveProfileEmail()) {
         val arr = org.json.JSONArray()
         for (w in items) {
             arr.put(
@@ -121,7 +145,7 @@ class LauncherPrefs(context: Context) {
                     .put("last_engaged_ms", w.lastEngagedMs)
             )
         }
-        prefs.edit().putString("saved_watch_next", arr.toString()).apply()
+        prefs.edit().putString(profileKey("saved_watch_next", email), arr.toString()).apply()
     }
 }
 
