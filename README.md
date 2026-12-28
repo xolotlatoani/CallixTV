@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/xolotlatoani/CallixTV/releases/tag/v0.1.0"><strong>⬇ Download v0.1.0 Universal APK (Pre-Release)</strong></a>
+  <a href="https://github.com/xolotlatoani/CallixTV/releases/tag/v0.2.0"><strong>⬇ Download v0.2.0 Universal APK (Pre-Release)</strong></a>
   &nbsp;•&nbsp;
   <a href="#installing-callixtv-on-your-android-tv">Install Guide</a>
   &nbsp;•&nbsp;
@@ -70,14 +70,14 @@ Because the Blood engine compiles to portable 32-bit `wasm32-wasi` and runs insi
 
 ### Option A: Install Over Wi-Fi via ADB (Recommended)
 
-1. Download **`CallixTV-v0.1.0-universal.apk`** from the [Releases page](https://github.com/xolotlatoani/CallixTV/releases).
+1. Download **`CallixTV-v0.2.0-universal.apk`** from the [Releases page](https://github.com/xolotlatoani/CallixTV/releases).
 2. On your Android TV, enable **Developer Options**:
    - Go to **Settings → Device Preferences → About**, click **Build** 7 times, then go back to **Developer Options** and enable **USB debugging** / **Network debugging**.
 3. Find your TV's local IP address under **Settings → Network & Internet**.
 4. From your computer (with [Android Platform-Tools (`adb`)](https://developer.android.com/tools/releases/platform-tools) installed):
    ```bash
    adb connect <TV_IP>:5555
-   adb install -r CallixTV-v0.1.0-universal.apk
+   adb install -r CallixTV-v0.2.0-universal.apk
    ```
 5. **Grant Optional On-Device Personalization Permissions** *(for Watch Habits, Calendar, Auto Weather & Continue Watching)*:
    ```bash
@@ -99,7 +99,7 @@ Because the Blood engine compiles to portable 32-bit `wasm32-wasi` and runs insi
 
 ### Option B: Direct APK Sideload (No Computer Required)
 
-1. Download **`CallixTV-v0.1.0-universal.apk`** from [Releases](https://github.com/xolotlatoani/CallixTV/releases) onto your TV using **Downloader by AFTVnews**, **Send Files to TV**, or a USB drive.
+1. Download **`CallixTV-v0.2.0-universal.apk`** from [Releases](https://github.com/xolotlatoani/CallixTV/releases) onto your TV using **Downloader by AFTVnews**, **Send Files to TV**, or a USB drive.
 2. Enable **Install unknown apps** for that app in **Settings → Apps → Security & restrictions**, then open the APK to install.
 3. Open **CallixTV** from your Apps list (or use a launcher manager to map the Home button).
 
