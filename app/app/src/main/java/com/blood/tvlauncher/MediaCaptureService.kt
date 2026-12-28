@@ -124,8 +124,8 @@ class MediaCaptureService : NotificationListenerService() {
         }
         val pct = if (durationMs > 0L) ((posMs * 100L) / durationMs).coerceIn(1L, 100L) else 15L
 
-        // If the user finished >= 88% of a real show/movie (> 8 min), auto-mark as Already Watched & clear from Continue Watching!
-        if (durationMs >= 480_000L && pct >= 88L) {
+        // Only auto-mark as Already Watched once the user finishes >= 80% of a real show/movie (> 8 min)
+        if (durationMs >= 480_000L && pct >= 80L) {
             prefs.markTitleWatched(title)
             return
         }
