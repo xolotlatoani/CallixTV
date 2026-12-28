@@ -118,15 +118,17 @@ class MediaCaptureService : NotificationListenerService() {
         }
 
         val posMs = ctrl.playbackState?.position?.coerceAtLeast(0L) ?: 0L
-        // Wait past YouTube's initial 3s track-switch window so we don't capture stale thumbnails or skipped previews
-        if (pkg.contains("youtube", ignoreCase = true) && posMs < 3_000L && durationMs > 10_000L) {
-            return
-        }
-        val pct = if (durationMs > 0L) ((posMs * 100L) / durationMs).coerceIn(1L, 100L) else 15L
+        val pct = if (durationMs > 0L) ((posMs * 100L) / durationMs).coerceIn(0L, 100L) else 0L
 
         // Only auto-mark as Already Watched once the user finishes >= 80% of a real show/movie (> 8 min)
         if (durationMs >= 480_000L && pct >= 80L) {
             prefs.markTitleWatched(title)
+            return
+        }
+
+        // Only add to Continue Watching once at least 10% of the title has been watched (avoids accidental clicks!)
+        val reachedThreshold = if (durationMs > 0L) pct >= 10L else posMs >= 120_000L
+        if (!reachedThreshold) {
             return
         }
 

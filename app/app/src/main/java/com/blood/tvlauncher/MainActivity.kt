@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -62,6 +63,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -153,6 +155,8 @@ class MainActivity : ComponentActivity() {
         applyIntentExtras(intent)
         if (intent.action == Intent.ACTION_ALL_APPS) {
             externalTabSignal.value = NavTab.APPS to System.currentTimeMillis()
+        } else if (intent.action == Intent.ACTION_MAIN || intent.hasCategory(Intent.CATEGORY_HOME)) {
+            externalTabSignal.value = NavTab.HUB to System.currentTimeMillis()
         }
     }
 
@@ -200,9 +204,8 @@ private fun FuturisticBloodTvApp(
     val scope = rememberCoroutineScope()
 
     var activeTab by remember { mutableStateOf(NavTab.HUB) }
-    LaunchedEffect(externalTabSignal) {
-        externalTabSignal?.let { (tab, _) -> activeTab = tab }
-    }
+    var scrollToTopSignal by remember { mutableLongStateOf(0L) }
+    var lastBackPressMs by remember { mutableLongStateOf(0L) }
     var profiles by remember { mutableStateOf(TvDataProviders.loadProfiles(context, prefs)) }
     var activeProfileIdx by remember { mutableIntStateOf(0) }
     var weather by remember { mutableStateOf(WeatherInfo()) }
@@ -489,22 +492,40 @@ private fun FuturisticBloodTvApp(
         onDispose { phoneSetupServer.stop() }
     }
 
-    // Home launcher Back-button behavior: dismiss overlays or return to For You tab
+    // Remote Home / Apps button signal: ALWAYS closes any open modal, switches tab, and jumps to the very top!
+    LaunchedEffect(externalTabSignal) {
+        externalTabSignal?.let { (tab, ts) ->
+            if (phoneSetupUrl != null || traktQrUrl != null) phoneSetupServer.stop()
+            phoneSetupUrl = null
+            traktQrUrl = null
+            tmdbPendingAuth = null
+            selectedPick = null
+            selectedInsight = null
+            showSettings = false
+            activeTab = tab
+            scrollToTopSignal = ts
+        }
+    }
+
+    // Back-button behavior: 1st press closes any modal; pressing Back twice (even from a modal) scrolls to the top!
     BackHandler(enabled = true) {
-        when {
-            phoneSetupUrl != null -> {
-                phoneSetupServer.stop()
-                phoneSetupUrl = null
-            }
-            tmdbPendingAuth != null -> tmdbPendingAuth = null
-            traktQrUrl != null -> {
-                phoneSetupServer.stop()
-                traktQrUrl = null
-            }
-            selectedPick != null -> selectedPick = null
-            selectedInsight != null -> selectedInsight = null
-            showSettings -> showSettings = false
-            activeTab != NavTab.HUB -> activeTab = NavTab.HUB
+        val now = System.currentTimeMillis()
+        val hadOverlay = phoneSetupUrl != null || tmdbPendingAuth != null || traktQrUrl != null ||
+            selectedPick != null || selectedInsight != null || showSettings
+        if (hadOverlay) {
+            if (phoneSetupUrl != null || traktQrUrl != null) phoneSetupServer.stop()
+            phoneSetupUrl = null
+            tmdbPendingAuth = null
+            traktQrUrl = null
+            selectedPick = null
+            selectedInsight = null
+            showSettings = false
+            lastBackPressMs = now
+        } else if (now - lastBackPressMs <= 1_800L) {
+            lastBackPressMs = 0L
+            scrollToTopSignal = now
+        } else {
+            lastBackPressMs = now
         }
     }
 
@@ -722,6 +743,7 @@ private fun FuturisticBloodTvApp(
                     theme = theme,
                     telemetry = telemetry,
                     calendarEvents = calendarEvents,
+                    scrollToTopSignal = scrollToTopSignal,
                     onHeroAction = {
                         val h = homeState.hero
                         if (h.actionIntentUri.isNotBlank() || h.actionPackage.isNotBlank()) {
@@ -764,6 +786,7 @@ private fun FuturisticBloodTvApp(
                     homeState = homeState,
                     allApps = rawApps,
                     theme = theme,
+                    scrollToTopSignal = scrollToTopSignal,
                     promptDraft = discoverPrompt,
                     selectedMood = discoverMood,
                     selectedPlatform = discoverPlatform,
@@ -851,6 +874,7 @@ private fun FuturisticBloodTvApp(
                 NavTab.APPS -> AppsTabContent(
                     homeState = homeState,
                     theme = theme,
+                    scrollToTopSignal = scrollToTopSignal,
                     selectedCategory = appCategory,
                     pinMode = pinMode,
                     onCategoryChange = { appCategory = it },
@@ -872,6 +896,7 @@ private fun FuturisticBloodTvApp(
 
                 NavTab.SYSTEM -> SystemTabContent(
                     theme = theme,
+                    scrollToTopSignal = scrollToTopSignal,
                     profile = activeProfile,
                     profilesCount = profiles.size,
                     telemetry = telemetry,
@@ -1927,20 +1952,7 @@ private fun FuturisticBloodTvApp(
                             active = true,
                             accent = theme.primaryGlow,
                             onClick = {
-                                val watchedItem = WatchNextItem(
-                                    id = "watched_${System.currentTimeMillis()}",
-                                    title = pick.title,
-                                    subtitle = "$effectivePlatform • ${pick.genre}",
-                                    appPackage = effectivePackage,
-                                    intentUri = "",
-                                    posterUri = resolvedPoster,
-                                    progressPct = 20L,
-                                    lastEngagedMs = System.currentTimeMillis()
-                                )
-                                prefs.addSavedWatchNext(watchedItem)
-                                val updatedWn = TvDataProviders.deduplicateWatchNext(listOf(watchedItem) + rawWatchNext)
-                                rawWatchNext = updatedWn
-                                recomputeWithBlood(watchNext = updatedWn)
+                                // Don't prematurely add to Continue Watching on click — MediaCaptureService adds it once >= 10% is watched!
                                 selectedPick = null
                                 if (effectivePackage.isNotBlank()) {
                                     TvDataProviders.launchTitleOrSearch(context, prefs, pick.copy(actionPackage = effectivePackage, platform = effectivePlatform))
@@ -2277,6 +2289,7 @@ private fun HubTabContent(
     theme: LauncherTheme,
     telemetry: SystemTelemetry,
     calendarEvents: List<CalendarEvent>,
+    scrollToTopSignal: Long,
     onHeroAction: () -> Unit,
     onOpenDiscover: () -> Unit,
     onRefreshGemini: () -> Unit,
@@ -2286,7 +2299,12 @@ private fun HubTabContent(
     onLaunchYouTubeVideo: (YouTubeVideoItem) -> Unit,
     onInsightClick: (InsightCard) -> Unit
 ) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(scrollToTopSignal) {
+        if (scrollToTopSignal > 0L) listState.animateScrollToItem(0)
+    }
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 4.dp, bottom = 36.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
@@ -2804,6 +2822,7 @@ private fun DiscoverTabContent(
     homeState: HomeUiState,
     allApps: List<InstalledApp>,
     theme: LauncherTheme,
+    scrollToTopSignal: Long,
     promptDraft: String,
     selectedMood: String,
     selectedPlatform: String,
@@ -2885,8 +2904,16 @@ private fun DiscoverTabContent(
     val movies = filteredCatalog.filter { it.mediaType.equals("MOVIE", ignoreCase = true) && !aiTitles.contains(it.title.lowercase(Locale.US)) }
     val shows = filteredCatalog.filter { !it.mediaType.equals("MOVIE", ignoreCase = true) && !aiTitles.contains(it.title.lowercase(Locale.US)) }
     var showSearchDialog by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    LaunchedEffect(scrollToTopSignal) {
+        if (scrollToTopSignal > 0L) {
+            showSearchDialog = false
+            listState.animateScrollToItem(0)
+        }
+    }
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 8.dp, bottom = 36.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
@@ -3143,6 +3170,7 @@ private fun DiscoverTabContent(
 private fun AppsTabContent(
     homeState: HomeUiState,
     theme: LauncherTheme,
+    scrollToTopSignal: Long,
     selectedCategory: String,
     pinMode: Boolean,
     onCategoryChange: (String) -> Unit,
@@ -3150,7 +3178,12 @@ private fun AppsTabContent(
     onAppClick: (InstalledApp) -> Unit
 ) {
     val cats = listOf("ALL", "STREAMING", "MUSIC", "SYSTEM")
+    val listState = rememberLazyListState()
+    LaunchedEffect(scrollToTopSignal) {
+        if (scrollToTopSignal > 0L) listState.animateScrollToItem(0)
+    }
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 36.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
@@ -3215,6 +3248,7 @@ private data class DataSourceDetail(
 @Composable
 private fun SystemTabContent(
     theme: LauncherTheme,
+    scrollToTopSignal: Long,
     profile: ProfileInfo,
     profilesCount: Int,
     telemetry: SystemTelemetry,
@@ -3317,8 +3351,16 @@ private fun SystemTabContent(
         )
     )
     var selectedDataSource by remember { mutableStateOf<DataSourceDetail?>(null) }
+    val listState = rememberLazyListState()
+    LaunchedEffect(scrollToTopSignal) {
+        if (scrollToTopSignal > 0L) {
+            selectedDataSource = null
+            listState.animateScrollToItem(0)
+        }
+    }
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 44.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(22.dp)
