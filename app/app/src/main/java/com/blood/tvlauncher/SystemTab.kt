@@ -121,6 +121,10 @@ internal fun SystemTabContent(
     hasTmdbSession: Boolean,
     hasTraktLinked: Boolean,
     traktUsername: String,
+    backgroundMode: BackgroundMode,
+    allowReviewSpoilers: Boolean,
+    onSelectBackgroundMode: (BackgroundMode) -> Unit,
+    onToggleReviewSpoilers: () -> Unit,
     onConnectYouTube: () -> Unit,
     onConnectTmdbOAuth: () -> Unit,
     onConnectTrakt: () -> Unit,
@@ -220,41 +224,90 @@ internal fun SystemTabContent(
         contentPadding = PaddingValues(horizontal = 44.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(22.dp)
     ) {
-        // 1. CLICKABLE CONTROLS FIRST: Visual Theme Picker
+        // 1. APPEARANCE & ATMOSPHERE (Well-structured glass settings card: Theme + AI/Weather Background Style)
         item {
             SectionTitle(
-                title = "Futuristic Visual Theme",
-                subtitle = "Changes ambient glow and focus accents live",
+                title = "Appearance & Atmosphere",
+                subtitle = "Customize CallixTV's color accent and ambient living-room background",
                 accent = theme.primaryGlow
             )
-            Spacer(modifier = Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                for (t in LauncherTheme.entries) {
-                    CyberPill(
-                        label = t.displayName,
-                        active = t == theme,
-                        accent = t.primaryGlow,
-                        onClick = { onSelectTheme(t) }
-                    )
+            Spacer(modifier = Modifier.height(10.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(GlassCard)
+                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(18.dp))
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("COLOR THEME", color = theme.primaryGlow, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        for (t in LauncherTheme.entries) {
+                            CyberPill(
+                                label = t.displayName,
+                                active = t == theme,
+                                accent = t.primaryGlow,
+                                onClick = { onSelectTheme(t) }
+                            )
+                        }
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("BACKGROUND ATMOSPHERE", color = theme.secondaryGlow, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp)
+                        Text(backgroundMode.subtitle, color = TextMuted, fontSize = 11.sp)
+                    }
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        for (mode in BackgroundMode.entries) {
+                            CyberPill(
+                                label = mode.displayName,
+                                active = mode == backgroundMode,
+                                accent = if (mode == BackgroundMode.AI_VIBE) Color(0xFFC084FC) else theme.secondaryGlow,
+                                onClick = { onSelectBackgroundMode(mode) }
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        // 2. CLICKABLE CONTROLS: Phone Setup, OAuth & System Actions
+        // 2. ACCOUNTS, SYNC & CONNECTIONS (Structured glass card)
         item {
             SectionTitle(
-                title = "Connections & Setup",
-                subtitle = "Configure keys from your phone via QR code or manage TV accounts",
+                title = "Accounts, Sync & Connections",
+                subtitle = "Connect from your phone via QR, link accounts, or force a fresh Trakt + AI sync",
                 accent = theme.secondaryGlow
             )
             Spacer(modifier = Modifier.height(10.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(GlassCard)
+                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(18.dp))
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 if (!oauthStatusMsg.isNullOrBlank()) {
                     Text(oauthStatusMsg, color = theme.secondaryGlow, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 }
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     CyberPill("Setup From Phone (QR)", true, theme.primaryGlow, onOpenPhoneSetup)
@@ -283,8 +336,35 @@ internal fun SystemTabContent(
                         Color(0xFFC084FC),
                         onRefreshAll
                     )
-                    CyberPill("Android Settings", false, Color.White.copy(alpha = 0.25f), onOpenAndroidSettings)
                 }
+            }
+        }
+
+        // 2b. REVIEWS & DEVICE PREFERENCES (Structured glass card)
+        item {
+            SectionTitle(
+                title = "Reviews & Device Preferences",
+                subtitle = "Control spoiler protection for Trakt/TMDB reviews and open Android TV settings",
+                accent = Color(0xFFFBBF24)
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(GlassCard)
+                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(18.dp))
+                    .padding(18.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CyberPill(
+                    label = if (allowReviewSpoilers) "⚠️ Review Spoilers: Allowed" else "🛡️ Review Spoilers: Hidden",
+                    active = !allowReviewSpoilers,
+                    accent = if (allowReviewSpoilers) Color(0xFFFBBF24) else Color(0xFF4ADE80),
+                    onClick = onToggleReviewSpoilers
+                )
+                CyberPill("Android TV Settings", false, Color.White.copy(alpha = 0.25f), onOpenAndroidSettings)
             }
         }
 

@@ -471,6 +471,99 @@ object YouTubeAndOAuth {
     }
 
     /**
+     * Fetches Trakt.tv community rating + top reviews sorted by likes (`/comments/likes`),
+     * automatically filtering out spoiler comments unless [includeSpoilers] is true.
+     */
+    suspend fun fetchTraktReviewsAndRating(
+        clientId: String,
+        title: String,
+        mediaTypeHint: String = "",
+        includeSpoilers: Boolean = false
+    ): MediaReviewsBundle? = withContext(Dispatchers.IO) {
+        if (clientId.isBlank() || title.isBlank()) return@withContext null
+        runCatching {
+            val cleanTitle = TvDataProviders.normalizeWatchTitle(title).ifBlank { title.trim() }
+            val searchType = when {
+                mediaTypeHint.equals("MOVIE", ignoreCase = true) -> "movie"
+                mediaTypeHint.equals("SERIES", ignoreCase = true) -> "show"
+                else -> "movie,show"
+            }
+            val searchReq = Request.Builder()
+                .url("https://api.trakt.tv/search/$searchType?query=${Uri.encode(cleanTitle)}&limit=1")
+                .header("Content-Type", "application/json")
+                .header("trakt-api-version", "2")
+                .header("trakt-api-key", clientId.trim())
+                .build()
+
+            var kind = ""
+            var slugOrId = ""
+            http.newCall(searchReq).execute().use { res ->
+                if (!res.isSuccessful) return@use
+                val arr = org.json.JSONArray(res.body?.string().orEmpty())
+                if (arr.length() == 0) return@use
+                val first = arr.getJSONObject(0)
+                kind = first.optString("type", "")
+                val ids = first.optJSONObject(kind)?.optJSONObject("ids") ?: return@use
+                slugOrId = ids.optString("slug", "").ifBlank { ids.optInt("trakt", -1).takeIf { it > 0 }?.toString().orEmpty() }
+            }
+            if (slugOrId.isBlank() || (kind != "movie" && kind != "show")) return@runCatching null
+            val plural = if (kind == "movie") "movies" else "shows"
+
+            var score: Double? = null
+            var votes = 0
+            runCatching {
+                val ratReq = Request.Builder()
+                    .url("https://api.trakt.tv/$plural/$slugOrId/ratings")
+                    .header("Content-Type", "application/json")
+                    .header("trakt-api-version", "2")
+                    .header("trakt-api-key", clientId.trim())
+                    .build()
+                http.newCall(ratReq).execute().use { res ->
+                    if (res.isSuccessful) {
+                        val o = JSONObject(res.body?.string().orEmpty())
+                        val r = o.optDouble("rating", -1.0)
+                        if (r > 0.0) score = r
+                        votes = o.optInt("votes", 0)
+                    }
+                }
+            }
+
+            val reviews = runCatching {
+                val comReq = Request.Builder()
+                    .url("https://api.trakt.tv/$plural/$slugOrId/comments/likes?limit=12")
+                    .header("Content-Type", "application/json")
+                    .header("trakt-api-version", "2")
+                    .header("trakt-api-key", clientId.trim())
+                    .build()
+                http.newCall(comReq).execute().use { res ->
+                    if (!res.isSuccessful) return@use emptyList<MediaReview>()
+                    val arr = org.json.JSONArray(res.body?.string().orEmpty())
+                    buildList {
+                        for (i in 0 until arr.length()) {
+                            val o = arr.getJSONObject(i)
+                            val isSpoiler = o.optBoolean("spoiler", false)
+                            if (isSpoiler && !includeSpoilers) continue
+                            val text = o.optString("comment", "").trim()
+                            if (text.length < 15) continue
+                            val author = o.optJSONObject("user")?.optString("username", "")?.ifBlank { "Trakt Viewer" } ?: "Trakt Viewer"
+                            val userRating = o.optInt("user_rating", -1).takeIf { it in 1..10 }
+                            add(MediaReview(author = "@$author", text = text, rating = userRating, isSpoiler = isSpoiler, source = "Trakt"))
+                            if (size >= 6) break
+                        }
+                    }
+                }
+            }.getOrDefault(emptyList())
+
+            MediaReviewsBundle(
+                communityScore = score,
+                voteCount = votes,
+                source = "Trakt",
+                reviews = reviews
+            )
+        }.getOrNull()
+    }
+
+    /**
      * Fetches the signed-in user's personal Trakt Watchlist (`/users/me/watchlist`),
      * which also automatically includes items synced from Reelgood's Trakt Two-Way Sync!
      */

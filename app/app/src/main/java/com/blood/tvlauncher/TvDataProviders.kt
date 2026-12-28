@@ -1422,6 +1422,55 @@ object TvDataProviders {
      * Fetches live US streaming/rent/buy availability for a title (used in the Title Detail Modal
      * so users immediately know whether a title is included on their installed apps or requires Rent/Buy).
      */
+    /**
+     * Fallback TMDB review fetcher (`GET /{movie|tv}/{id}/reviews`) used when Trakt has no reviews.
+     */
+    suspend fun fetchTmdbReviewsFallback(
+        title: String,
+        mediaType: String,
+        tmdbApiKey: String
+    ): MediaReviewsBundle? = withContext(Dispatchers.IO) {
+        if (tmdbApiKey.isBlank() || title.isBlank()) return@withContext null
+        runCatching {
+            val encoded = Uri.encode(title.trim())
+            val kind = if (mediaType.equals("MOVIE", true)) "movie" else "tv"
+            val searchReq = buildTmdbRequest("/search/$kind?query=$encoded&page=1", tmdbApiKey).build()
+            var tmdbId = -1
+            var voteAvg: Double? = null
+            var voteCount = 0
+            httpClient.newCall(searchReq).execute().use { res ->
+                if (!res.isSuccessful) return@use
+                val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("results") ?: return@use
+                if (arr.length() > 0) {
+                    val first = arr.getJSONObject(0)
+                    tmdbId = first.optInt("id", -1)
+                    val v = first.optDouble("vote_average", -1.0)
+                    if (v > 0.0) voteAvg = v
+                    voteCount = first.optInt("vote_count", 0)
+                }
+            }
+            if (tmdbId <= 0) return@runCatching null
+
+            val revReq = buildTmdbRequest("/$kind/$tmdbId/reviews?page=1", tmdbApiKey).build()
+            val reviews = httpClient.newCall(revReq).execute().use { res ->
+                if (!res.isSuccessful) return@use emptyList<MediaReview>()
+                val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("results") ?: return@use emptyList()
+                buildList {
+                    for (i in 0 until minOf(arr.length(), 5)) {
+                        val o = arr.getJSONObject(i)
+                        val text = o.optString("content", "").trim()
+                        if (text.length < 15) continue
+                        val author = o.optString("author", "TMDB Viewer").ifBlank { "TMDB Viewer" }
+                        val rating = o.optJSONObject("author_details")?.optDouble("rating", -1.0)
+                            ?.takeIf { it > 0.0 }?.toInt()?.coerceIn(1, 10)
+                        add(MediaReview(author = author, text = text.take(650), rating = rating, isSpoiler = false, source = "TMDB"))
+                    }
+                }
+            }
+            MediaReviewsBundle(communityScore = voteAvg, voteCount = voteCount, source = "TMDB", reviews = reviews)
+        }.getOrNull()
+    }
+
     suspend fun fetchWatchProviderDetails(
         title: String,
         mediaType: String,

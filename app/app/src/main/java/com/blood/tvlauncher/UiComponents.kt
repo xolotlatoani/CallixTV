@@ -961,9 +961,12 @@ internal fun AppTile(
 internal fun CozyWeatherBackground(
     weather: WeatherInfo,
     hour: Int,
-    theme: LauncherTheme
+    theme: LauncherTheme,
+    backgroundMode: BackgroundMode = BackgroundMode.LIVE_WEATHER,
+    aiVibeHint: String = ""
 ) {
     val cond = weather.condition.lowercase(Locale.US)
+    val vibeLower = aiVibeHint.lowercase(Locale.US)
     val isNight = hour < 6 || hour >= 19
     val isGoldenHour = hour in 16..18 || hour in 6..8
 
@@ -996,7 +999,21 @@ internal fun CozyWeatherBackground(
         label = "hearthBreathe"
     )
 
-    val (rawSkyTop, rawSkyMid, rawSkyBottom, rawWarmGlow) = when {
+    val (rawSkyTop, rawSkyMid, rawSkyBottom, rawWarmGlow) = when (backgroundMode) {
+        BackgroundMode.DEEP_MINIMAL -> listOf(Color(0xFF070A12), Color(0xFF0B101C), Color(0xFF06080E), theme.primaryGlow)
+        BackgroundMode.COZY_HEARTH -> listOf(Color(0xFF1A1012), Color(0xFF281714), Color(0xFF140B0A), Color(0xFFFF9A4A))
+        BackgroundMode.AURORA_NIGHT -> listOf(Color(0xFF07131E), Color(0xFF0D2430), Color(0xFF080E16), Color(0xFF5EEAD4))
+        BackgroundMode.AI_VIBE -> when {
+            vibeLower.contains("sci-fi") || vibeLower.contains("cyber") || vibeLower.contains("space") ->
+                listOf(Color(0xFF0A1024), Color(0xFF141E3D), Color(0xFF090C18), Color(0xFF38BDF8))
+            vibeLower.contains("thriller") || vibeLower.contains("noir") || vibeLower.contains("mystery") ->
+                listOf(Color(0xFF140C1E), Color(0xFF231533), Color(0xFF0D0A14), Color(0xFFC084FC))
+            vibeLower.contains("comedy") || vibeLower.contains("family") || vibeLower.contains("cozy") ->
+                listOf(Color(0xFF1B1522), Color(0xFF2A1F28), Color(0xFF120E14), Color(0xFFFFB86C))
+            else ->
+                listOf(Color(0xFF101326), Color(0xFF1B1E38), Color(0xFF0B0D18), Color(0xFFC084FC))
+        }
+        BackgroundMode.LIVE_WEATHER -> when {
         cond.contains("fog") -> when (sceneVariant) {
             0 -> listOf(Color(0xFF151B28), Color(0xFF1F2633), Color(0xFF121016), Color(0xFFFFB26B)) // Misty Cabin Hearth
             1 -> listOf(Color(0xFF111D24), Color(0xFF1A2930), Color(0xFF0E1316), Color(0xFFFF9E64)) // Twilight Pine Fog
@@ -1038,6 +1055,7 @@ internal fun CozyWeatherBackground(
             1 -> listOf(Color(0xFF142230), Color(0xFF1C2D3B), Color(0xFF10151C), Color(0xFFFFAB68))
             2 -> listOf(Color(0xFF161E33), Color(0xFF20293E), Color(0xFF0F121A), Color(0xFFFFCC80))
             else -> listOf(Color(0xFF121C2E), Color(0xFF1D283A), Color(0xFF101219), Color(0xFFFFB46E))
+        }
         }
     }
 
@@ -1105,8 +1123,61 @@ internal fun CozyWeatherBackground(
             center = Offset(w * skyGlowX, h * 0.14f)
         )
 
-        // Distinct live weather elements clearly readable from the couch (while keeping cozy hearth warmth!)
-        when {
+        // Distinct live weather or ambient scene elements clearly readable from the couch
+        when (backgroundMode) {
+            BackgroundMode.DEEP_MINIMAL -> Unit
+            BackgroundMode.COZY_HEARTH -> {
+                // Extra warm rising embers across the lower hearth
+                for (e in 0 until 24) {
+                    val ex = w * (0.15f + (e * 0.037f) % 0.70f) + kotlin.math.sin((drift * 6.28f + e).toDouble()).toFloat() * 34f
+                    val ey = h * (1.0f - ((drift * 1.4f + e * 0.07f) % 0.85f))
+                    drawCircle(
+                        color = Color(0xFFFFB26B).copy(alpha = 0.42f),
+                        radius = 2.0f + (e % 3) * 1.2f,
+                        center = Offset(ex.coerceIn(0f, w), ey)
+                    )
+                }
+            }
+            BackgroundMode.AURORA_NIGHT -> {
+                // Flowing northern lights ribbons + twinkling stars
+                for (r in 0 until 4) {
+                    val rx = ((drift * 0.6f + r * 0.27f) % 1f) * (w * 1.4f) - w * 0.2f
+                    val ry = h * (0.16f + r * 0.10f)
+                    val ribbonColor = if (r % 2 == 0) Color(0x4A34D399) else Color(0x44818CF8)
+                    drawOval(
+                        brush = Brush.radialGradient(
+                            colors = listOf(ribbonColor, Color.Transparent),
+                            center = Offset(rx, ry),
+                            radius = w * 0.36f
+                        ),
+                        topLeft = Offset(rx - w * 0.36f, ry - h * 0.14f),
+                        size = androidx.compose.ui.geometry.Size(w * 0.72f, h * 0.28f)
+                    )
+                }
+                for (i in 0 until 36) {
+                    val x = ((i * 83f + sceneVariant * 53f) % w)
+                    val y = ((i * 47f + sceneVariant * 29f) % (h * 0.58f))
+                    val twinkle = 0.35f + 0.45f * kotlin.math.abs(kotlin.math.sin((drift * 6.28f + i * 0.9f).toDouble()).toFloat())
+                    drawCircle(color = Color.White.copy(alpha = twinkle), radius = 1.5f + (i % 3) * 0.8f, center = Offset(x, y))
+                }
+            }
+            BackgroundMode.AI_VIBE -> {
+                // Flowing AI neural aura orbs matched to Gemini's viewer archetype & tonight vibe
+                for (k in 0 until 5) {
+                    val ox = ((drift * 0.5f + k * 0.22f) % 1f) * (w * 1.3f) - w * 0.15f
+                    val oy = h * (0.20f + (k % 3) * 0.22f)
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(warmGlow.copy(alpha = 0.24f), Color.Transparent),
+                            center = Offset(ox, oy),
+                            radius = w * 0.26f
+                        ),
+                        radius = w * 0.26f,
+                        center = Offset(ox, oy)
+                    )
+                }
+            }
+            BackgroundMode.LIVE_WEATHER -> when {
             cond.contains("fog") || cond.contains("mist") || cond.contains("haze") -> {
                 // Soft hazy moon/sun halo diffused through mist
                 drawCircle(
@@ -1233,6 +1304,7 @@ internal fun CozyWeatherBackground(
                     center = Offset(w * skyGlowX, h * 0.15f)
                 )
             }
+        }
         }
     }
 }

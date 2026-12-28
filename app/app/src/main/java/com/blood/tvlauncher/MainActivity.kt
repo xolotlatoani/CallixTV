@@ -297,6 +297,8 @@ private fun FuturisticBloodTvApp(
     var traktQrUrl by remember { mutableStateOf<String?>(null) }
     var phoneSetupUrl by remember { mutableStateOf<String?>(null) }
     var configVersion by remember { mutableIntStateOf(0) }
+    var backgroundMode by remember { mutableStateOf(prefs.getBackgroundMode()) }
+    var allowReviewSpoilers by remember { mutableStateOf(prefs.getAllowReviewSpoilers()) }
     var showSettings by remember { mutableStateOf(false) }
     var apiKeyDraft by remember { mutableStateOf(prefs.getGeminiApiKey()) }
     var tmdbKeyDraft by remember { mutableStateOf(prefs.getTmdbApiKey()) }
@@ -778,11 +780,13 @@ private fun FuturisticBloodTvApp(
     Box(
         modifier = Modifier.fillMaxSize()
     ) {
-        // Live Cozy Weather Ambient Background (adapts to current weather + time of day)
+        // Live Cozy Weather / AI Mood / Hearth / Aurora Ambient Background
         CozyWeatherBackground(
             weather = weather,
             hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
-            theme = theme
+            theme = theme,
+            backgroundMode = backgroundMode,
+            aiVibeHint = "${geminiPersona.archetype} ${geminiPersona.tonightPlan}"
         )
 
         Column(modifier = Modifier.fillMaxSize()) {
@@ -1031,6 +1035,17 @@ private fun FuturisticBloodTvApp(
                     hasTmdbSession = remember(configVersion) { prefs.getTmdbSessionId().isNotBlank() },
                     hasTraktLinked = remember(configVersion, activeProfile.email) { prefs.isTraktLinked(activeProfile.email) },
                     traktUsername = remember(configVersion, activeProfile.email) { prefs.getTraktUsername(activeProfile.email) },
+                    backgroundMode = backgroundMode,
+                    allowReviewSpoilers = allowReviewSpoilers,
+                    onSelectBackgroundMode = { mode ->
+                        backgroundMode = mode
+                        prefs.setBackgroundMode(mode)
+                    },
+                    onToggleReviewSpoilers = {
+                        val next = !allowReviewSpoilers
+                        allowReviewSpoilers = next
+                        prefs.setAllowReviewSpoilers(next)
+                    },
                     onConnectYouTube = {
                         scope.launch {
                             oauthStatusMsg = "Connecting YouTube via TV Google Account..."
@@ -1895,6 +1910,8 @@ private fun FuturisticBloodTvApp(
         var ratingAdvisory by remember(pick.title) { mutableStateOf("") }
         var trailerUrl by remember(pick.title) { mutableStateOf("") }
         var providerInfo by remember(pick.title) { mutableStateOf<WatchProviderInfo?>(null) }
+        var reviewsBundle by remember(pick.title) { mutableStateOf<MediaReviewsBundle?>(null) }
+        var showReviewsView by remember(pick.title) { mutableStateOf(false) }
         var isModalDetailsLoading by remember(pick.title) { mutableStateOf(true) }
         var isWatched by remember(pick.title, traktWatchedTitles) {
             val norm = TvDataProviders.normalizeWatchTitle(pick.title)
@@ -1925,11 +1942,29 @@ private fun FuturisticBloodTvApp(
                 val ratingDef = async { TvDataProviders.fetchTitleContentRating(pick.title, pick.mediaType, tmdbKey) }
                 val trailerDef = async { TvDataProviders.fetchTrailerUrl(pick.title, pick.year, pick.mediaType, tmdbKey) }
                 val provDef = async { TvDataProviders.fetchWatchProviderDetails(pick.title, pick.mediaType, tmdbKey, rawApps) }
+                val revDef = async {
+                    val traktCid = prefs.getTraktClientId(activeProfile.email)
+                    val traktRev = YouTubeAndOAuth.fetchTraktReviewsAndRating(traktCid, pick.title, pick.mediaType, allowReviewSpoilers)
+                    if (traktRev != null && traktRev.reviews.isNotEmpty()) {
+                        traktRev
+                    } else {
+                        val tmdbRev = TvDataProviders.fetchTmdbReviewsFallback(pick.title, pick.mediaType, tmdbKey)
+                        when {
+                            tmdbRev != null && tmdbRev.reviews.isNotEmpty() -> tmdbRev.copy(
+                                communityScore = traktRev?.communityScore ?: tmdbRev.communityScore,
+                                voteCount = if (traktRev != null && traktRev.voteCount > 0) traktRev.voteCount else tmdbRev.voteCount
+                            )
+                            traktRev != null -> traktRev
+                            else -> tmdbRev
+                        }
+                    }
+                }
 
                 val artRes = artDef.await()
                 val (cert, adv) = ratingDef.await()
                 val trl = trailerDef.await()
                 val prov = provDef.await()
+                val rev = revDef.await()
 
                 if (artRes != null) {
                     if (resolvedPoster.isBlank() && artRes.first.isNotBlank()) resolvedPoster = artRes.first
@@ -1939,6 +1974,7 @@ private fun FuturisticBloodTvApp(
                 ratingAdvisory = adv
                 trailerUrl = trl
                 providerInfo = prov
+                reviewsBundle = rev
                 isModalDetailsLoading = false
             }
         }
@@ -1948,7 +1984,11 @@ private fun FuturisticBloodTvApp(
         val effectiveAccess = (providerInfo?.accessType?.ifBlank { pick.accessType } ?: pick.accessType).uppercase(Locale.US)
         val isRentOrBuy = effectiveAccess.contains("RENT") || effectiveAccess.contains("BUY")
         val platformColor = platformAccentColor(effectivePlatform, theme.secondaryGlow)
-        val ratingOutOf10 = String.format(Locale.US, "%.1f", (pick.matchPct.coerceIn(70L, 99L) / 10.0))
+        val ratingOutOf10 = reviewsBundle?.communityScore?.let {
+            String.format(Locale.US, "%.1f", it)
+        } ?: String.format(Locale.US, "%.1f", (pick.matchPct.coerceIn(70L, 99L) / 10.0))
+        val ratingSourceSuffix = reviewsBundle?.source?.takeIf { it.isNotBlank() && reviewsBundle?.communityScore != null }
+            ?.let { " ($it)" } ?: ""
         val ratingColor = when (contentRating.uppercase(Locale.US)) {
             "R", "NC-17", "TV-MA" -> Color(0xFFF87171)
             "PG-13", "TV-14" -> Color(0xFFFBBF24)
@@ -2035,7 +2075,7 @@ private fun FuturisticBloodTvApp(
                             effectiveAccess == "INCLUDED" -> HudChip("✓ INCLUDED", Color(0xFF4ADE80))
                             effectiveAccess == "FREE" -> HudChip("✓ FREE", Color(0xFF38BDF8))
                         }
-                        HudChip("★ $ratingOutOf10 / 10", Color(0xFFFACC15))
+                        HudChip("★ $ratingOutOf10 / 10$ratingSourceSuffix", Color(0xFFFACC15))
                         HudChip("${pick.matchPct}% MATCH", Color(0xFF4ADE80))
                         if (contentRating.isNotBlank()) {
                             HudChip(contentRating, ratingColor)
@@ -2062,20 +2102,89 @@ private fun FuturisticBloodTvApp(
 
                     // 3-5. Smooth Zero-Jump Transition: show bouncing loader until all metadata settles, then crossfade cleanly!
                     AnimatedContent(
-                        targetState = isModalDetailsLoading,
-                        transitionSpec = { fadeIn(tween(260)) togetherWith fadeOut(tween(150)) },
+                        targetState = Pair(isModalDetailsLoading, showReviewsView),
+                        transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(150)) },
                         modifier = Modifier.weight(1f),
                         label = "modalDetailsTransition"
-                    ) { loading ->
+                    ) { (loading, viewingReviews) ->
                         if (loading) {
                             Box(
                                 modifier = Modifier.fillMaxSize(),
                                 contentAlignment = Alignment.Center
                             ) {
                                 CallixBouncingLoader(
-                                    label = "Checking streaming apps, ratings & synopsis...",
+                                    label = "Checking streaming apps, ratings & Trakt reviews...",
                                     accent = theme.primaryGlow
                                 )
+                            }
+                        } else if (viewingReviews) {
+                            val revList = reviewsBundle?.reviews.orEmpty()
+                            val revScroll = rememberScrollState()
+                            var revFocused by remember { mutableStateOf(false) }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.96f)
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color.Black.copy(alpha = 0.32f))
+                                    .border(if (revFocused) 1.5.dp else 1.dp, if (revFocused) theme.secondaryGlow else Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+                                    .onFocusChanged { revFocused = it.isFocused }
+                                    .onPreviewKeyEvent { ev ->
+                                        if (ev.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN) {
+                                            when (ev.nativeKeyEvent.keyCode) {
+                                                android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
+                                                    if (revScroll.value < revScroll.maxValue) {
+                                                        scope.launch { revScroll.animateScrollTo((revScroll.value + 120).coerceAtMost(revScroll.maxValue)) }
+                                                        true
+                                                    } else false
+                                                }
+                                                android.view.KeyEvent.KEYCODE_DPAD_UP -> {
+                                                    if (revScroll.value > 0) {
+                                                        scope.launch { revScroll.animateScrollTo((revScroll.value - 120).coerceAtLeast(0)) }
+                                                        true
+                                                    } else false
+                                                }
+                                                else -> false
+                                            }
+                                        } else false
+                                    }
+                                    .focusable()
+                                    .verticalScroll(revScroll)
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = if (allowReviewSpoilers) "COMMUNITY REVIEWS • SPOILERS ALLOWED" else "SPOILER-FREE COMMUNITY REVIEWS",
+                                        color = theme.secondaryGlow,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        letterSpacing = 1.sp
+                                    )
+                                    Text("▲▼ Focus & Press Up/Down to scroll", color = TextMuted, fontSize = 10.sp)
+                                }
+                                if (revList.isEmpty()) {
+                                    Text("No community reviews found for this title yet.", color = TextMuted, fontSize = 13.sp)
+                                } else {
+                                    for (r in revList) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(Color.White.copy(alpha = 0.06f))
+                                                .padding(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                Text(r.author, color = TextBright, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                                r.rating?.let { HudChip("★ $it/10", Color(0xFFFACC15)) }
+                                                HudChip(r.source.uppercase(), if (r.source == "Trakt") Color(0xFFED1C24) else theme.secondaryGlow)
+                                                if (r.isSpoiler) HudChip("SPOILER", Color(0xFFFBBF24))
+                                            }
+                                            Text(r.text, color = Color(0xFFE2E8F0), fontSize = 12.sp, lineHeight = 17.sp)
+                                        }
+                                    }
+                                }
                             }
                         } else {
                             Column(
@@ -2229,12 +2338,21 @@ private fun FuturisticBloodTvApp(
                                 TvDataProviders.launchTrailer(context, url, pick.title, mainEmail)
                             }
                         )
-                        if (isLongDesc) {
+                        if (isLongDesc && !showReviewsView) {
                             CyberPill(
                                 label = if (expandDesc) "▲ Less" else "▼ Full Description",
                                 active = expandDesc,
                                 accent = theme.secondaryGlow,
                                 onClick = { expandDesc = !expandDesc }
+                            )
+                        }
+                        val reviewCount = reviewsBundle?.reviews?.size ?: 0
+                        if (reviewCount > 0) {
+                            CyberPill(
+                                label = if (showReviewsView) "← Details" else "💬 Reviews ($reviewCount)",
+                                active = showReviewsView,
+                                accent = Color(0xFFFACC15),
+                                onClick = { showReviewsView = !showReviewsView }
                             )
                         }
                         CyberPill(

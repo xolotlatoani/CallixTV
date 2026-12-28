@@ -262,6 +262,15 @@ class LauncherPrefs(context: Context) {
 
     fun setTheme(theme: LauncherTheme) = prefs.edit().putString("theme_name", theme.name).apply()
 
+    fun getBackgroundMode(): BackgroundMode {
+        val raw = prefs.getString("background_mode", BackgroundMode.LIVE_WEATHER.name)
+        return runCatching { BackgroundMode.valueOf(raw ?: "") }.getOrDefault(BackgroundMode.LIVE_WEATHER)
+    }
+    fun setBackgroundMode(mode: BackgroundMode) = prefs.edit().putString("background_mode", mode.name).apply()
+
+    fun getAllowReviewSpoilers(): Boolean = prefs.getBoolean("allow_review_spoilers", false)
+    fun setAllowReviewSpoilers(allow: Boolean) = prefs.edit().putBoolean("allow_review_spoilers", allow).apply()
+
     fun getPinnedPackages(): Set<String> = prefs.getStringSet("pinned_pkgs", emptySet()) ?: emptySet()
 
     fun togglePinned(pkg: String) {

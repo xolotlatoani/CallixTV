@@ -90,6 +90,29 @@ data class WatchProviderInfo(
     val detailLine: String
 )
 
+data class MediaReview(
+    val author: String,
+    val text: String,
+    val rating: Int? = null,
+    val isSpoiler: Boolean = false,
+    val source: String = "Trakt"
+)
+
+data class MediaReviewsBundle(
+    val communityScore: Double? = null,
+    val voteCount: Int = 0,
+    val source: String = "",
+    val reviews: List<MediaReview> = emptyList()
+)
+
+enum class BackgroundMode(val displayName: String, val subtitle: String) {
+    LIVE_WEATHER("Live Weather", "Cozy scene matched to local weather"),
+    AI_VIBE("AI Mood Canvas", "Adapts to Gemini's tonight vibe"),
+    COZY_HEARTH("Fireplace Hearth", "Always-on warm firelight & embers"),
+    AURORA_NIGHT("Aurora Night", "Northern lights & twinkling stars"),
+    DEEP_MINIMAL("Deep Minimal", "Clean obsidian with subtle accent")
+}
+
 data class HeroSpotlight(
     val badge: String = "CALLIXTV",
     val title: String = "Welcome",
