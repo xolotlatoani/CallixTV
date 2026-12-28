@@ -1,6 +1,12 @@
-# CallixTV
+<p align="center">
+  <img src="https://raw.githubusercontent.com/xolotlatoani/CallixTV/main/docs/logo.png" alt="CallixTV Logo" width="160" />
+</p>
 
-A cozy-futuristic, ad-free, personalized **Android TV Home Launcher** built with **Kotlin** (Jetpack Compose) and powered by a **Blood (`v0.0.25`) 32-bit WebAssembly (`wasm32-wasi`) core engine**.
+<h1 align="center">CallixTV</h1>
+
+<p align="center">
+  <em>From Nahuatl <strong>calli</strong> (house / home)</em> — A cozy-futuristic, ad-free, personalized <strong>Android TV Home Launcher</strong> built with <strong>Kotlin</strong> (Jetpack Compose) and powered by a <strong>Blood (<code>v0.0.25</code>) 32-bit WebAssembly (<code>wasm32-wasi</code>)</strong> core engine.
+</p>
 
 Because the Blood engine compiles to portable 32-bit `wasm32` and runs inside the pure-JVM **Chicory** WebAssembly runtime, a **single universal APK** (`com.callixtv.launcher`) runs natively on both **32-bit (`armeabi-v7a`)** Android TVs and **64-bit (`arm64-v8a`)** Android TVs.
 
