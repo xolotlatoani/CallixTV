@@ -101,13 +101,31 @@ class MediaCaptureService : NotificationListenerService() {
         val pkg = ctrl.packageName.orEmpty()
         if (pkg == packageName) return
 
+        val durationMs = meta.getLong(MediaMetadata.METADATA_KEY_DURATION).coerceAtLeast(0L)
+        val titleLower = title.lowercase(Locale.US)
+        val isTrailerTitle = titleLower.contains("trailer") ||
+            titleLower.contains("official teaser") ||
+            titleLower.contains("teaser") ||
+            titleLower.contains("sneak peek") ||
+            titleLower.contains("movie clip") ||
+            titleLower.contains("official clip")
+        if (isTrailerTitle) return
+        if (prefs.isWithinTrailerWindow() && (pkg.contains("youtube", ignoreCase = true) || durationMs in 1L..270_000L)) {
+            return
+        }
+
         val subtitleRaw = meta.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)?.trim().orEmpty()
             .ifBlank { meta.getString(MediaMetadata.METADATA_KEY_ARTIST)?.trim().orEmpty() }
             .ifBlank { meta.getString(MediaMetadata.METADATA_KEY_ALBUM)?.trim().orEmpty() }
 
-        val durationMs = meta.getLong(MediaMetadata.METADATA_KEY_DURATION).coerceAtLeast(0L)
         val posMs = ctrl.playbackState?.position?.coerceAtLeast(0L) ?: 0L
-        val pct = if (durationMs > 0L) ((posMs * 100L) / durationMs).coerceIn(1L, 99L) else 15L
+        val pct = if (durationMs > 0L) ((posMs * 100L) / durationMs).coerceIn(1L, 100L) else 15L
+
+        // If the user finished >= 88% of a real show/movie (> 8 min), auto-mark as Already Watched & clear from Continue Watching!
+        if (durationMs >= 480_000L && pct >= 88L) {
+            prefs.markTitleWatched(title)
+            return
+        }
 
         val timePart = when {
             posMs > 0L && durationMs > 0L -> "Left off at ${formatTime(posMs)} / ${formatTime(durationMs)}"

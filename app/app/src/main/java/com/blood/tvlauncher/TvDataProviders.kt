@@ -71,6 +71,47 @@ class LauncherPrefs(context: Context) {
     fun getTraktClientId(): String = prefs.getString("trakt_client_id", "") ?: ""
     fun setTraktClientId(id: String) = prefs.edit().putString("trakt_client_id", id.trim()).apply()
 
+    // Trailer launch cooldown so MediaCaptureService never records preview trailers in Continue Watching
+    fun markTrailerLaunched() = prefs.edit().putLong("last_trailer_launch_ms", System.currentTimeMillis()).apply()
+    fun isWithinTrailerWindow(windowMs: Long = TimeUnit.MINUTES.toMillis(5)): Boolean {
+        val ts = prefs.getLong("last_trailer_launch_ms", 0L)
+        return ts > 0L && (System.currentTimeMillis() - ts) in 0L..windowMs
+    }
+
+    // Per-profile Already Watched history (used to refine Gemini taste & avoid re-recommending watched titles)
+    fun getWatchedTitles(email: String = getActiveProfileEmail()): List<String> {
+        val raw = prefs.getString(profileKey("watched_titles", email), "[]") ?: "[]"
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val t = arr.optString(i, "").trim()
+                    if (t.isNotBlank()) add(t)
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun isTitleWatched(title: String, email: String = getActiveProfileEmail()): Boolean =
+        getWatchedTitles(email).any { it.equals(title.trim(), ignoreCase = true) }
+
+    fun markTitleWatched(title: String, email: String = getActiveProfileEmail()) {
+        val clean = title.trim()
+        if (clean.isBlank()) return
+        val next = (listOf(clean) + getWatchedTitles(email).filterNot { it.equals(clean, ignoreCase = true) }).take(60)
+        val arr = org.json.JSONArray()
+        next.forEach { arr.put(it) }
+        prefs.edit().putString(profileKey("watched_titles", email), arr.toString()).apply()
+        removeSavedWatchNext(clean, email)
+    }
+
+    fun unmarkTitleWatched(title: String, email: String = getActiveProfileEmail()) {
+        val next = getWatchedTitles(email).filterNot { it.equals(title.trim(), ignoreCase = true) }
+        val arr = org.json.JSONArray()
+        next.forEach { arr.put(it) }
+        prefs.edit().putString(profileKey("watched_titles", email), arr.toString()).apply()
+    }
+
     fun getCityOverride(): String = prefs.getString("city_override", "") ?: ""
     fun setCityOverride(city: String) = prefs.edit().putString("city_override", city.trim()).apply()
 
@@ -684,6 +725,7 @@ object TvDataProviders {
      */
     fun launchTrailer(context: Context, trailerUrl: String, title: String, mainAccountEmail: String = "") {
         if (trailerUrl.isBlank()) return
+        LauncherPrefs(context).markTrailerLaunched()
         val mainYtPkg = "com.google.android.youtube.tv"
         val isAdultEmail = mainAccountEmail.isNotBlank() && mainAccountEmail != "tv.local"
 

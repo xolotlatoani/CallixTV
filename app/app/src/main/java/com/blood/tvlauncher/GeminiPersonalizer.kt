@@ -50,6 +50,7 @@ class GeminiPersonalizer {
         youtubeLiked: List<YouTubeVideoItem> = emptyList(),
         youtubeChannels: List<String> = emptyList(),
         extraHistory: List<String> = emptyList(),
+        alreadyWatched: List<String> = emptyList(),
         customPrompt: String? = null
     ): Result<GeminiHomeBundle> = withContext(Dispatchers.IO) {
         if (apiKey.isBlank() && oauthBearerToken.isNullOrBlank()) {
@@ -81,6 +82,7 @@ class GeminiPersonalizer {
             val ytLikedText = if (youtubeLiked.isEmpty()) "None" else youtubeLiked.take(8).joinToString("; ") { "${it.title} (${it.channelTitle})" }
             val ytSubsText = if (youtubeChannels.isEmpty()) "None" else youtubeChannels.take(15).joinToString(", ")
             val extraText = if (extraHistory.isEmpty()) "None" else extraHistory.take(12).joinToString(", ")
+            val watchedText = if (alreadyWatched.isEmpty()) "None" else alreadyWatched.take(25).joinToString(", ")
             val (watchModeName, watchModeGuide) = TvDataProviders.resolveAutoWatchMode()
             val varietySeed = (System.currentTimeMillis() / 1000L) % 9973L
             val prompt = """
@@ -90,6 +92,7 @@ class GeminiPersonalizer {
                 Upcoming Synced Calendar Events: $calText
                 Recent 7-Day Platform Watch History: $usageText
                 Pending Play Next Titles: $pending
+                Already Watched Titles (USE to infer taste, DO NOT recommend any of these again!): $watchedText
                 YouTube Subscribed Channels: $ytSubsText
                 YouTube Liked Videos: $ytLikedText
                 Cross-Platform Watchlist / Trakt History: $extraText
