@@ -25,18 +25,28 @@ Because the Blood engine compiles to portable 32-bit `wasm32-wasi` and runs insi
 <table>
   <tr>
     <td align="center" width="50%">
-      <strong>For You — Multi-User Profile Switcher, Rotating AI Hero Carousel &amp; Cozy Weather Hearth</strong><br/>
-      <img src="https://raw.githubusercontent.com/xolotlatoani/CallixTV/main/docs/screenshots/home-hero.png?v=2" alt="CallixTV Home Hero Carousel" width="100%" />
+      <strong>For You — Multi-User Profile Switcher, Rotating AI Hero Carousel &amp; Ambient Backdrop</strong><br/>
+      <img src="https://raw.githubusercontent.com/xolotlatoani/CallixTV/main/docs/screenshots/home-hero.png?v=3" alt="CallixTV Home Hero Carousel" width="100%" />
     </td>
     <td align="center" width="50%">
-      <strong>Discover — Dynamic Mood Chips, ✦ AI Recommended Movies/Shows &amp; Live Catalog</strong><br/>
-      <img src="https://raw.githubusercontent.com/xolotlatoani/CallixTV/main/docs/screenshots/discover.png?v=2" alt="CallixTV Discover AI Recommendations" width="100%" />
+      <strong>Discover — Canonical Mood &amp; Platform Filters, ✦ AI Recommended Movies &amp; Live Catalog</strong><br/>
+      <img src="https://raw.githubusercontent.com/xolotlatoani/CallixTV/main/docs/screenshots/discover.png?v=3" alt="CallixTV Discover AI Recommendations" width="100%" />
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <strong>Full-Bleed Cinematic Title Modal — US Content Ratings, Advisories, Full Synopsis &amp; Trailer</strong><br/>
-      <img src="https://raw.githubusercontent.com/xolotlatoani/CallixTV/main/docs/screenshots/title-modal.png?v=2" alt="CallixTV Full-Bleed Cinematic Title Modal" width="100%" />
+      <strong>Cinematic Title Modal — Subscription Status, Per-Title Advisories, Reviews, 1–10 Trakt Rating &amp; Watch Later</strong><br/>
+      <img src="https://raw.githubusercontent.com/xolotlatoani/CallixTV/main/docs/screenshots/title-modal.png?v=3" alt="CallixTV Full-Bleed Cinematic Title Modal" width="100%" />
+    </td>
+    <td align="center" width="50%">
+      <strong>Account Modal — Scrollable ✦ Gemini Viewer Profile &amp; Connected Integrations (Google, Gemini, TMDB, YouTube, Trakt)</strong><br/>
+      <img src="https://raw.githubusercontent.com/xolotlatoani/CallixTV/main/docs/screenshots/ai-profile.png?v=3" alt="CallixTV Gemini Viewer Profile Modal" width="100%" />
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <strong>System — Live Gemini Model Picker, Reasoning Effort, Spoiler Protection &amp; 1-Tap Connections</strong><br/>
+      <img src="https://raw.githubusercontent.com/xolotlatoani/CallixTV/main/docs/screenshots/system-ai.png?v=3" alt="CallixTV System AI Model and Reasoning Effort Settings" width="100%" />
     </td>
     <td align="center" width="50%">
       <strong>Apps — Clean Ad-Free Grid &amp; Pin Favorites</strong><br/>

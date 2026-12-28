@@ -844,7 +844,7 @@ object TvDataProviders {
                         WatchNextItem(
                             id = "recent_${app.packageName}",
                             title = "Resume ${app.label}",
-                            subtitle = "$agoLabel • ${totalMins}m this week",
+                            subtitle = "$agoLabel • ${if (totalMins >= 60) "${totalMins / 60}h ${totalMins % 60}m" else "${totalMins}m"} this week",
                             appPackage = app.packageName,
                             intentUri = "",
                             posterUri = "",
@@ -952,7 +952,8 @@ object TvDataProviders {
                 .take(6)
                 .forEach { (pkg, totalMs) ->
                     val mins = totalMs / 60_000L
-                    results.add("${labelMap[pkg]} (${mins}m this week)")
+                    val durStr = if (mins >= 60) "${mins / 60}h ${mins % 60}m" else "${mins}m"
+                    results.add("${labelMap[pkg]} ($durStr this week)")
                 }
         }.onFailure { err ->
             Log.w("TvDataProviders", "UsageStats unavailable: ${err.message}")

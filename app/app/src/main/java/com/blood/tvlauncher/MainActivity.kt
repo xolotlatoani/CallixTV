@@ -2292,22 +2292,36 @@ private fun FuturisticBloodTvApp(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                    // 1. Metadata & Rating Badges Row
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    // 1. Metadata & Rating Badges Row + Top-Right Compact Close Button (eliminates orphan Close row at bottom!)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        HudChip(effectivePlatform.uppercase(), platformColor)
-                        when {
-                            isRentOrBuy -> HudChip("💲 $effectiveAccess", Color(0xFFFBBF24))
-                            effectiveAccess == "INCLUDED" -> HudChip("✓ INCLUDED", Color(0xFF4ADE80))
-                            effectiveAccess == "FREE" -> HudChip("✓ FREE", Color(0xFF38BDF8))
+                        FlowRow(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            HudChip(effectivePlatform.uppercase(), platformColor)
+                            when {
+                                isRentOrBuy -> HudChip("💲 $effectiveAccess", Color(0xFFFBBF24))
+                                effectiveAccess == "INCLUDED" -> HudChip("✓ INCLUDED", Color(0xFF4ADE80))
+                                effectiveAccess == "FREE" -> HudChip("✓ FREE", Color(0xFF38BDF8))
+                            }
+                            HudChip("★ $ratingOutOf10 / 10$ratingSourceSuffix", Color(0xFFFACC15))
+                            HudChip("${pick.matchPct}% MATCH", Color(0xFF4ADE80))
+                            if (contentRating.isNotBlank()) {
+                                HudChip(contentRating, ratingColor)
+                            }
                         }
-                        HudChip("★ $ratingOutOf10 / 10$ratingSourceSuffix", Color(0xFFFACC15))
-                        HudChip("${pick.matchPct}% MATCH", Color(0xFF4ADE80))
-                        if (contentRating.isNotBlank()) {
-                            HudChip(contentRating, ratingColor)
-                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        CyberPill(
+                            label = "✕ Close",
+                            active = false,
+                            accent = Color.White.copy(alpha = 0.35f),
+                            onClick = { selectedPick = null }
+                        )
                     }
 
                     // 2. Title & Basic Info
@@ -2902,12 +2916,6 @@ private fun FuturisticBloodTvApp(
                                     }
                                 }
                             }
-                        )
-                        CyberPill(
-                            label = "Close",
-                            active = false,
-                            accent = Color.White.copy(alpha = 0.3f),
-                            onClick = { selectedPick = null }
                         )
                     }
                 }

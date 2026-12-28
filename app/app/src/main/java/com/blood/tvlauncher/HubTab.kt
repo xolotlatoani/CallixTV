@@ -517,18 +517,15 @@ internal fun HubTabContent(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        val rightMeta = if (calendarEvents.isNotEmpty()) {
-                            "Next: ${calendarEvents[0].title} (${calendarEvents[0].timeLabel})"
-                        } else {
-                            String.format(Locale.US, "RAM %d/%d MB  •  %.1f GB free", telemetry.ramUsedMb, telemetry.ramTotalMb, telemetry.storageFreeGb)
+                        if (calendarEvents.isNotEmpty()) {
+                            Text(
+                                text = "Next: ${calendarEvents[0].title} (${calendarEvents[0].timeLabel})",
+                                color = TextMuted,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
-                        Text(
-                            text = rightMeta,
-                            color = TextMuted,
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            softWrap = false
-                        )
                     }
 
                     // Middle: Featured Instant-Watch Pick Headline & Match Details

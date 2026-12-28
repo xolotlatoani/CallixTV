@@ -110,12 +110,28 @@ internal fun DiscoverTabContent(
     onLaunchPick: (MoviePick) -> Unit,
     onLaunchApp: (InstalledApp) -> Unit
 ) {
-    // Dynamic watch-based mood pills + expandable "+ More" hardcoded genre catalog
+    fun canonicalMood(raw: String): String = when (raw.trim().lowercase(Locale.US)) {
+        "science-fiction", "science fiction", "sci-fi & fantasy", "scifi" -> "Sci-Fi"
+        "action & adventure" -> "Action"
+        else -> raw.trim().replaceFirstChar { it.uppercase() }
+    }
+
+    fun canonicalPlatform(raw: String): String = when (raw.trim().lowercase(Locale.US)) {
+        "max", "hbo max", "hbo" -> "HBO Max"
+        "peacock", "peacock tv", "peacock premium" -> "Peacock TV"
+        "prime", "prime video", "amazon prime", "amazon prime video", "amazon video" -> "Prime Video"
+        "apple tv", "apple tv+" -> "Apple TV+"
+        "disney", "disney+", "disney plus" -> "Disney+"
+        "paramount", "paramount+", "paramount plus" -> "Paramount+"
+        else -> raw.trim()
+    }
+
+    // Dynamic watch-based mood pills + expandable "+ More" hardcoded genre catalog (canonicalized so no duplicates!)
     var showMoreGenres by remember { mutableStateOf(false) }
     val hardcodedExtraGenres = listOf("Sci-Fi", "Thriller", "Anime", "Action", "Comedy", "Drama", "Horror", "Documentary", "Mystery", "Fantasy", "Crime", "Family", "Adventure")
     val personalMoods = remember(homeState.moviePicks) {
         val fromWatched = homeState.moviePicks
-            .map { it.genre.substringBefore(" /").substringBefore(",").trim() }
+            .map { canonicalMood(it.genre.substringBefore(" /").substringBefore(",").trim()) }
             .filter { it.length in 3..15 && !it.equals("Movie", true) && !it.equals("Series", true) && !it.equals("TV Series", true) }
             .groupingBy { it }
             .eachCount()
@@ -124,10 +140,10 @@ internal fun DiscoverTabContent(
             .map { it.key }
             .take(5)
         val defaults = listOf("Sci-Fi", "Thriller", "Action", "Comedy", "Drama")
-        (listOf("All") + (fromWatched + defaults).distinct().take(5))
+        (listOf("All") + (fromWatched + defaults).distinctBy { it.lowercase(Locale.US) }.take(5))
     }
     val visibleMoods = if (showMoreGenres) {
-        (personalMoods + hardcodedExtraGenres).distinct()
+        (personalMoods + hardcodedExtraGenres).distinctBy { it.lowercase(Locale.US) }
     } else {
         personalMoods
     }
@@ -153,7 +169,10 @@ internal fun DiscoverTabContent(
         }
     }
     val availablePlatforms = remember(sourceCatalog) {
-        listOf("All") + sourceCatalog.map { it.platform }.distinct()
+        listOf("All") + sourceCatalog
+            .map { canonicalPlatform(it.platform) }
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase(Locale.US) }
     }
     val filteredCatalog = remember(sourceCatalog, selectedMood, selectedPlatform, q, watchedNormalized) {
         sourceCatalog.filter { p ->
@@ -161,9 +180,11 @@ internal fun DiscoverTabContent(
             val notAlreadyWatched = q.isNotBlank() || !watchedNormalized.contains(TvDataProviders.normalizeWatchTitle(p.title))
             val moodOk = liveSearchResults.isNotEmpty() || selectedMood == "All" ||
                 p.genre.contains(selectedMood, ignoreCase = true) ||
+                (selectedMood.equals("Sci-Fi", true) && p.genre.contains("Science", ignoreCase = true)) ||
                 p.reason.contains(selectedMood, ignoreCase = true) ||
                 (selectedMood == "Thriller" && p.genre.contains("Mystery", ignoreCase = true))
-            val platOk = selectedPlatform == "All" || p.platform.equals(selectedPlatform, ignoreCase = true)
+            val platOk = selectedPlatform == "All" ||
+                canonicalPlatform(p.platform).equals(canonicalPlatform(selectedPlatform), ignoreCase = true)
             val textOk = q.isBlank() || liveSearchResults.isNotEmpty() ||
                 p.title.contains(q, ignoreCase = true) ||
                 p.genre.contains(q, ignoreCase = true) ||
