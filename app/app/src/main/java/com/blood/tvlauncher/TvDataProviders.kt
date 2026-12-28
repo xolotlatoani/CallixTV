@@ -133,6 +133,16 @@ class LauncherPrefs(context: Context) {
     fun getLinkedGoogleEmail(): String = prefs.getString("linked_google_email", "") ?: ""
     fun setLinkedGoogleEmail(email: String) = prefs.edit().putString("linked_google_email", email.trim()).apply()
 
+    // Cached real first name (given_name) fetched from the user's Google Account (per email)
+    fun getCachedGoogleFirstName(email: String): String =
+        prefs.getString(profileKey("google_given_name", email), "").orEmpty()
+    fun setCachedGoogleFirstName(email: String, firstName: String) {
+        val clean = firstName.trim()
+        if (clean.isNotBlank()) {
+            prefs.edit().putString(profileKey("google_given_name", email), clean).apply()
+        }
+    }
+
     fun getTheme(): LauncherTheme {
         val raw = prefs.getString("theme_name", LauncherTheme.STOCK_FUTURE.name)
         return runCatching { LauncherTheme.valueOf(raw ?: "") }.getOrDefault(LauncherTheme.STOCK_FUTURE)
@@ -223,16 +233,24 @@ object TvDataProviders {
     )
     private val musicKeywords = listOf("tvmusic", "spotify", "pandora", "tidal", "soundcloud", "music")
 
+    private fun resolveProfileDisplayName(email: String, prefs: LauncherPrefs): String {
+        val cached = prefs.getCachedGoogleFirstName(email)
+        if (cached.isNotBlank()) return cached
+        val localPart = email.substringBefore("@")
+        val tokens = localPart.split('.', '_', '-').filter { it.isNotBlank() }
+        // Prefer an alphabetic name token (e.g. "juan" from "t3n0r10.juan") until Google userinfo loads
+        val alphaToken = tokens.firstOrNull { it.length >= 2 && it.all { ch -> ch.isLetter() } }
+        val chosen = alphaToken ?: tokens.firstOrNull() ?: localPart
+        return chosen.replaceFirstChar { it.uppercase() }
+    }
+
     fun loadProfiles(context: Context, prefs: LauncherPrefs): List<ProfileInfo> {
         val found = mutableListOf<ProfileInfo>()
         runCatching {
             val am = AccountManager.get(context)
             val accounts = am.getAccountsByType("com.google")
             for (acct in accounts) {
-                val display = acct.name.substringBefore("@")
-                    .replace('.', ' ')
-                    .split(' ')
-                    .joinToString(" ") { part -> part.replaceFirstChar { it.uppercase() } }
+                val display = resolveProfileDisplayName(acct.name, prefs)
                 found.add(ProfileInfo(name = display, email = acct.name, isGoogleAccount = true))
             }
         }.onFailure { err ->
@@ -240,10 +258,7 @@ object TvDataProviders {
         }
         val linked = prefs.getLinkedGoogleEmail()
         if (linked.isNotBlank() && found.none { it.email.equals(linked, ignoreCase = true) }) {
-            val display = linked.substringBefore("@")
-                .replace('.', ' ')
-                .split(' ')
-                .joinToString(" ") { part -> part.replaceFirstChar { it.uppercase() } }
+            val display = resolveProfileDisplayName(linked, prefs)
             found.add(0, ProfileInfo(name = display, email = linked, isGoogleAccount = true))
         }
         if (found.isEmpty()) {
