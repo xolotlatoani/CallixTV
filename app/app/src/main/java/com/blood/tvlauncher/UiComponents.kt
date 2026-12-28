@@ -1102,57 +1102,133 @@ internal fun CozyWeatherBackground(
             center = Offset(w * skyGlowX, h * 0.14f)
         )
 
+        // Distinct live weather elements clearly readable from the couch (while keeping cozy hearth warmth!)
         when {
-            cond.contains("fog") || cond.contains("cloud") || cond.contains("overcast") -> {
-                for (i in 0 until 6) {
-                    val shift = ((drift + i * 0.19f + sceneVariant * 0.13f) % 1f) * (w * 1.4f) - w * 0.2f
-                    val cy = h * (0.18f + i * 0.14f)
-                    val radius = w * (0.28f + (i % 3) * 0.08f)
-                    drawCircle(
+            cond.contains("fog") || cond.contains("mist") || cond.contains("haze") -> {
+                // Soft hazy moon/sun halo diffused through mist
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0x55E2EEFF), Color(0x22C5D8F5), Color.Transparent),
+                        center = Offset(w * skyGlowX, h * 0.18f),
+                        radius = w * 0.24f
+                    ),
+                    radius = w * 0.24f,
+                    center = Offset(w * skyGlowX, h * 0.18f)
+                )
+                // Layered horizontal drifting fog/mist banks across mid & lower screen
+                for (i in 0 until 8) {
+                    val shift = ((drift * (0.7f + (i % 3) * 0.25f) + i * 0.17f + sceneVariant * 0.11f) % 1f) * (w * 1.6f) - w * 0.3f
+                    val cy = h * (0.24f + i * 0.095f)
+                    val rx = w * (0.38f + (i % 3) * 0.10f)
+                    val ry = h * (0.14f + (i % 2) * 0.06f)
+                    drawOval(
                         brush = Brush.radialGradient(
-                            colors = listOf(Color(0x22DCE6F7), Color.Transparent),
+                            colors = listOf(Color(0x4ADCE8FA), Color(0x1EC8DAEE), Color.Transparent),
                             center = Offset(shift, cy),
-                            radius = radius
+                            radius = rx
                         ),
-                        radius = radius,
-                        center = Offset(shift, cy)
+                        topLeft = Offset(shift - rx, cy - ry),
+                        size = androidx.compose.ui.geometry.Size(rx * 2f, ry * 2f)
                     )
                 }
             }
             cond.contains("rain") || cond.contains("shower") || cond.contains("thunder") -> {
-                for (i in 0 until 36) {
-                    val x = ((i * 73f + sceneVariant * 41f) % w)
-                    val y = (((drift * 3f + i * 0.07f) % 1f) * h)
+                // Dark raincloud canopy at top + crisp angled rain streaks
+                for (c in 0 until 5) {
+                    val cx = ((drift * 0.5f + c * 0.23f) % 1f) * (w * 1.4f) - w * 0.2f
+                    drawOval(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color(0x3694B4DB), Color.Transparent),
+                            center = Offset(cx, h * 0.10f),
+                            radius = w * 0.28f
+                        ),
+                        topLeft = Offset(cx - w * 0.28f, -h * 0.06f),
+                        size = androidx.compose.ui.geometry.Size(w * 0.56f, h * 0.28f)
+                    )
+                }
+                for (i in 0 until 56) {
+                    val x = ((i * 59f + sceneVariant * 41f) % w)
+                    val y = (((drift * 3.4f + i * 0.053f) % 1f) * h)
                     drawLine(
-                        color = Color(0x38A5C8FF),
+                        color = Color(0x6AB8D8FF),
                         start = Offset(x, y),
-                        end = Offset(x - 10f, y + 26f),
-                        strokeWidth = 1.6f
+                        end = Offset(x - 12f, y + 32f),
+                        strokeWidth = 2.1f
                     )
                 }
             }
-            cond.contains("snow") -> {
-                for (i in 0 until 32) {
-                    val x = ((i * 89f + sceneVariant * 37f + kotlin.math.sin((drift * 6.28f + i).toDouble()).toFloat() * 18f) % w)
-                    val y = (((drift + i * 0.09f) % 1f) * h)
+            cond.contains("snow") || cond.contains("flurr") || cond.contains("ice") -> {
+                for (i in 0 until 50) {
+                    val x = ((i * 71f + sceneVariant * 37f + kotlin.math.sin((drift * 6.28f + i).toDouble()).toFloat() * 24f) % w)
+                    val y = (((drift * 1.3f + i * 0.067f) % 1f) * h)
                     drawCircle(
-                        color = Color(0x55E2ECFF),
-                        radius = 2.5f + (i % 3) * 1.2f,
+                        color = Color(0x8AEBF4FF),
+                        radius = 2.8f + (i % 4) * 1.3f,
                         center = Offset(x.coerceIn(0f, w), y)
                     )
                 }
             }
-            else -> {
-                for (i in 0 until 26) {
-                    val x = ((i * 97f + sceneVariant * 53f) % w)
-                    val y = ((i * 53f + sceneVariant * 29f) % (h * 0.55f))
-                    val alpha = if (isNight) 0.35f else 0.14f
+            cond.contains("cloud") || cond.contains("overcast") -> {
+                // Soft glowing moon/sun peeking behind drifting cloud banks
+                drawCircle(
+                    color = if (isNight) Color(0x66E8F0FF) else Color(0x66FFE299),
+                    radius = w * 0.032f,
+                    center = Offset(w * skyGlowX, h * 0.16f)
+                )
+                for (i in 0 until 7) {
+                    val shift = ((drift * 0.65f + i * 0.18f + sceneVariant * 0.13f) % 1f) * (w * 1.5f) - w * 0.25f
+                    val cy = h * (0.14f + (i % 4) * 0.12f)
+                    val rx = w * (0.30f + (i % 3) * 0.08f)
+                    val ry = h * (0.11f + (i % 2) * 0.05f)
+                    drawOval(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color(0x44DAE6F8), Color(0x18B8CBE8), Color.Transparent),
+                            center = Offset(shift, cy),
+                            radius = rx
+                        ),
+                        topLeft = Offset(shift - rx, cy - ry),
+                        size = androidx.compose.ui.geometry.Size(rx * 2f, ry * 2f)
+                    )
+                }
+            }
+            isNight -> {
+                // Clear starry night with visible moon & soft halo
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0x55E8F0FF), Color(0x18A5C8FF), Color.Transparent),
+                        center = Offset(w * skyGlowX, h * 0.16f),
+                        radius = w * 0.16f
+                    ),
+                    radius = w * 0.16f,
+                    center = Offset(w * skyGlowX, h * 0.16f)
+                )
+                drawCircle(
+                    color = Color(0xDDF4F8FF),
+                    radius = w * 0.026f,
+                    center = Offset(w * skyGlowX, h * 0.16f)
+                )
+                for (i in 0 until 40) {
+                    val x = ((i * 83f + sceneVariant * 53f) % w)
+                    val y = ((i * 47f + sceneVariant * 29f) % (h * 0.58f))
+                    val twinkle = 0.35f + 0.45f * kotlin.math.abs(kotlin.math.sin((drift * 6.28f + i * 0.9f).toDouble()).toFloat())
                     drawCircle(
-                        color = Color.White.copy(alpha = alpha),
-                        radius = 1.4f + (i % 2) * 1.0f,
+                        color = Color.White.copy(alpha = twinkle),
+                        radius = 1.5f + (i % 3) * 0.9f,
                         center = Offset(x, y)
                     )
                 }
+            }
+            else -> {
+                // Sunny / Clear daytime golden sun glow
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0x77FFE099), Color(0x28FFB86C), Color.Transparent),
+                        center = Offset(w * skyGlowX, h * 0.15f),
+                        radius = w * 0.32f
+                    ),
+                    radius = w * 0.32f,
+                    center = Offset(w * skyGlowX, h * 0.15f)
+                )
             }
         }
     }

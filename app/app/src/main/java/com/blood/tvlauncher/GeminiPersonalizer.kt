@@ -95,7 +95,7 @@ class GeminiPersonalizer {
                 Pending Movie/TV Continue Watching: $pending
                 Already Watched Movies & Shows (PRIMARY taste signal — DO NOT recommend any of these again!): $watchedText
                 Cross-Platform Trakt / Reelgood / TMDB History & Watchlist (PRIMARY taste signal for movies & TV!): $extraText
-                YouTube Subscribed Channels (LIGHT background context ONLY — YouTube is mostly short-form videos, do NOT heavily weight this for movies/TV!): $ytSubsText
+                YouTube Subscribed Channels (LIGHT background context ONLY — only treat actual Movies or TV Shows watched on YouTube with full weight, not regular YouTube videos!): $ytSubsText
                 Installed Subscription Streaming Platforms (PRIORITIZE these, NEVER pick YouTube Rent/Buy!): $mediaApps
                 Freshness Seed: #$varietySeed
                 $userQuestion

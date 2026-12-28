@@ -120,11 +120,22 @@ class MediaCaptureService : NotificationListenerService() {
         val posMs = ctrl.playbackState?.position?.coerceAtLeast(0L) ?: 0L
         val pct = if (durationMs > 0L) ((posMs * 100L) / durationMs).coerceIn(0L, 100L) else 0L
 
+        // Detect whether a YouTube playback is an actual Movie / TV Show (vs. regular YouTube video)
+        val isYouTube = pkg.contains("youtube", ignoreCase = true)
+        val isYouTubeMovieOrShow = isYouTube && (
+            subtitleRaw.contains("YouTube Movies", ignoreCase = true) ||
+                subtitleRaw.contains("Movies & TV", ignoreCase = true) ||
+                subtitleRaw.contains("Full Movie", ignoreCase = true) ||
+                Regex("\\b(S\\d{1,2}E\\d{1,3}|Season\\s+\\d+|Episode\\s+\\d+)\\b", RegexOption.IGNORE_CASE)
+                    .containsMatchIn("$title $subtitleRaw") ||
+                durationMs >= 4_500_000L // >= 75 min feature-length film
+            )
+
         // Only auto-mark as Already Watched once the user finishes >= 80% of a real show/movie (> 8 min)
         if (durationMs >= 480_000L && pct >= 80L) {
-            prefs.markTitleWatched(title)
-            // Automatically scrobble finished non-YouTube movies/shows straight to the user's Trakt.tv history!
-            if (!pkg.contains("youtube", ignoreCase = true)) {
+            // Treat YouTube Movies/TV shows just like Netflix/Max/Hulu; ignore regular YouTube videos for movie/TV history
+            if (!isYouTube || isYouTubeMovieOrShow) {
+                prefs.markTitleWatched(title)
                 val email = prefs.getActiveProfileEmail()
                 val token = prefs.getTraktAccessToken(email)
                 val cid = prefs.getTraktClientId(email)

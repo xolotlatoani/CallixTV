@@ -1723,45 +1723,93 @@ private fun FuturisticBloodTvApp(
                                     }
                                 }
 
-                                // Right Column: Gemini Viewer Profile (or Local Viewing Summary for non-Gemini users)
+                                // Right Column: Scrollable Gemini Viewer Profile (shows 100% of text, never cut off!)
+                                val personaScroll = rememberScrollState()
+                                var personaFocused by remember { mutableStateOf(false) }
                                 Column(
                                     modifier = Modifier
-                                        .weight(1.15f)
+                                        .weight(1.18f)
+                                        .heightIn(max = 265.dp)
                                         .clip(RoundedCornerShape(14.dp))
-                                        .background(if (hasGeminiLinked) Color(0xFFC084FC).copy(alpha = 0.12f) else GlassCard)
-                                        .border(1.dp, if (hasGeminiLinked) Color(0xFFC084FC).copy(alpha = 0.35f) else Color.White.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
+                                        .background(if (hasGeminiLinked) Color(0xFFC084FC).copy(alpha = if (personaFocused) 0.18f else 0.12f) else GlassCard)
+                                        .border(
+                                            width = if (personaFocused) 2.dp else 1.dp,
+                                            color = if (personaFocused) Color.White else if (hasGeminiLinked) Color(0xFFC084FC).copy(alpha = 0.35f) else Color.White.copy(alpha = 0.10f),
+                                            shape = RoundedCornerShape(14.dp)
+                                        )
+                                        .onFocusChanged { personaFocused = it.isFocused }
+                                        .onPreviewKeyEvent { ev ->
+                                            if (ev.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN) {
+                                                when (ev.nativeKeyEvent.keyCode) {
+                                                    android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
+                                                        if (personaScroll.value < personaScroll.maxValue) {
+                                                            scope.launch {
+                                                                personaScroll.animateScrollTo((personaScroll.value + 90).coerceAtMost(personaScroll.maxValue))
+                                                            }
+                                                            true
+                                                        } else false
+                                                    }
+                                                    android.view.KeyEvent.KEYCODE_DPAD_UP -> {
+                                                        if (personaScroll.value > 0) {
+                                                            scope.launch {
+                                                                personaScroll.animateScrollTo((personaScroll.value - 90).coerceAtLeast(0))
+                                                            }
+                                                            true
+                                                        } else false
+                                                    }
+                                                    else -> false
+                                                }
+                                            } else false
+                                        }
+                                        .focusable()
+                                        .verticalScroll(personaScroll)
                                         .padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    verticalArrangement = Arrangement.spacedBy(7.dp)
                                 ) {
-                                    Text(
-                                        text = when {
-                                            hasGeminiLinked && geminiPersona.archetype.isNotBlank() -> "✦ ${geminiPersona.archetype.uppercase()}"
-                                            hasGeminiLinked -> "✦ GEMINI VIEWER PROFILE"
-                                            else -> "VIEWING SUMMARY"
-                                        },
-                                        color = if (hasGeminiLinked) Color(0xFFC084FC) else theme.secondaryGlow,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        letterSpacing = 1.sp
-                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = when {
+                                                hasGeminiLinked && geminiPersona.archetype.isNotBlank() -> "✦ ${geminiPersona.archetype.uppercase()}"
+                                                hasGeminiLinked -> "✦ GEMINI VIEWER PROFILE"
+                                                else -> "VIEWING SUMMARY"
+                                            },
+                                            color = if (hasGeminiLinked) Color(0xFFC084FC) else theme.secondaryGlow,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            letterSpacing = 1.sp,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (personaScroll.maxValue > 0) {
+                                            Text(
+                                                text = if (personaFocused) "▲▼ Scroll" else "▲▼",
+                                                color = Color(0xFFC084FC),
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
                                     if (hasGeminiLinked && geminiPersona.summary.isNotBlank()) {
-                                        Text(geminiPersona.summary, color = TextBright, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                                        Text(geminiPersona.summary, color = TextBright, fontSize = 12.sp, lineHeight = 17.sp)
                                     } else if (hasGeminiLinked && aiInsightCards.isNotEmpty()) {
-                                        Text("${aiInsightCards.first().title}: ${aiInsightCards.first().body}", color = TextBright, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                        Text("${aiInsightCards.first().title}: ${aiInsightCards.first().body}", color = TextBright, fontSize = 12.sp, lineHeight = 17.sp)
                                     } else if (!hasGeminiLinked) {
-                                        Text("Personalized locally with Blood wasm32 using your 7-day TV habits. Connect optional Gemini AI via Phone QR for deeper viewer insights.", color = Color(0xFFCBD5E1), fontSize = 12.sp, lineHeight = 16.sp)
+                                        Text("Personalized locally with Blood wasm32 using your 7-day TV habits. Connect optional Gemini AI via Phone QR for deeper viewer insights.", color = Color(0xFFCBD5E1), fontSize = 12.sp, lineHeight = 17.sp)
                                     }
                                     if (hasGeminiLinked && geminiPersona.tonightPlan.isNotBlank()) {
-                                        Text("Tonight: ${geminiPersona.tonightPlan}", color = Color(0xFFE2E8F0), fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        Text("Tonight: ${geminiPersona.tonightPlan}", color = Color(0xFFE2E8F0), fontSize = 11.5.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium)
                                     }
                                     if (topGenres.isNotEmpty()) {
-                                        Text("Top Genres: ${topGenres.joinToString(" • ")}", color = theme.primaryGlow, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("Top Genres: ${topGenres.joinToString(" • ")}", color = theme.primaryGlow, fontSize = 11.5.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold)
                                     }
                                     if (usageHistory.isNotEmpty()) {
-                                        Text("Top Apps: ${usageHistory.take(3).joinToString(" • ")}", color = Color(0xFFCBD5E1), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("Top Apps: ${usageHistory.take(4).joinToString(" • ")}", color = Color(0xFFCBD5E1), fontSize = 11.5.sp, lineHeight = 16.sp)
                                     }
                                     if (weather.city.isNotBlank()) {
-                                        Text("TV Area: ${weather.city} (${weather.tempF}°F)", color = Color(0xFFFFB86C), fontSize = 11.sp, maxLines = 1)
+                                        Text("TV Area: ${weather.city} (${weather.tempF}°F)", color = Color(0xFFFFB86C), fontSize = 11.5.sp)
                                     }
                                 }
                             }
