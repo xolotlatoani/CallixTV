@@ -1,5 +1,6 @@
 package com.blood.tvlauncher
 
+import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -31,11 +32,128 @@ data class GeminiHomeBundle(
     val persona: GeminiViewerPersona = GeminiViewerPersona()
 )
 
-class GeminiPersonalizer {
+class GeminiPersonalizer(private val appContext: Context? = null) {
     private val client = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(28, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(90, TimeUnit.SECONDS)
+        .callTimeout(100, TimeUnit.SECONDS)
         .build()
+
+    private val titleInsightCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    private val promptSections: Map<String, String> by lazy {
+        val raw = runCatching {
+            appContext?.assets?.open("prompts/gemini_system_prompts.md")?.bufferedReader()?.use { it.readText() }.orEmpty()
+        }.getOrDefault("")
+        parsePromptMarkdown(raw)
+    }
+
+    private fun parsePromptMarkdown(markdown: String): Map<String, String> {
+        if (markdown.isBlank()) return emptyMap()
+        val sections = mutableMapOf<String, StringBuilder>()
+        var currentKey: String? = null
+        for (line in markdown.lines()) {
+            val trimmed = line.trim()
+            if (trimmed.startsWith("## ")) {
+                currentKey = trimmed.removePrefix("## ").trim().lowercase()
+                sections[currentKey] = StringBuilder()
+            } else if (currentKey != null) {
+                sections[currentKey]?.appendLine(line)
+            }
+        }
+        return sections.mapValues { it.value.toString().trim() }
+    }
+
+    private fun getPrompt(key: String, fallback: String, vars: Map<String, String> = emptyMap()): String {
+        var text = promptSections[key.lowercase()]?.takeIf { it.isNotBlank() } ?: fallback
+        for ((k, v) in vars) {
+            text = text.replace("{{$k}}", v)
+        }
+        return text
+    }
+
+    /**
+     * Generates a fast, on-demand personalized "Why It Matched You" insight for a specific title
+     * when the user clicks it, cached in memory so re-opening the title is instantaneous.
+     */
+    suspend fun generateTitleMatchInsight(
+        apiKey: String,
+        title: String,
+        year: String,
+        genre: String,
+        mediaType: String,
+        overview: String,
+        persona: GeminiViewerPersona,
+        profileName: String,
+        profileEmail: String = "",
+        weather: WeatherInfo,
+        modelId: String = "gemini-3.5-flash-lite",
+        fallbackModelIds: List<String> = emptyList(),
+        thinkingLevel: String = ""
+    ): Result<String> = withContext(Dispatchers.IO) {
+        if (apiKey.isBlank() || title.isBlank()) return@withContext Result.success("")
+        val cacheKey = "${profileEmail.trim().lowercase()}:${modelId.lowercase()}:${thinkingLevel.lowercase()}:${mediaType.lowercase()}:${title.trim().lowercase()}"
+        titleInsightCache[cacheKey]?.let { return@withContext Result.success(it) }
+
+        runCatching {
+            val personaContext = listOfNotNull(
+                persona.archetype.takeIf { it.isNotBlank() }?.let { "Archetype: $it" },
+                persona.summary.takeIf { it.isNotBlank() }?.let { "Taste: $it" }
+            ).joinToString(" | ").ifBlank { "Enjoys acclaimed movies and TV series across streaming platforms." }
+            val weatherText = if (weather.condition.isBlank()) "" else " | Weather: ${weather.tempF}F ${weather.condition}"
+            val taskInstruction = getPrompt(
+                key = "title_match_task",
+                fallback = "Write 1-2 concise sentences explaining why \"{{title}}\" specifically fits {{profile_name}}'s viewing taste or tonight's vibe. Never summarize or repeat the plot.",
+                vars = mapOf("title" to title, "profile_name" to profileName)
+            )
+            val prompt = """
+                Viewer: $profileName ($personaContext$weatherText)
+                Title: "$title" ($year, $genre, $mediaType)
+                Plot summary (DO NOT repeat or paraphrase the plot!): ${overview.take(220)}
+
+                $taskInstruction
+            """.trimIndent()
+
+            val schema = JSONObject()
+                .put("type", "object")
+                .put(
+                    "properties",
+                    JSONObject().put("why_matched", JSONObject().put("type", "string"))
+                )
+                .put("required", JSONArray().put("why_matched"))
+
+            val sysInstruction = getPrompt(
+                key = "title_match_system",
+                fallback = "You are a concise TV concierge. Return strictly valid JSON with a unique personalized match reason."
+            )
+            val root = executeInteractionWithFallback(
+                apiKey = apiKey,
+                oauthBearerToken = null,
+                primaryModelId = modelId,
+                fallbackModelIds = fallbackModelIds,
+                thinkingLevel = thinkingLevel
+            ) { activeModel ->
+                JSONObject()
+                    .put("model", activeModel)
+                    .put("system_instruction", sysInstruction)
+                    .put("input", prompt)
+                    .put("store", false)
+                    .put(
+                        "response_format",
+                        JSONObject()
+                            .put("type", "text")
+                            .put("mime_type", "application/json")
+                            .put("schema", schema)
+                    )
+            }
+            val parsed = JSONObject(extractOutputText(root))
+            val reason = parsed.optString("why_matched", "").trim()
+            if (reason.isNotBlank()) {
+                titleInsightCache[cacheKey] = reason
+            }
+            reason
+        }
+    }
 
     /**
      * Dynamically fetches the latest text-generation Gemini / Gemma models available to the
@@ -144,6 +262,117 @@ class GeminiPersonalizer {
         }
     }
 
+    private fun friendlyModelName(modelId: String): String =
+        modelId.trim()
+            .removePrefix("models/")
+            .split("-")
+            .filter { it.isNotBlank() && !it.equals("it", ignoreCase = true) }
+            .joinToString(" ") { part ->
+                if (part.first().isLetter()) part.replaceFirstChar { it.uppercase() } else part
+            }
+            .ifBlank { "Gemini" }
+
+    private fun parseFriendlyApiError(code: Int, bodyStr: String, modelId: String): String {
+        val name = friendlyModelName(modelId)
+        val apiMsg = runCatching {
+            JSONObject(bodyStr).optJSONObject("error")?.optString("message", "")?.trim().orEmpty()
+        }.getOrDefault("")
+        return when {
+            code == 503 -> "$name is temporarily experiencing high demand (503). Try again or pick another model in System."
+            code == 429 -> "$name hit its rate limit (429). Try again shortly or switch to a Flash model in System."
+            code == 401 || code == 403 -> "Gemini API key was rejected ($code). Check your key in Setup From Phone (QR)."
+            code == 404 -> "$name is not available right now (404). Pick another model in System."
+            apiMsg.isNotBlank() -> "$name error ($code): ${apiMsg.take(140)}"
+            else -> "$name request failed (HTTP $code)."
+        }
+    }
+
+    private fun executeInteractionWithFallback(
+        apiKey: String,
+        oauthBearerToken: String?,
+        primaryModelId: String,
+        fallbackModelIds: List<String>,
+        thinkingLevel: String = "",
+        buildPayload: (modelId: String) -> JSONObject
+    ): JSONObject {
+        val candidates = buildList {
+            val cleanPrimary = primaryModelId.trim().ifBlank { GeminiModelOption.DEFAULT.modelId }
+            add(cleanPrimary)
+            // Prioritize fast, high-capacity Flash models first on 503/429 fallback
+            val sortedFallbacks = fallbackModelIds
+                .map { it.trim() }
+                .filter { it.isNotBlank() && !it.equals(cleanPrimary, ignoreCase = true) }
+                .sortedBy { id ->
+                    when {
+                        id.contains("flash-lite", true) -> 0
+                        id.contains("flash", true) -> 1
+                        else -> 2
+                    }
+                }
+            addAll(sortedFallbacks)
+            if (none { it.equals("gemini-3.5-flash-lite", ignoreCase = true) }) {
+                add("gemini-3.5-flash-lite")
+            }
+        }.distinct().take(4)
+
+        var lastError: String? = null
+        val cleanThinking = thinkingLevel.trim().lowercase()
+        for ((idx, candidateModel) in candidates.withIndex()) {
+            val attemptLevels = if (cleanThinking.isNotBlank()) listOf(cleanThinking, "") else listOf("")
+            for ((lvlIdx, lvl) in attemptLevels.withIndex()) {
+                val payload = buildPayload(candidateModel).apply {
+                    if (lvl.isNotBlank()) {
+                        put("generation_config", JSONObject().put("thinking_level", lvl))
+                    }
+                }
+                val reqBuilder = Request.Builder()
+                    .url("https://generativelanguage.googleapis.com/v1/interactions")
+                    .addHeader("Content-Type", "application/json")
+                    .post(payload.toString().toRequestBody("application/json".toMediaType()))
+
+                if (apiKey.isNotBlank()) {
+                    reqBuilder.addHeader("x-goog-api-key", apiKey.trim())
+                } else if (!oauthBearerToken.isNullOrBlank()) {
+                    reqBuilder.addHeader("Authorization", "Bearer $oauthBearerToken")
+                }
+
+                var moveToNextModel = false
+                try {
+                    val result = client.newCall(reqBuilder.build()).execute().use { response ->
+                        val bodyStr = response.body?.string().orEmpty()
+                        if (response.isSuccessful) {
+                            return JSONObject(bodyStr)
+                        }
+                        // If the model rejects thinking_level (HTTP 400), retry this same model without thinking_level
+                        if (response.code == 400 && lvl.isNotBlank() && lvlIdx == 0) {
+                            "retry_without_thinking"
+                        } else {
+                            val friendly = parseFriendlyApiError(response.code, bodyStr, candidateModel)
+                            lastError = friendly
+                            val retryable = response.code in listOf(404, 429, 500, 502, 503, 504)
+                            if (!retryable || idx == candidates.lastIndex) {
+                                throw IllegalStateException(friendly)
+                            }
+                            "next_model"
+                        }
+                    }
+                    if (result == "retry_without_thinking") continue
+                    if (result == "next_model") moveToNextModel = true
+                } catch (e: IllegalStateException) {
+                    throw e
+                } catch (e: Exception) {
+                    lastError = "${friendlyModelName(candidateModel)}: ${e.message ?: "network error"}"
+                    if (idx == candidates.lastIndex) {
+                        throw IllegalStateException(lastError)
+                    }
+                    moveToNextModel = true
+                }
+                if (moveToNextModel) break
+            }
+        }
+        throw IllegalStateException(lastError ?: "Gemini request failed.")
+    }
+
     suspend fun generatePersonalizedFeed(
         apiKey: String,
         oauthBearerToken: String?,
@@ -159,7 +388,9 @@ class GeminiPersonalizer {
         extraHistory: List<String> = emptyList(),
         alreadyWatched: List<String> = emptyList(),
         customPrompt: String? = null,
-        modelId: String = "gemini-3.5-flash-lite"
+        modelId: String = "gemini-3.5-flash-lite",
+        fallbackModelIds: List<String> = emptyList(),
+        thinkingLevel: String = ""
     ): Result<GeminiHomeBundle> = withContext(Dispatchers.IO) {
         if (apiKey.isBlank() && oauthBearerToken.isNullOrBlank()) {
             return@withContext Result.failure(
@@ -189,30 +420,37 @@ class GeminiPersonalizer {
                 ""
             }
 
-            val ytSubsText = if (youtubeChannels.isEmpty()) "None" else youtubeChannels.take(8).joinToString(", ")
-            val extraText = if (extraHistory.isEmpty()) "None" else extraHistory.take(150).joinToString("\n")
-            val watchedText = if (alreadyWatched.isEmpty()) "None" else alreadyWatched.take(500).joinToString(", ")
+            val ytSubsText = if (youtubeChannels.isEmpty()) "None" else youtubeChannels.take(6).joinToString(", ")
+            val extraText = if (extraHistory.isEmpty()) "None" else extraHistory.take(80).joinToString("\n")
+            val watchedText = if (alreadyWatched.isEmpty()) "None" else alreadyWatched.take(300).joinToString(", ")
             val (watchModeName, watchModeGuide) = TvDataProviders.resolveAutoWatchMode()
             val varietySeed = (System.currentTimeMillis() / 1000L) % 9973L
+            val feedTask = getPrompt(
+                key = "feed_task",
+                fallback = """
+                    Generate:
+                    1. `viewer_persona`: An object with `archetype`, `summary`, `tonight_plan`, `hero_title`, and `hero_subtitle` for {{profile_name}}.
+                    2. `cards` (4 concise TV home brief cards; titles <= 34 chars, bodies <= 92 chars).
+                    3. `movie_picks` (8 diverse MOVIES included on the installed subscription platforms above using Freshness Seed #{{variety_seed}}).
+                """.trimIndent(),
+                vars = mapOf("profile_name" to profile.name, "variety_seed" to varietySeed.toString())
+            )
             val prompt = """
                 Logged-in Account: ${profile.name} (${profile.email})
                 Local Hour (24h): $hour | Auto Watch Mode: $watchModeName ($watchModeGuide)
                 Local Weather: $weatherText
                 Upcoming Synced Calendar Events: $calText
                 Recent 7-Day Platform Watch History: $usageText
-                Pending Movie/TV Continue Watching: $pending
-                Complete Already Watched Titles List (DO NOT recommend ANY of these again!): $watchedText
-                Detailed Trakt / Reelgood / TMDB Taste Library (Titles, Genres, Personal Ratings & Descriptions — PRIMARY taste signal!):
+                Pending Continue Watching: $pending
+                Already Watched MOVIES (DO NOT recommend ANY of these again!): $watchedText
+                Watched & Watchlist MOVIE Taste Library (Titles, Genres, Personal Ratings & Descriptions):
                 $extraText
-                YouTube Subscribed Channels (LIGHT background context ONLY — only treat actual Movies or TV Shows watched on YouTube with full weight, not regular YouTube videos!): $ytSubsText
+                YouTube Subscribed Channels (LIGHT background context ONLY): $ytSubsText
                 Installed Subscription Streaming Platforms (PRIORITIZE these, NEVER pick YouTube Rent/Buy!): $mediaApps
                 Freshness Seed: #$varietySeed
                 $userQuestion
 
-                Generate:
-                1. `viewer_persona`: An object with `archetype` (a cool 3-5 word viewer persona like "Late-Night Sci-Fi Explorer"), `summary` (2 concise sentences summarizing ${profile.name}'s movie & TV taste across their streaming apps & Trakt/TMDB history), `tonight_plan` (1 crisp sentence recommending tonight's watch vibe based on weather & schedule), `hero_title` (punchy <= 30 char futuristic home headline for ${profile.name}), and `hero_subtitle` (<= 85 char personalized subheadline referencing their weather or top streaming app).
-                2. `cards` (4 concise, futuristic TV home brief cards tailored to the user's Google account, weather, schedule, and watch habits; titles <= 34 chars, bodies <= 92 chars).
-                3. `movie_picks` (12 diverse, fresh cross-platform movie and TV show recommendations specifically INCLUDED on the user's INSTALLED subscription streaming platforms above — NEVER recommend YouTube Rent/Buy movies. Base recommendations primarily on their Trakt/TMDB movie & TV watch history, Continue Watching shows/movies, time of day, and weather — do NOT heavily base movie/TV picks on short-form YouTube videos). Use Freshness Seed #$varietySeed to pick a DIFFERENT, varied mix every run — blend acclaimed hidden gems, cult favorites, and recent releases instead of repeating the same obvious top 5 titles. Spread recommendations across multiple installed platforms. For each pick, set `action_package` to the EXACT package name from Installed Subscription Streaming Platforms above, `media_type` to "MOVIE" or "SERIES", and `match_pct` between 85 and 99.
+                $feedTask
             """.trimIndent()
 
             val schema = JSONObject()
@@ -263,8 +501,8 @@ class GeminiPersonalizer {
                             "movie_picks",
                             JSONObject()
                                 .put("type", "array")
-                                .put("minItems", 8)
-                                .put("maxItems", 14)
+                                .put("minItems", 6)
+                                .put("maxItems", 10)
                                 .put(
                                     "items",
                                     JSONObject()
@@ -292,88 +530,215 @@ class GeminiPersonalizer {
                 )
                 .put("required", JSONArray().put("viewer_persona").put("cards").put("movie_picks"))
 
-            val payload = JSONObject()
-                .put("model", modelId)
-                .put(
-                    "system_instruction",
-                    "You are a futuristic AI Android TV concierge. Return strictly valid JSON matching the schema."
-                )
-                .put("input", prompt)
-                .put("store", false)
-                .put(
-                    "response_format",
-                    JSONObject()
-                        .put("type", "text")
-                        .put("mime_type", "application/json")
-                        .put("schema", schema)
-                )
+            val feedSystem = getPrompt(
+                key = "feed_system",
+                fallback = "You are a futuristic AI Android TV concierge. Return strictly valid JSON matching the schema."
+            )
+            val root = executeInteractionWithFallback(
+                apiKey = apiKey,
+                oauthBearerToken = oauthBearerToken,
+                primaryModelId = modelId,
+                fallbackModelIds = fallbackModelIds,
+                thinkingLevel = thinkingLevel
+            ) { activeModel ->
+                JSONObject()
+                    .put("model", activeModel)
+                    .put("system_instruction", feedSystem)
+                    .put("input", prompt)
+                    .put("store", false)
+                    .put(
+                        "response_format",
+                        JSONObject()
+                            .put("type", "text")
+                            .put("mime_type", "application/json")
+                            .put("schema", schema)
+                    )
+            }
+            val outputText = extractOutputText(root)
+            val parsed = JSONObject(outputText)
 
-            val reqBuilder = Request.Builder()
-                .url("https://generativelanguage.googleapis.com/v1/interactions")
-                .addHeader("Content-Type", "application/json")
-                .post(payload.toString().toRequestBody("application/json".toMediaType()))
-
-            if (apiKey.isNotBlank()) {
-                reqBuilder.addHeader("x-goog-api-key", apiKey.trim())
-            } else if (!oauthBearerToken.isNullOrBlank()) {
-                reqBuilder.addHeader("Authorization", "Bearer $oauthBearerToken")
+            val cardsArr = parsed.optJSONArray("cards") ?: JSONArray()
+            val cards = buildList {
+                for (i in 0 until cardsArr.length()) {
+                    val c = cardsArr.getJSONObject(i)
+                    add(
+                        InsightCard(
+                            tag = c.optString("tag", "GEMINI").uppercase(),
+                            title = c.optString("title", ""),
+                            body = c.optString("body", ""),
+                            actionPackage = c.optString("action_package", "")
+                        )
+                    )
+                }
             }
 
-            client.newCall(reqBuilder.build()).execute().use { response ->
-                val bodyStr = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    throw IllegalStateException("Gemini API ${response.code}: ${bodyStr.take(160)}")
-                }
-                val root = JSONObject(bodyStr)
-                val outputText = extractOutputText(root)
-                val parsed = JSONObject(outputText)
-
-                val cardsArr = parsed.optJSONArray("cards") ?: JSONArray()
-                val cards = buildList {
-                    for (i in 0 until cardsArr.length()) {
-                        val c = cardsArr.getJSONObject(i)
-                        add(
-                            InsightCard(
-                                tag = c.optString("tag", "GEMINI").uppercase(),
-                                title = c.optString("title", ""),
-                                body = c.optString("body", ""),
-                                actionPackage = c.optString("action_package", "")
-                            )
+            val picksArr = parsed.optJSONArray("movie_picks") ?: JSONArray()
+            val picks = buildList {
+                for (i in 0 until picksArr.length()) {
+                    val p = picksArr.getJSONObject(i)
+                    val mt = p.optString("media_type", "MOVIE").uppercase()
+                    add(
+                        MoviePick(
+                            title = p.optString("title", ""),
+                            year = p.optString("year", ""),
+                            genre = p.optString("genre", ""),
+                            mediaType = if (mt.contains("SERIES") || mt.contains("TV") || mt.contains("SHOW") || mt.contains("ANIME")) "SERIES" else "MOVIE",
+                            platform = p.optString("platform", ""),
+                            matchPct = p.optLong("match_pct", 94L).coerceIn(70L, 99L),
+                            reason = "✦ AI • " + p.optString("reason", ""),
+                            actionPackage = p.optString("action_package", "")
                         )
-                    }
-                }
-
-                val picksArr = parsed.optJSONArray("movie_picks") ?: JSONArray()
-                val picks = buildList {
-                    for (i in 0 until picksArr.length()) {
-                        val p = picksArr.getJSONObject(i)
-                        val mt = p.optString("media_type", "MOVIE").uppercase()
-                        add(
-                            MoviePick(
-                                title = p.optString("title", ""),
-                                year = p.optString("year", ""),
-                                genre = p.optString("genre", ""),
-                                mediaType = if (mt.contains("SERIES") || mt.contains("TV") || mt.contains("SHOW") || mt.contains("ANIME")) "SERIES" else "MOVIE",
-                                platform = p.optString("platform", ""),
-                                matchPct = p.optLong("match_pct", 94L).coerceIn(70L, 99L),
-                                reason = "✦ AI • " + p.optString("reason", ""),
-                                actionPackage = p.optString("action_package", "")
-                            )
-                        )
-                    }
-                }
-                val personaObj = parsed.optJSONObject("viewer_persona")
-                val persona = if (personaObj != null) {
-                    GeminiViewerPersona(
-                        archetype = personaObj.optString("archetype", ""),
-                        summary = personaObj.optString("summary", ""),
-                        tonightPlan = personaObj.optString("tonight_plan", ""),
-                        heroTitle = personaObj.optString("hero_title", ""),
-                        heroSubtitle = personaObj.optString("hero_subtitle", "")
                     )
-                } else GeminiViewerPersona()
+                }
+            }
+            val personaObj = parsed.optJSONObject("viewer_persona")
+            val persona = if (personaObj != null) {
+                GeminiViewerPersona(
+                    archetype = personaObj.optString("archetype", ""),
+                    summary = personaObj.optString("summary", ""),
+                    tonightPlan = personaObj.optString("tonight_plan", ""),
+                    heroTitle = personaObj.optString("hero_title", ""),
+                    heroSubtitle = personaObj.optString("hero_subtitle", "")
+                )
+            } else GeminiViewerPersona()
 
-                GeminiHomeBundle(insights = cards, moviePicks = picks, persona = persona)
+            GeminiHomeBundle(insights = cards, moviePicks = picks, persona = persona)
+        }
+    }
+
+    /**
+     * Focused, lean TV Shows / Series-only recommendation call that sends ONLY TV show history
+     * and TV show exclusions so it runs in parallel with Movies for ~2x faster results.
+     */
+    suspend fun generateTvShowFeed(
+        apiKey: String,
+        oauthBearerToken: String?,
+        profile: ProfileInfo,
+        hour: Int,
+        weather: WeatherInfo,
+        usageHistory: List<String>,
+        apps: List<InstalledApp>,
+        watchNext: List<WatchNextItem>,
+        showHistory: List<String> = emptyList(),
+        watchedShows: List<String> = emptyList(),
+        modelId: String = "gemini-3.5-flash-lite",
+        fallbackModelIds: List<String> = emptyList(),
+        thinkingLevel: String = ""
+    ): Result<List<MoviePick>> = withContext(Dispatchers.IO) {
+        if (apiKey.isBlank() && oauthBearerToken.isNullOrBlank()) {
+            return@withContext Result.success(emptyList())
+        }
+        runCatching {
+            val subAppsOnly = apps.filter { it.isMedia && !it.packageName.contains("youtube", true) }
+            val mediaApps = (if (subAppsOnly.isNotEmpty()) subAppsOnly else apps.filter { it.isMedia }).take(12)
+                .joinToString(", ") { "${it.label} [${it.packageName}]" }
+            val nonYtWatchNext = watchNext.filterNot { it.appPackage.contains("youtube", true) }
+            val pending = if (nonYtWatchNext.isEmpty()) "None" else {
+                nonYtWatchNext.take(4).joinToString("; ") { "${it.title} (${it.progressPct}%)" }
+            }
+            val usageText = if (usageHistory.isEmpty()) "None" else usageHistory.take(4).joinToString(", ")
+            val weatherText = if (weather.condition.isBlank()) "Unknown" else "${weather.tempF}F ${weather.condition}"
+            val showsText = if (showHistory.isEmpty()) "None" else showHistory.take(80).joinToString("\n")
+            val watchedText = if (watchedShows.isEmpty()) "None" else watchedShows.take(300).joinToString(", ")
+            val (watchModeName, watchModeGuide) = TvDataProviders.resolveAutoWatchMode()
+            val varietySeed = ((System.currentTimeMillis() / 1000L) + 137L) % 9973L
+
+            val tvTask = getPrompt(
+                key = "tv_feed_task",
+                fallback = "Recommend 8 diverse TV SHOWS / SERIES ONLY included on the installed subscription platforms above using Freshness Seed #{{variety_seed}}. Set media_type to \"SERIES\".",
+                vars = mapOf("variety_seed" to varietySeed.toString())
+            )
+            val prompt = """
+                Viewer: ${profile.name} | Local Hour (24h): $hour | Watch Mode: $watchModeName ($watchModeGuide) | Weather: $weatherText
+                Top 7-Day Apps: $usageText | Continue Watching: $pending
+                Already Watched TV SHOWS (DO NOT recommend ANY of these again!): $watchedText
+                Watched & Watchlist TV SERIES Taste Library (Titles, Genres, Personal Ratings & Descriptions):
+                $showsText
+                Installed Subscription Streaming Platforms (PRIORITIZE these, NEVER pick YouTube Rent/Buy!): $mediaApps
+                Freshness Seed: #$varietySeed
+
+                $tvTask
+            """.trimIndent()
+
+            val schema = JSONObject()
+                .put("type", "object")
+                .put(
+                    "properties",
+                    JSONObject().put(
+                        "tv_picks",
+                        JSONObject()
+                            .put("type", "array")
+                            .put("minItems", 6)
+                            .put("maxItems", 10)
+                            .put(
+                                "items",
+                                JSONObject()
+                                    .put("type", "object")
+                                    .put(
+                                        "properties",
+                                        JSONObject()
+                                            .put("title", JSONObject().put("type", "string"))
+                                            .put("year", JSONObject().put("type", "string"))
+                                            .put("genre", JSONObject().put("type", "string"))
+                                            .put("media_type", JSONObject().put("type", "string"))
+                                            .put("platform", JSONObject().put("type", "string"))
+                                            .put("match_pct", JSONObject().put("type", "integer"))
+                                            .put("reason", JSONObject().put("type", "string"))
+                                            .put("action_package", JSONObject().put("type", "string"))
+                                    )
+                                    .put(
+                                        "required",
+                                        JSONArray()
+                                            .put("title").put("year").put("genre").put("media_type")
+                                            .put("platform").put("match_pct").put("reason").put("action_package")
+                                    )
+                            )
+                    )
+                )
+                .put("required", JSONArray().put("tv_picks"))
+
+            val tvSystem = getPrompt(
+                key = "tv_feed_system",
+                fallback = "You are a precision TV series recommendation engine. Return strictly valid JSON matching the schema."
+            )
+            val root = executeInteractionWithFallback(
+                apiKey = apiKey,
+                oauthBearerToken = oauthBearerToken,
+                primaryModelId = modelId,
+                fallbackModelIds = fallbackModelIds,
+                thinkingLevel = thinkingLevel
+            ) { activeModel ->
+                JSONObject()
+                    .put("model", activeModel)
+                    .put("system_instruction", tvSystem)
+                    .put("input", prompt)
+                    .put("store", false)
+                    .put(
+                        "response_format",
+                        JSONObject()
+                            .put("type", "text")
+                            .put("mime_type", "application/json")
+                            .put("schema", schema)
+                    )
+            }
+            val parsed = JSONObject(extractOutputText(root))
+            val arr = parsed.optJSONArray("tv_picks") ?: JSONArray()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val p = arr.getJSONObject(i)
+                    add(
+                        MoviePick(
+                            title = p.optString("title", ""),
+                            year = p.optString("year", ""),
+                            genre = p.optString("genre", "TV Series"),
+                            mediaType = "SERIES",
+                            platform = p.optString("platform", ""),
+                            matchPct = p.optLong("match_pct", 94L).coerceIn(75L, 99L),
+                            reason = "✦ AI • " + p.optString("reason", ""),
+                            actionPackage = p.optString("action_package", "")
+                        )
+                    )
+                }
             }
         }
     }
@@ -388,20 +753,26 @@ class GeminiPersonalizer {
         anchorSubtitle: String,
         apps: List<InstalledApp>,
         weather: WeatherInfo,
-        modelId: String = "gemini-3.5-flash-lite"
+        modelId: String = "gemini-3.5-flash-lite",
+        fallbackModelIds: List<String> = emptyList(),
+        thinkingLevel: String = ""
     ): Result<List<MoviePick>> = withContext(Dispatchers.IO) {
         if (apiKey.isBlank() || anchorTitle.isBlank()) return@withContext Result.success(emptyList())
         runCatching {
             val mediaApps = apps.filter { it.isMedia }.take(12)
                 .joinToString(", ") { "${it.label} [${it.packageName}]" }
             val seed = (System.currentTimeMillis() / 1000L) % 991L
+            val bywTask = getPrompt(
+                key = "because_you_watched_task",
+                fallback = "Recommend 6 closely related follow-up movies or TV shows they'll love next because they watched \"{{anchor_title}}\".",
+                vars = mapOf("anchor_title" to anchorTitle)
+            )
             val prompt = """
                 The user just watched: "$anchorTitle" ($anchorSubtitle).
                 Current Weather: ${weather.tempF}F ${weather.condition} | Freshness Seed: #$seed
                 Installed Streaming Platforms: $mediaApps
 
-                Recommend 6 closely related follow-up movies or TV shows they'll love next because they watched "$anchorTitle".
-                Spread across their installed streaming platforms above. Set `media_type` to "MOVIE" or "SERIES", `action_package` to the exact package name, and `reason` to a short 1-line link back to "$anchorTitle" (<= 60 chars).
+                $bywTask
             """.trimIndent()
 
             val schema = JSONObject()
@@ -441,48 +812,48 @@ class GeminiPersonalizer {
                 )
                 .put("required", JSONArray().put("movie_picks"))
 
-            val payload = JSONObject()
-                .put("model", modelId)
-                .put("system_instruction", "You are an Android TV follow-up recommender. Return strictly valid JSON matching the schema.")
-                .put("input", prompt)
-                .put("store", false)
-                .put(
-                    "response_format",
-                    JSONObject()
-                        .put("type", "text")
-                        .put("mime_type", "application/json")
-                        .put("schema", schema)
-                )
-
-            val req = Request.Builder()
-                .url("https://generativelanguage.googleapis.com/v1/interactions")
-                .addHeader("Content-Type", "application/json")
-                .addHeader("x-goog-api-key", apiKey.trim())
-                .post(payload.toString().toRequestBody("application/json".toMediaType()))
-                .build()
-
-            client.newCall(req).execute().use { response ->
-                val bodyStr = response.body?.string().orEmpty()
-                if (!response.isSuccessful) throw IllegalStateException("Gemini ${response.code}")
-                val parsed = JSONObject(extractOutputText(JSONObject(bodyStr)))
-                val arr = parsed.optJSONArray("movie_picks") ?: JSONArray()
-                buildList {
-                    for (i in 0 until arr.length()) {
-                        val p = arr.getJSONObject(i)
-                        val mt = p.optString("media_type", "MOVIE").uppercase()
-                        add(
-                            MoviePick(
-                                title = p.optString("title", ""),
-                                year = p.optString("year", ""),
-                                genre = p.optString("genre", ""),
-                                mediaType = if (mt.contains("SERIES") || mt.contains("TV") || mt.contains("SHOW") || mt.contains("ANIME")) "SERIES" else "MOVIE",
-                                platform = p.optString("platform", ""),
-                                matchPct = p.optLong("match_pct", 96L).coerceIn(82L, 99L),
-                                reason = "✦ AI • " + p.optString("reason", ""),
-                                actionPackage = p.optString("action_package", "")
-                            )
+            val bywSystem = getPrompt(
+                key = "because_you_watched_system",
+                fallback = "You are an Android TV follow-up recommender. Return strictly valid JSON matching the schema."
+            )
+            val root = executeInteractionWithFallback(
+                apiKey = apiKey,
+                oauthBearerToken = null,
+                primaryModelId = modelId,
+                fallbackModelIds = fallbackModelIds,
+                thinkingLevel = thinkingLevel
+            ) { activeModel ->
+                JSONObject()
+                    .put("model", activeModel)
+                    .put("system_instruction", bywSystem)
+                    .put("input", prompt)
+                    .put("store", false)
+                    .put(
+                        "response_format",
+                        JSONObject()
+                            .put("type", "text")
+                            .put("mime_type", "application/json")
+                            .put("schema", schema)
+                    )
+            }
+            val parsed = JSONObject(extractOutputText(root))
+            val arr = parsed.optJSONArray("movie_picks") ?: JSONArray()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val p = arr.getJSONObject(i)
+                    val mt = p.optString("media_type", "MOVIE").uppercase()
+                    add(
+                        MoviePick(
+                            title = p.optString("title", ""),
+                            year = p.optString("year", ""),
+                            genre = p.optString("genre", ""),
+                            mediaType = if (mt.contains("SERIES") || mt.contains("TV") || mt.contains("SHOW") || mt.contains("ANIME")) "SERIES" else "MOVIE",
+                            platform = p.optString("platform", ""),
+                            matchPct = p.optLong("match_pct", 96L).coerceIn(82L, 99L),
+                            reason = "✦ AI • " + p.optString("reason", ""),
+                            actionPackage = p.optString("action_package", "")
                         )
-                    }
+                    )
                 }
             }
         }
@@ -501,7 +872,8 @@ class GeminiPersonalizer {
         usageHistory: List<String>,
         apps: List<InstalledApp>,
         alreadyWatched: List<String> = emptyList(),
-        modelId: String = "gemini-3.5-flash-lite"
+        modelId: String = "gemini-3.5-flash-lite",
+        fallbackModelIds: List<String> = emptyList()
     ): Result<List<MoviePick>> = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) return@withContext Result.success(emptyList())
         runCatching {
@@ -559,48 +931,43 @@ class GeminiPersonalizer {
                 )
                 .put("required", JSONArray().put("movie_picks"))
 
-            val payload = JSONObject()
-                .put("model", modelId)
-                .put("system_instruction", "You are an Android TV discovery curator. Return strictly valid JSON matching the schema.")
-                .put("input", prompt)
-                .put("store", false)
-                .put(
-                    "response_format",
-                    JSONObject()
-                        .put("type", "text")
-                        .put("mime_type", "application/json")
-                        .put("schema", schema)
-                )
-
-            val req = Request.Builder()
-                .url("https://generativelanguage.googleapis.com/v1/interactions")
-                .addHeader("Content-Type", "application/json")
-                .addHeader("x-goog-api-key", apiKey.trim())
-                .post(payload.toString().toRequestBody("application/json".toMediaType()))
-                .build()
-
-            client.newCall(req).execute().use { response ->
-                val bodyStr = response.body?.string().orEmpty()
-                if (!response.isSuccessful) throw IllegalStateException("Gemini ${response.code}")
-                val parsed = JSONObject(extractOutputText(JSONObject(bodyStr)))
-                val arr = parsed.optJSONArray("movie_picks") ?: JSONArray()
-                buildList {
-                    for (i in 0 until arr.length()) {
-                        val p = arr.getJSONObject(i)
-                        val mt = p.optString("media_type", "MOVIE").uppercase()
-                        add(
-                            MoviePick(
-                                title = p.optString("title", ""),
-                                year = p.optString("year", ""),
-                                genre = p.optString("genre", mood),
-                                mediaType = if (mt.contains("SERIES") || mt.contains("TV") || mt.contains("SHOW") || mt.contains("ANIME")) "SERIES" else "MOVIE",
-                                platform = p.optString("platform", ""),
-                                matchPct = p.optLong("match_pct", 95L).coerceIn(80L, 99L),
-                                reason = "✦ AI • " + p.optString("reason", ""),
-                                actionPackage = p.optString("action_package", "")
-                            )
+            val root = executeInteractionWithFallback(
+                apiKey = apiKey,
+                oauthBearerToken = null,
+                primaryModelId = modelId,
+                fallbackModelIds = fallbackModelIds
+            ) { activeModel ->
+                JSONObject()
+                    .put("model", activeModel)
+                    .put("system_instruction", "You are an Android TV discovery curator. Return strictly valid JSON matching the schema.")
+                    .put("input", prompt)
+                    .put("store", false)
+                    .put(
+                        "response_format",
+                        JSONObject()
+                            .put("type", "text")
+                            .put("mime_type", "application/json")
+                            .put("schema", schema)
+                    )
+            }
+            val parsed = JSONObject(extractOutputText(root))
+            val arr = parsed.optJSONArray("movie_picks") ?: JSONArray()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val p = arr.getJSONObject(i)
+                    val mt = p.optString("media_type", "MOVIE").uppercase()
+                    add(
+                        MoviePick(
+                            title = p.optString("title", ""),
+                            year = p.optString("year", ""),
+                            genre = p.optString("genre", mood),
+                            mediaType = if (mt.contains("SERIES") || mt.contains("TV") || mt.contains("SHOW") || mt.contains("ANIME")) "SERIES" else "MOVIE",
+                            platform = p.optString("platform", ""),
+                            matchPct = p.optLong("match_pct", 95L).coerceIn(80L, 99L),
+                            reason = "✦ AI • " + p.optString("reason", ""),
+                            actionPackage = p.optString("action_package", "")
                         )
-                    }
+                    )
                 }
             }
         }

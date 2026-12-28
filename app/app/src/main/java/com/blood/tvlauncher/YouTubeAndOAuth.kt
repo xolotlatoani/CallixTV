@@ -582,15 +582,17 @@ object YouTubeAndOAuth {
                 }
             }
 
+            var totalReviewCount = 0
             val reviews = runCatching {
                 val comReq = Request.Builder()
-                    .url("https://api.trakt.tv/$plural/$slugOrId/comments/likes?limit=12")
+                    .url("https://api.trakt.tv/$plural/$slugOrId/comments/likes?limit=30")
                     .header("Content-Type", "application/json")
                     .header("trakt-api-version", "2")
                     .header("trakt-api-key", clientId.trim())
                     .build()
                 http.newCall(comReq).execute().use { res ->
                     if (!res.isSuccessful) return@use emptyList<MediaReview>()
+                    totalReviewCount = res.header("X-Pagination-Item-Count")?.toIntOrNull() ?: 0
                     val arr = org.json.JSONArray(res.body?.string().orEmpty())
                     buildList {
                         for (i in 0 until arr.length()) {
@@ -602,7 +604,7 @@ object YouTubeAndOAuth {
                             val author = o.optJSONObject("user")?.optString("username", "")?.ifBlank { "Trakt Viewer" } ?: "Trakt Viewer"
                             val userRating = o.optInt("user_rating", -1).takeIf { it in 1..10 }
                             add(MediaReview(author = "@$author", text = text, rating = userRating, isSpoiler = isSpoiler, source = "Trakt"))
-                            if (size >= 6) break
+                            if (size >= 25) break
                         }
                     }
                 }
@@ -612,9 +614,194 @@ object YouTubeAndOAuth {
                 communityScore = score,
                 voteCount = votes,
                 source = "Trakt",
-                reviews = reviews
+                reviews = reviews,
+                totalReviewCount = maxOf(totalReviewCount, reviews.size)
             )
         }.getOrNull()
+    }
+
+    /**
+     * Sends a personal 1-10 rating (or removes it when rating <= 0) directly to Trakt.tv
+     * (`POST /sync/ratings` or `/sync/ratings/remove`).
+     */
+    suspend fun syncTraktRating(
+        accessToken: String,
+        clientId: String,
+        title: String,
+        mediaTypeHint: String = "",
+        rating: Int
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (accessToken.isBlank() || clientId.isBlank() || title.isBlank()) return@withContext false
+        runCatching {
+            val cleanTitle = TvDataProviders.normalizeWatchTitle(title).ifBlank { title.trim() }
+            val searchType = when {
+                mediaTypeHint.equals("MOVIE", ignoreCase = true) -> "movie"
+                mediaTypeHint.equals("SERIES", ignoreCase = true) -> "show"
+                else -> "movie,show"
+            }
+            val searchReq = Request.Builder()
+                .url("https://api.trakt.tv/search/$searchType?query=${Uri.encode(cleanTitle)}&limit=1")
+                .header("Content-Type", "application/json")
+                .header("trakt-api-version", "2")
+                .header("trakt-api-key", clientId.trim())
+                .build()
+
+            var kind = ""
+            var idsObj: JSONObject? = null
+            http.newCall(searchReq).execute().use { res ->
+                if (!res.isSuccessful) return@use
+                val arr = org.json.JSONArray(res.body?.string().orEmpty())
+                if (arr.length() == 0) return@use
+                val first = arr.getJSONObject(0)
+                kind = first.optString("type", "")
+                idsObj = first.optJSONObject(kind)?.optJSONObject("ids")
+            }
+            if (idsObj == null || (kind != "movie" && kind != "show")) return@runCatching false
+
+            val itemObj = JSONObject().put("ids", idsObj)
+            val endpoint = if (rating in 1..10) {
+                itemObj.put("rating", rating)
+                "https://api.trakt.tv/sync/ratings"
+            } else {
+                "https://api.trakt.tv/sync/ratings/remove"
+            }
+            val key = if (kind == "movie") "movies" else "shows"
+            val payload = JSONObject().put(key, org.json.JSONArray().put(itemObj))
+
+            val syncReq = Request.Builder()
+                .url(endpoint)
+                .header("Content-Type", "application/json")
+                .header("trakt-api-version", "2")
+                .header("trakt-api-key", clientId.trim())
+                .header("Authorization", "Bearer ${accessToken.trim()}")
+                .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+            http.newCall(syncReq).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Fetches the list of season numbers (1..N) and the set of already-completed season numbers
+     * for a TV show from Trakt.tv (`/shows/{id}/seasons` + `/shows/{id}/progress/watched`).
+     */
+    suspend fun fetchTraktShowSeasonsProgress(
+        accessToken: String,
+        clientId: String,
+        title: String
+    ): Pair<List<Int>, Set<Int>> = withContext(Dispatchers.IO) {
+        if (clientId.isBlank() || title.isBlank()) return@withContext emptyList<Int>() to emptySet<Int>()
+        runCatching<Pair<List<Int>, Set<Int>>> {
+            val cleanTitle = TvDataProviders.normalizeWatchTitle(title).ifBlank { title.trim() }
+            val searchReq = Request.Builder()
+                .url("https://api.trakt.tv/search/show?query=${Uri.encode(cleanTitle)}&limit=1")
+                .header("Content-Type", "application/json")
+                .header("trakt-api-version", "2")
+                .header("trakt-api-key", clientId.trim())
+                .build()
+            var slugOrId = ""
+            http.newCall(searchReq).execute().use { res ->
+                if (!res.isSuccessful) return@use
+                val arr = org.json.JSONArray(res.body?.string().orEmpty())
+                if (arr.length() == 0) return@use
+                val ids = arr.getJSONObject(0).optJSONObject("show")?.optJSONObject("ids") ?: return@use
+                slugOrId = ids.optString("slug", "").ifBlank { ids.optInt("trakt", -1).takeIf { it > 0 }?.toString().orEmpty() }
+            }
+            if (slugOrId.isBlank()) return@runCatching emptyList<Int>() to emptySet<Int>()
+
+            val allSeasons = mutableListOf<Int>()
+            val seasonsReq = Request.Builder()
+                .url("https://api.trakt.tv/shows/$slugOrId/seasons")
+                .header("Content-Type", "application/json")
+                .header("trakt-api-version", "2")
+                .header("trakt-api-key", clientId.trim())
+                .build()
+            http.newCall(seasonsReq).execute().use { res ->
+                if (res.isSuccessful) {
+                    val arr = org.json.JSONArray(res.body?.string().orEmpty())
+                    for (i in 0 until arr.length()) {
+                        val num = arr.getJSONObject(i).optInt("number", 0)
+                        if (num > 0) allSeasons.add(num)
+                    }
+                }
+            }
+
+            val completedSeasons = mutableSetOf<Int>()
+            if (accessToken.isNotBlank()) {
+                val progReq = Request.Builder()
+                    .url("https://api.trakt.tv/shows/$slugOrId/progress/watched?hidden=false&specials=false")
+                    .header("Content-Type", "application/json")
+                    .header("trakt-api-version", "2")
+                    .header("trakt-api-key", clientId.trim())
+                    .header("Authorization", "Bearer ${accessToken.trim()}")
+                    .build()
+                http.newCall(progReq).execute().use { res ->
+                    if (res.isSuccessful) {
+                        val o = JSONObject(res.body?.string().orEmpty())
+                        val sArr = o.optJSONArray("seasons")
+                        if (sArr != null) {
+                            for (i in 0 until sArr.length()) {
+                                val s = sArr.getJSONObject(i)
+                                val num = s.optInt("number", 0)
+                                val aired = s.optInt("aired", 0)
+                                val completed = s.optInt("completed", 0)
+                                if (num > 0 && aired > 0 && completed >= aired) {
+                                    completedSeasons.add(num)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            allSeasons.distinct().sorted() to completedSeasons.toSet()
+        }.getOrDefault(emptyList<Int>() to emptySet<Int>())
+    }
+
+    /**
+     * Marks or unmarks a specific TV season (`seasonNumber`) as watched on Trakt.tv
+     * via `POST /sync/history` or `/sync/history/remove`.
+     */
+    suspend fun syncTraktSeasonWatchedStatus(
+        accessToken: String,
+        clientId: String,
+        title: String,
+        seasonNumber: Int,
+        markWatched: Boolean
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (accessToken.isBlank() || clientId.isBlank() || title.isBlank() || seasonNumber <= 0) return@withContext false
+        runCatching {
+            val cleanTitle = TvDataProviders.normalizeWatchTitle(title).ifBlank { title.trim() }
+            val searchReq = Request.Builder()
+                .url("https://api.trakt.tv/search/show?query=${Uri.encode(cleanTitle)}&limit=1")
+                .header("Content-Type", "application/json")
+                .header("trakt-api-version", "2")
+                .header("trakt-api-key", clientId.trim())
+                .build()
+            var idsObj: JSONObject? = null
+            http.newCall(searchReq).execute().use { res ->
+                if (!res.isSuccessful) return@use
+                val arr = org.json.JSONArray(res.body?.string().orEmpty())
+                if (arr.length() == 0) return@use
+                idsObj = arr.getJSONObject(0).optJSONObject("show")?.optJSONObject("ids")
+            }
+            if (idsObj == null) return@runCatching false
+
+            val seasonObj = JSONObject().put("number", seasonNumber)
+            val showObj = JSONObject()
+                .put("ids", idsObj)
+                .put("seasons", org.json.JSONArray().put(seasonObj))
+            val payload = JSONObject().put("shows", org.json.JSONArray().put(showObj))
+            val endpoint = if (markWatched) "https://api.trakt.tv/sync/history" else "https://api.trakt.tv/sync/history/remove"
+
+            val syncReq = Request.Builder()
+                .url(endpoint)
+                .header("Content-Type", "application/json")
+                .header("trakt-api-version", "2")
+                .header("trakt-api-key", clientId.trim())
+                .header("Authorization", "Bearer ${accessToken.trim()}")
+                .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+            http.newCall(syncReq).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
     }
 
     /**

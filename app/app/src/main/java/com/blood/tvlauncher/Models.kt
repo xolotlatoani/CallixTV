@@ -102,7 +102,8 @@ data class MediaReviewsBundle(
     val communityScore: Double? = null,
     val voteCount: Int = 0,
     val source: String = "",
-    val reviews: List<MediaReview> = emptyList()
+    val reviews: List<MediaReview> = emptyList(),
+    val totalReviewCount: Int = 0
 )
 
 enum class BackgroundMode(val displayName: String, val subtitle: String) {
@@ -125,6 +126,15 @@ data class GeminiModelOption(
             subtitle = "Default fast model"
         )
     }
+}
+
+enum class ReasoningEffort(val apiValue: String, val displayName: String, val subtitle: String) {
+    AUTO("", "Auto", "Model default"),
+    MINIMAL("minimal", "Minimal", "Fastest"),
+    LOW("low", "Low", "Fast & balanced"),
+    MEDIUM("medium", "Medium", "Moderate"),
+    HIGH("high", "High", "Deep reasoning"),
+    XHIGH("xhigh", "XHigh", "Max reasoning")
 }
 
 data class HeroSpotlight(

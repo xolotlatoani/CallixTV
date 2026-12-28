@@ -125,9 +125,11 @@ internal fun SystemTabContent(
     allowReviewSpoilers: Boolean,
     availableGeminiModels: List<GeminiModelOption>,
     selectedGeminiModelId: String,
+    reasoningEffort: ReasoningEffort,
     onSelectBackgroundMode: (BackgroundMode) -> Unit,
     onToggleReviewSpoilers: () -> Unit,
     onSelectGeminiModel: (GeminiModelOption) -> Unit,
+    onSelectReasoningEffort: (ReasoningEffort) -> Unit,
     onConnectYouTube: () -> Unit,
     onConnectTmdbOAuth: () -> Unit,
     onConnectTrakt: () -> Unit,
@@ -137,6 +139,10 @@ internal fun SystemTabContent(
     val ramFrac = if (telemetry.ramTotalMb > 0) (telemetry.ramUsedMb.toFloat() / telemetry.ramTotalMb.toFloat()).coerceIn(0f, 1f) else 0.5f
     val stUsed = (telemetry.storageTotalGb - telemetry.storageFreeGb).coerceAtLeast(0f)
     val stFrac = if (telemetry.storageTotalGb > 0f) (stUsed / telemetry.storageTotalGb).coerceIn(0f, 1f) else 0.4f
+
+    val activeModel = availableGeminiModels.firstOrNull { it.modelId.equals(selectedGeminiModelId, ignoreCase = true) }
+        ?: GeminiModelOption(selectedGeminiModelId, selectedGeminiModelId.replace("-", " ").replaceFirstChar { it.uppercase() }, "")
+    val activeModelName = activeModel.displayName.ifBlank { "Gemini" }
 
     val dataSources = listOf(
         DataSourceDetail(
@@ -151,65 +157,65 @@ internal fun SystemTabContent(
         DataSourceDetail(
             title = "Live Weather & Backdrop",
             badge = "NOAA LIVE",
-            summary = "Official U.S. National Weather Service (api.weather.gov) + Open-Meteo international fallback",
+            summary = "Official U.S. National Weather Service (api.weather.gov) + Open-Meteo fallback + 5 ambient modes",
             collected = "Current temperature, high/low forecast, and weather condition for your TV's local area.",
-            staysLocal = "Cozy weather scenes are rendered 100% locally on your TV GPU via Compose Canvas — no images or user IDs are tracked.",
+            staysLocal = "All 5 ambient backgrounds (Live Weather, AI Mood Canvas, Fireplace Hearth, Aurora Night, Deep Minimal) are rendered 100% locally on your TV GPU via Compose Canvas.",
             externalEndpoints = "api.weather.gov (NOAA NWS) or api.open-meteo.com (outside U.S.) — anonymous lat/lon forecast lookup only.",
-            controls = "Refreshes automatically; tap Weather in Personal Brief to refresh manually."
+            controls = "Switch background modes below in Appearance & Atmosphere, or tap Weather in Personal Brief to refresh."
         ),
         DataSourceDetail(
             title = "Discover Movies & TV",
             badge = if (hasTmdbSession) "TMDB SYNCED" else "HYBRID",
-            summary = "TMDB API when configured, plus Blood wasm32 local catalog & iTunes/TVMaze artwork",
-            collected = "Selected mood filters (e.g. Thriller, Sci-Fi), search queries, and optional TMDB Watchlist titles.",
-            staysLocal = "Catalog ranking and matching against your installed streaming apps happen locally inside the Blood wasm32 engine.",
-            externalEndpoints = "itunes.apple.com, api.tvmaze.com, and api.themoviedb.org (only when TMDB is configured).",
-            controls = "Configure or disconnect TMDB anytime in System → Setup From Phone (QR)."
+            summary = "TMDB API (subscription-first filtering & Rent/Buy badges) + Blood wasm32 + iTunes/TVMaze artwork",
+            collected = "Selected mood/platform filters, search queries, watch-provider availability for your installed apps, and optional TMDB Watchlist titles.",
+            staysLocal = "Installed-app matching, watched-title filtering, and catalog ranking run locally inside the Blood wasm32 engine.",
+            externalEndpoints = "api.themoviedb.org (shared across TV profiles when configured), plus itunes.apple.com and api.tvmaze.com fallbacks.",
+            controls = "Configure or clear TMDB anytime in Accounts, Sync & Connections → Setup From Phone (QR)."
+        ),
+        DataSourceDetail(
+            title = "Trakt.tv Sync & Reviews",
+            badge = if (hasTraktLinked) "TRAKT LINKED" else "OPTIONAL",
+            summary = "Per-profile OAuth 2.0 PKCE (Client ID only) for watched history, Watch Later, auto-scrobbling & reviews",
+            collected = "When linked: your Trakt watched movies/shows, personal ratings, Watch Later list, community ratings, and spoiler-filtered user reviews.",
+            staysLocal = "Your Trakt OAuth tokens and watched cache are stored per TV profile in private on-device SharedPreferences — never shared between profiles.",
+            externalEndpoints = "api.trakt.tv (two-way watched/watchlist sync & reviews) via GitHub Pages PKCE callback (xolotlatoani.github.io/CallixTV/trakt-callback.html).",
+            controls = "Sign in or switch accounts per profile via Sign In with Trakt; toggle spoiler protection in AI Model, Reviews & Device Preferences."
         ),
         DataSourceDetail(
             title = "Continue Watching",
             badge = "ON-DEVICE",
-            summary = "MediaCaptureService (MediaSessionManager) + TvContract WatchNext + launched titles",
-            collected = "Active playback title, show/channel subtitle, left-off timestamp, progress %, and cached thumbnail artwork.",
-            staysLocal = "100% stored in private on-device SharedPreferences and app cache on your TV. Never uploaded anywhere.",
-            externalEndpoints = "None — 100% on-device Android MediaSession & TvProvider APIs.",
+            summary = "MediaCaptureService (MediaSessionManager) + TvContract WatchNext (≥10% start, ≥80% auto-watched)",
+            collected = "Active playback title, show/channel subtitle, left-off timestamp, progress %, and cached thumbnail artwork (preview trailers automatically excluded).",
+            staysLocal = "100% stored per profile in private on-device SharedPreferences and app cache on your TV. Only finished titles (≥80%) scrobble if Trakt is linked.",
+            externalEndpoints = "None for Continue Watching (100% on-device Android MediaSession & TvProvider APIs).",
             controls = "Manage Notification Access for CallixTV in Android TV Settings."
         ),
         DataSourceDetail(
             title = "Watch Habits (7-Day)",
             badge = "LOCAL ONLY",
             summary = "Android UsageStatsManager — processed locally, never leaves your TV",
-            collected = "Aggregate 7-day foreground time per installed media app (e.g. YouTube, HBO Max, Prime Video).",
+            collected = "Aggregate 7-day foreground time per installed media app (e.g. HBO Max, Prime Video, Hulu, YouTube).",
             staysLocal = "Computed on-device to render your Personal Brief bar chart and rank Play Next picks. Only summarized app names are shared if you explicitly enable Gemini AI.",
             externalEndpoints = "None — 100% on-device UsageStatsManager.",
             controls = "Grant or revoke Usage Access anytime in Android TV Settings."
         ),
         DataSourceDetail(
-            title = "Account & Calendar",
-            badge = "ON-DEVICE",
-            summary = "Android AccountManager + CalendarContract.Instances (next 36 hours)",
-            collected = "Your TV's signed-in Google account display name/email and upcoming calendar event titles & times (next 36h).",
-            staysLocal = "Read strictly on-device to personalize your greeting, profile badge, and Calendar Brief card. Never transmitted to any third-party server.",
-            externalEndpoints = "None — 100% local Android AccountManager & CalendarContract.",
-            controls = "Switch accounts via Link TV Google Account or revoke READ_CALENDAR / GET_ACCOUNTS."
-        ),
-        DataSourceDetail(
-            title = "Installed Apps & Search",
-            badge = "ON-DEVICE",
-            summary = "Android PackageManager (LEANBACK_LAUNCHER + LAUNCHER) + Global Google Assist",
-            collected = "List of installed TV apps, banners/icons, pinned favorites, and local launch counts.",
-            staysLocal = "All app indexing, pinning, and sorting runs locally inside CallixTV's Blood wasm32 engine.",
-            externalEndpoints = "None — Global Search hands off directly to Android TV's built-in Google Assistant (Katniss).",
-            controls = "Pin/unpin favorites in the Apps tab; uninstall or manage apps in Android Settings."
+            title = "Account, YouTube & Calendar",
+            badge = if (hasYouTubeConnected) "YT CONNECTED" else "ON-DEVICE",
+            summary = "Android AccountManager (Google first name) + optional YouTube OAuth + CalendarContract (36h)",
+            collected = "Your TV's signed-in Google account first name/email, upcoming calendar event titles & times (next 36h), and optional YouTube subscriptions/likes.",
+            staysLocal = "Account profiles and calendar events stay on-device. Short-form YouTube videos are lightly weighted; only full Movies/TV Shows influence movie recommendations.",
+            externalEndpoints = "googleapis.com/oauth2/v3/userinfo (first name) & googleapis.com/youtube/v3 (only if YouTube is connected).",
+            controls = "Switch profiles via Link TV Google Account or revoke READ_CALENDAR / GET_ACCOUNTS in Android TV Settings."
         ),
         DataSourceDetail(
             title = "Optional Gemini AI",
             badge = if (hasApiKey) "ACTIVE" else "OPTIONAL",
-            summary = "Google Gemini API (v1/interactions • $selectedGeminiModelId) via Phone QR setup",
-            collected = "When enabled: your first name, local weather, installed streaming app names, and top 7-day app summary to generate tailored picks.",
-            staysLocal = "Your Gemini API key is stored locally on your TV only (`store: false` is sent on every API call so Google does not store interaction state).",
-            externalEndpoints = "generativelanguage.googleapis.com/v1/interactions (ONLY when you configure a Gemini API key).",
-            controls = "Completely optional — configure or clear anytime via Setup From Phone (QR)."
+            summary = "Google Gemini API (v1/interactions • $activeModelName) with live model discovery",
+            collected = "When enabled: your first name, local weather, installed streaming apps, 7-day app summary, and Trakt watched titles (genres, ratings & 1-sentence descriptions) + exclusion list.",
+            staysLocal = "Your Gemini API key and cached Viewer Bio are stored per profile on your TV only (`store: false` is sent on every API call so Google does not retain state).",
+            externalEndpoints = "generativelanguage.googleapis.com/v1/interactions & v1beta/models (ONLY when a Gemini API key is configured).",
+            controls = "Switch models live in AI Model, Reviews & Device Preferences, or clear your key anytime via Setup From Phone (QR)."
         )
     )
     var selectedDataSource by remember { mutableStateOf<DataSourceDetail?>(null) }
@@ -227,188 +233,7 @@ internal fun SystemTabContent(
         contentPadding = PaddingValues(horizontal = 44.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(22.dp)
     ) {
-        // 1. APPEARANCE & ATMOSPHERE (Well-structured glass settings card: Theme + AI/Weather Background Style)
-        item {
-            SectionTitle(
-                title = "Appearance & Atmosphere",
-                subtitle = "Customize CallixTV's color accent and ambient living-room background",
-                accent = theme.primaryGlow
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(GlassCard)
-                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(18.dp))
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("COLOR THEME", color = theme.primaryGlow, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp)
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        for (t in LauncherTheme.entries) {
-                            CyberPill(
-                                label = t.displayName,
-                                active = t == theme,
-                                accent = t.primaryGlow,
-                                onClick = { onSelectTheme(t) }
-                            )
-                        }
-                    }
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("BACKGROUND ATMOSPHERE", color = theme.secondaryGlow, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp)
-                        Text(backgroundMode.subtitle, color = TextMuted, fontSize = 11.sp)
-                    }
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        for (mode in BackgroundMode.entries) {
-                            CyberPill(
-                                label = mode.displayName,
-                                active = mode == backgroundMode,
-                                accent = if (mode == BackgroundMode.AI_VIBE) Color(0xFFC084FC) else theme.secondaryGlow,
-                                onClick = { onSelectBackgroundMode(mode) }
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // 2. ACCOUNTS, SYNC & CONNECTIONS (Structured glass card)
-        item {
-            SectionTitle(
-                title = "Accounts, Sync & Connections",
-                subtitle = "Connect from your phone via QR, link accounts, or force a fresh Trakt + AI sync",
-                accent = theme.secondaryGlow
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(GlassCard)
-                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(18.dp))
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                if (!oauthStatusMsg.isNullOrBlank()) {
-                    Text(oauthStatusMsg, color = theme.secondaryGlow, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                }
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    CyberPill("Setup From Phone (QR)", true, theme.primaryGlow, onOpenPhoneSetup)
-                    CyberPill("Link TV Google Account", false, theme.secondaryGlow, onLinkGoogleAccount)
-                    CyberPill(
-                        if (hasYouTubeConnected) "✓ YouTube Connected" else "Connect YouTube",
-                        hasYouTubeConnected,
-                        Color(0xFFFF0033),
-                        onConnectYouTube
-                    )
-                    CyberPill(
-                        if (hasTmdbSession) "✓ TMDB Synced" else "Connect TMDB",
-                        hasTmdbSession,
-                        theme.secondaryGlow,
-                        onConnectTmdbOAuth
-                    )
-                    CyberPill(
-                        if (hasTraktLinked) "✓ Trakt (@${traktUsername.ifBlank { "Linked" }})" else "Sign In with Trakt",
-                        hasTraktLinked,
-                        Color(0xFFED1C24),
-                        onConnectTrakt
-                    )
-                    CyberPill(
-                        "↻ Sync Trakt & Refresh AI",
-                        false,
-                        Color(0xFFC084FC),
-                        onRefreshAll
-                    )
-                }
-            }
-        }
-
-        // 2b. AI MODEL, REVIEWS & DEVICE PREFERENCES (Structured glass card)
-        item {
-            SectionTitle(
-                title = "AI Model, Reviews & Device Preferences",
-                subtitle = "Choose your Gemini model, control spoiler protection, and open Android TV settings",
-                accent = Color(0xFFFBBF24)
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(GlassCard)
-                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(18.dp))
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val activeModel = availableGeminiModels.firstOrNull { it.modelId.equals(selectedGeminiModelId, ignoreCase = true) }
-                        ?: GeminiModelOption(selectedGeminiModelId, selectedGeminiModelId, "Live Gemini API model")
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("GEMINI AI MODEL (LIVE)", color = Color(0xFFC084FC), fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp)
-                        Text(
-                            "${activeModel.modelId}${if (activeModel.subtitle.isNotBlank()) " • ${activeModel.subtitle}" else ""}",
-                            color = TextMuted,
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        val displayModels = if (availableGeminiModels.isEmpty()) listOf(GeminiModelOption.DEFAULT) else availableGeminiModels
-                        for (m in displayModels) {
-                            CyberPill(
-                                label = m.displayName,
-                                active = m.modelId.equals(selectedGeminiModelId, ignoreCase = true),
-                                accent = Color(0xFFC084FC),
-                                onClick = { onSelectGeminiModel(m) }
-                            )
-                        }
-                    }
-                }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    CyberPill(
-                        label = if (allowReviewSpoilers) "⚠️ Review Spoilers: Allowed" else "🛡️ Review Spoilers: Hidden",
-                        active = !allowReviewSpoilers,
-                        accent = if (allowReviewSpoilers) Color(0xFFFBBF24) else Color(0xFF4ADE80),
-                        onClick = onToggleReviewSpoilers
-                    )
-                    CyberPill("Android TV Settings", false, Color.White.copy(alpha = 0.25f), onOpenAndroidSettings)
-                }
-            }
-        }
-
-        // 3. INFO-ONLY AT BOTTOM (FEATURE-RICH): Live Account & Hardware Telemetry Dashboards
+        // 1. LIVE SYSTEM & ACCOUNT TELEMETRY (Top)
         item {
             SectionTitle(
                 title = "Live System & Account Telemetry",
@@ -417,7 +242,7 @@ internal fun SystemTabContent(
             )
             Spacer(modifier = Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                // Account & Sync Status Dashboard Card (D-pad focusable so remote can scroll down to it)
+                // Account & Sync Status Dashboard Card (D-pad focusable so remote can scroll smoothly)
                 var acctFocused by remember { mutableStateOf(false) }
                 Column(
                     modifier = Modifier
@@ -534,6 +359,209 @@ internal fun SystemTabContent(
             }
         }
 
+        // 2. ACCOUNTS, SYNC & CONNECTIONS (Second)
+        item {
+            SectionTitle(
+                title = "Accounts, Sync & Connections",
+                subtitle = "Connect from your phone via QR, link accounts, or force a fresh Trakt + AI sync",
+                accent = theme.secondaryGlow
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(GlassCard)
+                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(18.dp))
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (!oauthStatusMsg.isNullOrBlank()) {
+                    Text(oauthStatusMsg, color = theme.secondaryGlow, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                }
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CyberPill("Setup From Phone (QR)", true, theme.primaryGlow, onOpenPhoneSetup)
+                    CyberPill("Link TV Google Account", false, theme.secondaryGlow, onLinkGoogleAccount)
+                    CyberPill(
+                        if (hasYouTubeConnected) "✓ YouTube Connected" else "Connect YouTube",
+                        hasYouTubeConnected,
+                        Color(0xFFFF0033),
+                        onConnectYouTube
+                    )
+                    CyberPill(
+                        if (hasTmdbSession) "✓ TMDB Synced" else "Connect TMDB",
+                        hasTmdbSession,
+                        theme.secondaryGlow,
+                        onConnectTmdbOAuth
+                    )
+                    CyberPill(
+                        if (hasTraktLinked) "✓ Trakt (@${traktUsername.ifBlank { "Linked" }})" else "Sign In with Trakt",
+                        hasTraktLinked,
+                        Color(0xFFED1C24),
+                        onConnectTrakt
+                    )
+                    CyberPill(
+                        "↻ Sync Trakt & Refresh AI",
+                        false,
+                        Color(0xFFC084FC),
+                        onRefreshAll
+                    )
+                }
+            }
+        }
+
+        // 3. AI MODEL, REVIEWS & DEVICE PREFERENCES (Third)
+        item {
+            SectionTitle(
+                title = "AI Model, Reviews & Device Preferences",
+                subtitle = "Choose your Gemini model, control spoiler protection, and open Android TV settings",
+                accent = Color(0xFFFBBF24)
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(GlassCard)
+                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(18.dp))
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("GEMINI AI MODEL (LIVE)", color = Color(0xFFC084FC), fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp)
+                        Text(
+                            activeModelName,
+                            color = TextMuted,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val displayModels = if (availableGeminiModels.isEmpty()) listOf(GeminiModelOption.DEFAULT) else availableGeminiModels
+                        for (m in displayModels) {
+                            CyberPill(
+                                label = m.displayName,
+                                active = m.modelId.equals(selectedGeminiModelId, ignoreCase = true),
+                                accent = Color(0xFFC084FC),
+                                onClick = { onSelectGeminiModel(m) }
+                            )
+                        }
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("REASONING EFFORT", color = theme.secondaryGlow, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp)
+                        Text("${reasoningEffort.displayName} • ${reasoningEffort.subtitle}", color = TextMuted, fontSize = 11.sp)
+                    }
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        for (effort in ReasoningEffort.entries) {
+                            CyberPill(
+                                label = effort.displayName,
+                                active = effort == reasoningEffort,
+                                accent = theme.secondaryGlow,
+                                onClick = { onSelectReasoningEffort(effort) }
+                            )
+                        }
+                    }
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CyberPill(
+                        label = if (allowReviewSpoilers) "⚠️ Review Spoilers: Allowed" else "🛡️ Review Spoilers: Hidden",
+                        active = !allowReviewSpoilers,
+                        accent = if (allowReviewSpoilers) Color(0xFFFBBF24) else Color(0xFF4ADE80),
+                        onClick = onToggleReviewSpoilers
+                    )
+                    CyberPill("Android TV Settings", false, Color.White.copy(alpha = 0.25f), onOpenAndroidSettings)
+                }
+            }
+        }
+
+        // 4. APPEARANCE & ATMOSPHERE (Below AI Model, Reviews & Device Preferences)
+        item {
+            SectionTitle(
+                title = "Appearance & Atmosphere",
+                subtitle = "Customize CallixTV's color accent and ambient living-room background",
+                accent = theme.primaryGlow
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(GlassCard)
+                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(18.dp))
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("COLOR THEME", color = theme.primaryGlow, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        for (t in LauncherTheme.entries) {
+                            CyberPill(
+                                label = t.displayName,
+                                active = t == theme,
+                                accent = t.primaryGlow,
+                                onClick = { onSelectTheme(t) }
+                            )
+                        }
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("BACKGROUND ATMOSPHERE", color = theme.secondaryGlow, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp)
+                        Text(backgroundMode.subtitle, color = TextMuted, fontSize = 11.sp)
+                    }
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        for (mode in BackgroundMode.entries) {
+                            CyberPill(
+                                label = mode.displayName,
+                                active = mode == backgroundMode,
+                                accent = if (mode == BackgroundMode.AI_VIBE) Color(0xFFC084FC) else theme.secondaryGlow,
+                                onClick = { onSelectBackgroundMode(mode) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // 4. INFO-ONLY AT VERY BOTTOM (FEATURE-RICH): Data Sources & Transparency Grid
         item {
             SectionTitle(
@@ -552,7 +580,7 @@ internal fun SystemTabContent(
                             val badgeColor = when (badge) {
                                 "ON-DEVICE", "LOCAL ONLY" -> Color(0xFF4ADE80)
                                 "NOAA LIVE" -> Color(0xFFFFB86C)
-                                "TMDB SYNCED", "ACTIVE" -> theme.primaryGlow
+                                "TMDB SYNCED", "ACTIVE", "TRAKT LINKED", "YT CONNECTED" -> theme.primaryGlow
                                 else -> theme.secondaryGlow
                             }
                             var srcFocused by remember { mutableStateOf(false) }
@@ -598,7 +626,7 @@ internal fun SystemTabContent(
         val badgeColor = when (src.badge) {
             "ON-DEVICE", "LOCAL ONLY" -> Color(0xFF4ADE80)
             "NOAA LIVE" -> Color(0xFFFFB86C)
-            "TMDB SYNCED", "ACTIVE" -> theme.primaryGlow
+            "TMDB SYNCED", "ACTIVE", "TRAKT LINKED", "YT CONNECTED" -> theme.primaryGlow
             else -> theme.secondaryGlow
         }
         val isPureLocal = src.badge == "ON-DEVICE" || src.badge == "LOCAL ONLY"

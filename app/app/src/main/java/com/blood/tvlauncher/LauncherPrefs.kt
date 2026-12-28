@@ -303,6 +303,12 @@ class LauncherPrefs(context: Context) {
     }
     fun setGeminiModelId(modelId: String) = prefs.edit().putString("gemini_model_id", modelId.trim()).apply()
 
+    fun getReasoningEffort(): ReasoningEffort {
+        val raw = prefs.getString("gemini_reasoning_effort", ReasoningEffort.AUTO.name)
+        return runCatching { ReasoningEffort.valueOf(raw ?: "") }.getOrDefault(ReasoningEffort.AUTO)
+    }
+    fun setReasoningEffort(effort: ReasoningEffort) = prefs.edit().putString("gemini_reasoning_effort", effort.name).apply()
+
     fun getCachedGeminiModels(): List<GeminiModelOption> {
         val raw = prefs.getString("cached_gemini_models", "[]") ?: "[]"
         return runCatching {
@@ -336,6 +342,118 @@ class LauncherPrefs(context: Context) {
             )
         }
         prefs.edit().putString("cached_gemini_models", arr.toString()).apply()
+    }
+
+    // Per-profile cached Gemini Viewer Persona so the profile bio is populated immediately on launch
+    fun getCachedGeminiPersona(email: String = getActiveProfileEmail()): GeminiViewerPersona {
+        val raw = prefs.getString(profileKey("gemini_persona_cache", email), "").orEmpty()
+        if (raw.isBlank()) return GeminiViewerPersona()
+        return runCatching {
+            val o = JSONObject(raw)
+            GeminiViewerPersona(
+                archetype = o.optString("archetype", ""),
+                summary = o.optString("summary", ""),
+                tonightPlan = o.optString("tonight_plan", ""),
+                heroTitle = o.optString("hero_title", ""),
+                heroSubtitle = o.optString("hero_subtitle", "")
+            )
+        }.getOrDefault(GeminiViewerPersona())
+    }
+
+    fun setCachedGeminiPersona(persona: GeminiViewerPersona, email: String = getActiveProfileEmail()) {
+        if (persona.summary.isBlank() && persona.archetype.isBlank()) return
+        val o = JSONObject()
+            .put("archetype", persona.archetype)
+            .put("summary", persona.summary)
+            .put("tonight_plan", persona.tonightPlan)
+            .put("hero_title", persona.heroTitle)
+            .put("hero_subtitle", persona.heroSubtitle)
+        prefs.edit().putString(profileKey("gemini_persona_cache", email), o.toString()).apply()
+    }
+
+    // Per-profile cached Gemini picks & brief cards so switching profiles is instant and never re-calls Gemini automatically
+    fun getCachedGeminiPicks(email: String = getActiveProfileEmail()): List<MoviePick> {
+        val raw = prefs.getString(profileKey("gemini_picks_cache", email), "[]") ?: "[]"
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val title = o.optString("title", "").trim()
+                    if (title.isBlank()) continue
+                    add(
+                        MoviePick(
+                            title = title,
+                            year = o.optString("year", ""),
+                            genre = o.optString("genre", ""),
+                            mediaType = o.optString("media_type", "MOVIE"),
+                            platform = o.optString("platform", ""),
+                            matchPct = o.optLong("match_pct", 92L),
+                            reason = o.optString("reason", ""),
+                            actionPackage = o.optString("action_package", ""),
+                            posterUrl = o.optString("poster_url", ""),
+                            overview = o.optString("overview", ""),
+                            accessType = o.optString("access_type", "")
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun setCachedGeminiPicks(picks: List<MoviePick>, email: String = getActiveProfileEmail()) {
+        val arr = org.json.JSONArray()
+        for (p in picks.take(30)) {
+            arr.put(
+                JSONObject()
+                    .put("title", p.title)
+                    .put("year", p.year)
+                    .put("genre", p.genre)
+                    .put("media_type", p.mediaType)
+                    .put("platform", p.platform)
+                    .put("match_pct", p.matchPct)
+                    .put("reason", p.reason)
+                    .put("action_package", p.actionPackage)
+                    .put("poster_url", p.posterUrl)
+                    .put("overview", p.overview)
+                    .put("access_type", p.accessType)
+            )
+        }
+        prefs.edit().putString(profileKey("gemini_picks_cache", email), arr.toString()).apply()
+    }
+
+    fun getCachedGeminiCards(email: String = getActiveProfileEmail()): List<InsightCard> {
+        val raw = prefs.getString(profileKey("gemini_cards_cache", email), "[]") ?: "[]"
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    add(
+                        InsightCard(
+                            tag = o.optString("tag", "✦ AI"),
+                            title = o.optString("title", ""),
+                            body = o.optString("body", ""),
+                            actionPackage = o.optString("action_package", "")
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun setCachedGeminiCards(cards: List<InsightCard>, email: String = getActiveProfileEmail()) {
+        val arr = org.json.JSONArray()
+        for (c in cards.take(12)) {
+            arr.put(
+                JSONObject()
+                    .put("tag", c.tag)
+                    .put("title", c.title)
+                    .put("body", c.body)
+                    .put("action_package", c.actionPackage)
+            )
+        }
+        prefs.edit().putString(profileKey("gemini_cards_cache", email), arr.toString()).apply()
     }
 
     fun getPinnedPackages(): Set<String> = prefs.getStringSet("pinned_pkgs", emptySet()) ?: emptySet()

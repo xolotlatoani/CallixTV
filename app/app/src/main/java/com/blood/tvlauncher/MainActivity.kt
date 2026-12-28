@@ -117,13 +117,14 @@ internal enum class NavTab(val label: String) {
 class MainActivity : ComponentActivity() {
     private lateinit var prefs: LauncherPrefs
     private lateinit var bloodEngine: BloodWasmEngine
-    private val gemini = GeminiPersonalizer()
+    private lateinit var gemini: GeminiPersonalizer
     private val externalTabSignal = mutableStateOf<Pair<NavTab, Long>?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = LauncherPrefs(this)
         bloodEngine = BloodWasmEngine(this)
+        gemini = GeminiPersonalizer(applicationContext)
         applyIntentExtras(intent)
         if (intent?.action == Intent.ACTION_ALL_APPS) {
             externalTabSignal.value = NavTab.APPS to System.currentTimeMillis()
@@ -268,9 +269,11 @@ private fun FuturisticBloodTvApp(
     var telemetry by remember { mutableStateOf(SystemTelemetry()) }
     var rawApps by remember { mutableStateOf<List<InstalledApp>>(emptyList()) }
     var rawWatchNext by remember { mutableStateOf<List<WatchNextItem>>(emptyList()) }
-    var geminiCards by remember { mutableStateOf<List<InsightCard>>(emptyList()) }
-    var geminiMoviePicks by remember { mutableStateOf<List<MoviePick>>(emptyList()) }
-    var geminiPersona by remember { mutableStateOf(GeminiViewerPersona()) }
+    var geminiCards by remember { mutableStateOf<List<InsightCard>>(prefs.getCachedGeminiCards()) }
+    var geminiMoviePicks by remember { mutableStateOf<List<MoviePick>>(prefs.getCachedGeminiPicks()) }
+    var geminiPersona by remember { mutableStateOf(prefs.getCachedGeminiPersona()) }
+    var skipNextAutoGemini by remember { mutableStateOf(false) }
+    var geminiJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var becauseYouWatchedTitle by remember { mutableStateOf("") }
     var becauseYouWatchedPicks by remember { mutableStateOf<List<MoviePick>>(emptyList()) }
     var appCategory by remember { mutableStateOf("ALL") }
@@ -291,7 +294,12 @@ private fun FuturisticBloodTvApp(
     var watchLaterPicks by remember { mutableStateOf<List<MoviePick>>(emptyList()) }
     var watchAgainPicks by remember { mutableStateOf<List<MoviePick>>(emptyList()) }
     var traktWatchedTitles by remember { mutableStateOf<List<String>>(prefs.getCachedTraktWatchedTitles()) }
+    var traktPersonalRatings by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
+    var traktWatchedMovieTitles by remember { mutableStateOf<List<String>>(emptyList()) }
+    var traktWatchedShowTitles by remember { mutableStateOf<List<String>>(emptyList()) }
     var extraWatchHistory by remember { mutableStateOf<List<String>>(emptyList()) }
+    var extraMovieHistory by remember { mutableStateOf<List<String>>(emptyList()) }
+    var extraShowHistory by remember { mutableStateOf<List<String>>(emptyList()) }
     var oauthStatusMsg by remember { mutableStateOf<String?>(null) }
     var tmdbPendingAuth by remember { mutableStateOf<TmdbAuthStart?>(null) }
     var traktQrUrl by remember { mutableStateOf<String?>(null) }
@@ -300,6 +308,7 @@ private fun FuturisticBloodTvApp(
     var backgroundMode by remember { mutableStateOf(prefs.getBackgroundMode()) }
     var allowReviewSpoilers by remember { mutableStateOf(prefs.getAllowReviewSpoilers()) }
     var selectedGeminiModelId by remember { mutableStateOf(prefs.getGeminiModelId()) }
+    var reasoningEffort by remember { mutableStateOf(prefs.getReasoningEffort()) }
     var availableGeminiModels by remember {
         mutableStateOf(prefs.getCachedGeminiModels().ifEmpty { listOf(GeminiModelOption.DEFAULT) })
     }
@@ -321,10 +330,12 @@ private fun FuturisticBloodTvApp(
         val nextProf = profiles[index]
         prefs.setActiveProfileEmail(nextProf.email)
         activeProfileIdx = index
-        // Clear per-profile personalization state so everything reloads cleanly for the new user
-        geminiCards = emptyList()
-        geminiMoviePicks = emptyList()
-        geminiPersona = GeminiViewerPersona()
+        // Restore this profile's cached Gemini picks/cards/persona — never auto-call Gemini on profile switch!
+        skipNextAutoGemini = true
+        geminiJob?.cancel()
+        geminiCards = prefs.getCachedGeminiCards(nextProf.email)
+        geminiMoviePicks = prefs.getCachedGeminiPicks(nextProf.email)
+        geminiPersona = prefs.getCachedGeminiPersona(nextProf.email)
         becauseYouWatchedTitle = ""
         becauseYouWatchedPicks = emptyList()
         youtubeVideos = emptyList()
@@ -332,7 +343,16 @@ private fun FuturisticBloodTvApp(
         watchLaterPicks = emptyList()
         watchAgainPicks = emptyList()
         traktWatchedTitles = prefs.getCachedTraktWatchedTitles(nextProf.email)
+        traktPersonalRatings = emptyMap()
+        traktWatchedMovieTitles = emptyList()
+        traktWatchedShowTitles = emptyList()
         extraWatchHistory = emptyList()
+        extraMovieHistory = emptyList()
+        extraShowHistory = emptyList()
+        liveSearchResults = emptyList()
+        rawWatchNext = emptyList()
+        selectedPick = null
+        selectedInsight = null
         configVersion++
     }
 
@@ -351,7 +371,7 @@ private fun FuturisticBloodTvApp(
                 activeProfileIdx = targetIdx
                 geminiCards = emptyList()
                 geminiMoviePicks = emptyList()
-                geminiPersona = GeminiViewerPersona()
+                geminiPersona = prefs.getCachedGeminiPersona(pickedName)
                 becauseYouWatchedTitle = ""
                 becauseYouWatchedPicks = emptyList()
                 youtubeVideos = emptyList()
@@ -451,10 +471,12 @@ private fun FuturisticBloodTvApp(
         wx: WeatherInfo = weather,
         cal: List<CalendarEvent> = calendarEvents,
         usage: List<String> = usageHistory
-    ) {
-        scope.launch {
+    ): kotlinx.coroutines.Job {
+        geminiJob?.cancel()
+        val targetProfileEmail = activeProfile.email
+        val job = scope.launch {
             homeState = homeState.copy(isGeminiLoading = true, geminiError = null)
-            val key = prefs.getGeminiApiKey()
+            val key = prefs.getGeminiApiKey(targetProfileEmail)
             var oauth: String? = null
             if (key.isBlank() && activeProfile.isGoogleAccount) {
                 val act = if (interactiveOAuth) context as? android.app.Activity else null
@@ -489,40 +511,91 @@ private fun FuturisticBloodTvApp(
                 return@launch
             }
             val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-            val res = gemini.generatePersonalizedFeed(
-                apiKey = key,
-                oauthBearerToken = oauth,
-                profile = activeProfile,
-                hour = hour,
-                weather = wx,
-                calendar = cal,
-                usageHistory = usage,
-                apps = apps,
-                watchNext = watchNext,
-                youtubeLiked = youtubeVideos,
-                youtubeChannels = youtubeChannels,
-                extraHistory = extraWatchHistory,
-                alreadyWatched = (prefs.getWatchedTitles(activeProfile.email) + traktWatchedTitles).distinct(),
-                customPrompt = customPrompt,
-                modelId = selectedGeminiModelId
-            )
-            res.onSuccess { bundle ->
+            val localWatched = prefs.getWatchedTitles(activeProfile.email)
+            val movieWatched = (localWatched + traktWatchedMovieTitles.ifEmpty { traktWatchedTitles }).distinct()
+            val showWatched = (localWatched + traktWatchedShowTitles.ifEmpty { traktWatchedTitles }).distinct()
+            val movieHist = extraMovieHistory.ifEmpty { extraWatchHistory }
+            val showHist = extraShowHistory.ifEmpty { extraWatchHistory }
+            val fallbacks = availableGeminiModels.map { it.modelId }
+            val thinking = reasoningEffort.apiValue
+
+            // Run Movies (+ Persona/Cards) and TV Shows as two lean, parallel calls so each finishes ~2x faster
+            // and updates the UI progressively as soon as it arrives!
+            val movieDef = async {
+                gemini.generatePersonalizedFeed(
+                    apiKey = key,
+                    oauthBearerToken = oauth,
+                    profile = activeProfile,
+                    hour = hour,
+                    weather = wx,
+                    calendar = cal,
+                    usageHistory = usage,
+                    apps = apps,
+                    watchNext = watchNext,
+                    youtubeLiked = youtubeVideos,
+                    youtubeChannels = youtubeChannels,
+                    extraHistory = movieHist,
+                    alreadyWatched = movieWatched,
+                    customPrompt = customPrompt,
+                    modelId = selectedGeminiModelId,
+                    fallbackModelIds = fallbacks,
+                    thinkingLevel = thinking
+                )
+            }
+            val tvDef = async {
+                gemini.generateTvShowFeed(
+                    apiKey = key,
+                    oauthBearerToken = oauth,
+                    profile = activeProfile,
+                    hour = hour,
+                    weather = wx,
+                    usageHistory = usage,
+                    apps = apps,
+                    watchNext = watchNext,
+                    showHistory = showHist,
+                    watchedShows = showWatched,
+                    modelId = selectedGeminiModelId,
+                    fallbackModelIds = fallbacks,
+                    thinkingLevel = thinking
+                )
+            }
+
+            // Commit TV Shows immediately if they arrive first, and Movies + Persona as soon as they arrive
+            val tvPicksRes = tvDef.await()
+            if (!prefs.getActiveProfileEmail().equals(targetProfileEmail, ignoreCase = true)) return@launch
+            tvPicksRes.onSuccess { tvPicks ->
+                if (tvPicks.isNotEmpty()) {
+                    val mergedTv = (tvPicks + geminiMoviePicks).distinctBy { "${it.mediaType}:${it.title.lowercase(Locale.US)}" }
+                    geminiMoviePicks = mergedTv
+                    recomputeWithBlood(apps, watchNext, wx, cal, geminiCards, mergedTv, loading = true, err = null)
+                }
+            }
+            val movieRes = movieDef.await()
+            if (!prefs.getActiveProfileEmail().equals(targetProfileEmail, ignoreCase = true)) return@launch
+            movieRes.onSuccess { bundle ->
                 val curHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
                 val localCards = TvDataProviders.buildLocalPersonalInsights(
                     activeProfile, wx, cal, usage, telemetry, curHour, watchNext.size
                 )
-                // Layer Gemini AI insights ON TOP of our rich local TV brief cards (never drop Weather/Habits/Health!)
                 val aiTaggedCards = bundle.insights.map { it.copy(tag = "✦ AI • ${it.tag}") }
                 val mergedInsights = localCards + aiTaggedCards
-                val mergedPicks = (bundle.moviePicks + geminiMoviePicks).distinctBy { it.title.lowercase(Locale.US) }
+                val tvPicks = tvPicksRes.getOrDefault(emptyList())
+                val mergedPicks = (bundle.moviePicks + tvPicks + geminiMoviePicks)
+                    .distinctBy { "${it.mediaType}:${it.title.lowercase(Locale.US)}" }
                 geminiPersona = bundle.persona
+                prefs.setCachedGeminiPersona(bundle.persona, activeProfile.email)
                 geminiCards = mergedInsights
+                prefs.setCachedGeminiCards(mergedInsights, activeProfile.email)
                 geminiMoviePicks = mergedPicks
+                prefs.setCachedGeminiPicks(mergedPicks, activeProfile.email)
                 recomputeWithBlood(apps, watchNext, wx, cal, mergedInsights, mergedPicks, loading = false, err = null)
             }.onFailure { e ->
-                recomputeWithBlood(apps, watchNext, wx, cal, geminiCards, geminiMoviePicks, loading = false, err = e.message)
+                val tvErr = tvPicksRes.exceptionOrNull()?.message
+                recomputeWithBlood(apps, watchNext, wx, cal, geminiCards, geminiMoviePicks, loading = false, err = e.message ?: tvErr)
             }
         }
+        geminiJob = job
+        return job
     }
 
     val phoneSetupServer = remember {
@@ -672,8 +745,13 @@ private fun FuturisticBloodTvApp(
         }
 
         // 3. Silently refresh Google real first name, YouTube OAuth feed + Subscriptions, TMDB Watchlist & Trakt history
-        scope.launch {
+        // Run inside LaunchedEffect's own coroutine scope (launch, NOT outer scope.launch) so switching profiles
+        // immediately cancels any in-flight Trakt/YouTube/Gemini work for the previous profile (zero cross-pollination!).
+        val scopedProfileEmail = activeProfile.email
+        launch {
             val collectedExtra = mutableListOf<String>()
+            val collectedMovies = mutableListOf<String>()
+            val collectedShows = mutableListOf<String>()
             if (activeProfile.isGoogleAccount) {
                 // Fetch real Google Account first name (given_name) if not cached yet
                 if (prefs.getCachedGoogleFirstName(activeProfile.email).isBlank()) {
@@ -713,18 +791,23 @@ private fun FuturisticBloodTvApp(
                 ?: loadedApps.firstOrNull { it.isMedia }?.packageName.orEmpty()
             if (traktToken.isNotBlank() && traktCid.isNotBlank()) {
                 val personalRatings = YouTubeAndOAuth.fetchTraktPersonalRatings(traktToken, traktCid)
+                traktPersonalRatings = personalRatings
                 YouTubeAndOAuth.fetchTraktWatchedPicks(traktToken, traktCid, fbMediaPkg).onSuccess { traktWatched ->
                     if (traktWatched.isNotEmpty()) {
                         val titles = traktWatched.map { it.title }
                         traktWatchedTitles = titles
+                        traktWatchedMovieTitles = traktWatched.filter { it.mediaType.equals("MOVIE", true) }.map { it.title }
+                        traktWatchedShowTitles = traktWatched.filter { !it.mediaType.equals("MOVIE", true) }.map { it.title }
                         prefs.setCachedTraktWatchedTitles(titles, activeProfile.email)
-                        // Rich taste entries: title, year, genres, personal rating, and first sentence of description!
+                        // Rich taste entries split by Movie vs TV Show so each Gemini call only gets relevant data!
                         traktWatched.forEach { item ->
                             val r = personalRatings[TvDataProviders.normalizeWatchTitle(item.title)]
                             val rStr = if (r != null) " [Rated $r/10]" else ""
                             val firstSentence = item.overview.substringBefore(". ").trim().take(120)
                             val desc = if (firstSentence.isNotBlank()) " — $firstSentence." else ""
-                            collectedExtra.add("• ${item.title} (${item.year}, ${item.genre})$rStr$desc")
+                            val line = "• ${item.title} (${item.year}, ${item.genre})$rStr$desc"
+                            collectedExtra.add(line)
+                            if (item.mediaType.equals("MOVIE", true)) collectedMovies.add(line) else collectedShows.add(line)
                         }
                         val enrichedWatched = TvDataProviders.enrichMoviePicksWithArtwork(traktWatched.shuffled().take(18), prefs.getTmdbApiKey())
                         watchAgainPicks = (watchAgainPicks + enrichedWatched)
@@ -739,7 +822,9 @@ private fun FuturisticBloodTvApp(
                         traktWl.take(60).forEach { item ->
                             val firstSentence = item.overview.substringBefore(". ").trim().take(120)
                             val desc = if (firstSentence.isNotBlank()) " — $firstSentence." else ""
-                            collectedExtra.add("• [Watchlist] ${item.title} (${item.year}, ${item.genre})$desc")
+                            val line = "• [Watchlist] ${item.title} (${item.year}, ${item.genre})$desc"
+                            collectedExtra.add(line)
+                            if (item.mediaType.equals("MOVIE", true)) collectedMovies.add(line) else collectedShows.add(line)
                         }
                         val enrichedWl = TvDataProviders.enrichMoviePicksWithArtwork(traktWl, prefs.getTmdbApiKey())
                         val allWatchedNorm = (prefs.getWatchedTitles(activeProfile.email) + traktWatchedTitles)
@@ -760,12 +845,15 @@ private fun FuturisticBloodTvApp(
             if (collectedExtra.isNotEmpty()) {
                 extraWatchHistory = collectedExtra.distinct()
             }
-        }
+            if (collectedMovies.isNotEmpty()) extraMovieHistory = collectedMovies.distinct()
+            if (collectedShows.isNotEmpty()) extraShowHistory = collectedShows.distinct()
 
-        // 4. Automatically fetch latest available Gemini models & layer Gemini AI personalization in the background
-        val gKey = prefs.getGeminiApiKey()
-        if (gKey.isNotBlank()) {
-            scope.launch {
+            // 4. After Trakt/TMDB/YouTube finish loading, fetch live Gemini models and run AI ONLY on launch
+            // (never automatically on profile switch — switching profiles uses cached Gemini data until manual refresh!)
+            val wasProfileSwitch = skipNextAutoGemini
+            skipNextAutoGemini = false
+            val gKey = prefs.getGeminiApiKey(activeProfile.email)
+            if (gKey.isNotBlank()) {
                 gemini.fetchAvailableModels(gKey).onSuccess { liveModels ->
                     if (liveModels.isNotEmpty()) {
                         availableGeminiModels = liveModels
@@ -776,26 +864,35 @@ private fun FuturisticBloodTvApp(
                         }
                     }
                 }
-            }
-            runGeminiPersonalization(
-                interactiveOAuth = false,
-                apps = loadedApps,
-                watchNext = loadedWatchNext,
-                wx = weather,
-                cal = loadedCal,
-                usage = loadedUsage
-            )
-            // Prefer a real movie/TV show (not a short-form YouTube video) as the "Because You Watched" anchor
-            val anchor = loadedWatchNext.firstOrNull { !it.appPackage.contains("youtube", ignoreCase = true) }
-            if (anchor != null && anchor.title.isNotBlank()) {
-                scope.launch {
-                    gemini.generateBecauseYouWatchedPicks(gKey, anchor.title, anchor.subtitle, loadedApps, weather, selectedGeminiModelId)
-                        .onSuccess { followUps ->
+                if (!wasProfileSwitch) {
+                    val mainAiJob = runGeminiPersonalization(
+                        interactiveOAuth = false,
+                        apps = loadedApps,
+                        watchNext = loadedWatchNext,
+                        wx = weather,
+                        cal = loadedCal,
+                        usage = loadedUsage
+                    )
+                    // Wait for the main feed call to finish before running "Because You Watched"
+                    mainAiJob.join()
+                    val anchor = loadedWatchNext.firstOrNull { !it.appPackage.contains("youtube", ignoreCase = true) }
+                    if (anchor != null && anchor.title.isNotBlank()) {
+                        gemini.generateBecauseYouWatchedPicks(
+                            gKey,
+                            anchor.title,
+                            anchor.subtitle,
+                            loadedApps,
+                            weather,
+                            selectedGeminiModelId,
+                            availableGeminiModels.map { it.modelId },
+                            reasoningEffort.apiValue
+                        ).onSuccess { followUps ->
                             if (followUps.isNotEmpty()) {
                                 becauseYouWatchedTitle = anchor.title
                                 becauseYouWatchedPicks = TvDataProviders.enrichMoviePicksWithArtwork(followUps, prefs.getTmdbApiKey())
                             }
                         }
+                    }
                 }
             }
         }
@@ -971,18 +1068,8 @@ private fun FuturisticBloodTvApp(
                             isSearchingLive = true
                             val baseRaw = TvDataProviders.discoverByGenre(mood, nextSeed, rawApps, prefs.getTmdbApiKey())
                             val base = TvDataProviders.enrichMoviePicksWithArtwork(baseRaw, prefs.getTmdbApiKey())
-                            liveSearchResults = base
-                            val gKey = prefs.getGeminiApiKey()
-                            if (gKey.isNotBlank()) {
-                                val allWatched = (prefs.getWatchedTitles(activeProfile.email) + traktWatchedTitles).distinct()
-                                gemini.generateDiscoverPicks(gKey, mood, nextSeed, activeProfile, weather, usageHistory, rawApps, allWatched, selectedGeminiModelId)
-                                    .onSuccess { aiPicks ->
-                                        if (aiPicks.isNotEmpty()) {
-                                            val enrichedAi = TvDataProviders.enrichMoviePicksWithArtwork(aiPicks, prefs.getTmdbApiKey())
-                                            liveSearchResults = (enrichedAi + base).distinctBy { "${it.mediaType}:${it.title.lowercase(Locale.US)}" }
-                                        }
-                                    }
-                            }
+                            val existingAi = homeState.moviePicks.filter { it.reason.startsWith("✦ AI") }
+                            liveSearchResults = (existingAi + base).distinctBy { "${it.mediaType}:${it.title.lowercase(Locale.US)}" }
                             isSearchingLive = false
                         }
                     },
@@ -997,18 +1084,8 @@ private fun FuturisticBloodTvApp(
                             } else {
                                 val baseRaw = TvDataProviders.discoverByGenre(discoverMood, nextSeed, rawApps, prefs.getTmdbApiKey())
                                 val base = TvDataProviders.enrichMoviePicksWithArtwork(baseRaw, prefs.getTmdbApiKey())
-                                liveSearchResults = base
-                                val gKey = prefs.getGeminiApiKey()
-                                if (gKey.isNotBlank()) {
-                                    val allWatched = (prefs.getWatchedTitles(activeProfile.email) + traktWatchedTitles).distinct()
-                                    gemini.generateDiscoverPicks(gKey, discoverMood, nextSeed, activeProfile, weather, usageHistory, rawApps, allWatched, selectedGeminiModelId)
-                                        .onSuccess { aiPicks ->
-                                            if (aiPicks.isNotEmpty()) {
-                                                val enrichedAi = TvDataProviders.enrichMoviePicksWithArtwork(aiPicks, prefs.getTmdbApiKey())
-                                                liveSearchResults = (enrichedAi + base).distinctBy { "${it.mediaType}:${it.title.lowercase(Locale.US)}" }
-                                            }
-                                        }
-                                }
+                                val existingAi = homeState.moviePicks.filter { it.reason.startsWith("✦ AI") }
+                                liveSearchResults = (existingAi + base).distinctBy { "${it.mediaType}:${it.title.lowercase(Locale.US)}" }
                             }
                             isSearchingLive = false
                         }
@@ -1094,6 +1171,7 @@ private fun FuturisticBloodTvApp(
                     allowReviewSpoilers = allowReviewSpoilers,
                     availableGeminiModels = availableGeminiModels,
                     selectedGeminiModelId = selectedGeminiModelId,
+                    reasoningEffort = reasoningEffort,
                     onSelectBackgroundMode = { mode ->
                         backgroundMode = mode
                         prefs.setBackgroundMode(mode)
@@ -1106,7 +1184,14 @@ private fun FuturisticBloodTvApp(
                     onSelectGeminiModel = { model ->
                         selectedGeminiModelId = model.modelId
                         prefs.setGeminiModelId(model.modelId)
-                        oauthStatusMsg = "Switched AI model to ${model.displayName} (${model.modelId})."
+                        oauthStatusMsg = "Switched AI model to ${model.displayName} — refreshing recommendations..."
+                        runGeminiPersonalization(interactiveOAuth = false)
+                    },
+                    onSelectReasoningEffort = { effort ->
+                        reasoningEffort = effort
+                        prefs.setReasoningEffort(effort)
+                        oauthStatusMsg = "Reasoning effort set to ${effort.displayName} (${effort.subtitle}) — refreshing AI..."
+                        runGeminiPersonalization(interactiveOAuth = false)
                     },
                     onConnectYouTube = {
                         scope.launch {
@@ -1151,6 +1236,8 @@ private fun FuturisticBloodTvApp(
                             oauthStatusMsg = "Syncing Trakt.tv history, Watchlist & refreshing Gemini AI..."
                             profiles = TvDataProviders.loadProfiles(context, prefs)
                             val collected = mutableListOf<String>()
+                            val collectedMovies = mutableListOf<String>()
+                            val collectedShows = mutableListOf<String>()
                             val traktTok = prefs.getTraktAccessToken(activeProfile.email)
                             val traktCid = prefs.getTraktClientId(activeProfile.email)
                             val traktUser = prefs.getTraktUsername(activeProfile.email)
@@ -1158,17 +1245,22 @@ private fun FuturisticBloodTvApp(
                                 ?: rawApps.firstOrNull { it.isMedia }?.packageName.orEmpty()
                             if (traktTok.isNotBlank() && traktCid.isNotBlank()) {
                                 val personalRatings = YouTubeAndOAuth.fetchTraktPersonalRatings(traktTok, traktCid)
+                                traktPersonalRatings = personalRatings
                                 YouTubeAndOAuth.fetchTraktWatchedPicks(traktTok, traktCid, fbPkg).onSuccess { watched ->
                                     if (watched.isNotEmpty()) {
                                         val titles = watched.map { it.title }
                                         traktWatchedTitles = titles
+                                        traktWatchedMovieTitles = watched.filter { it.mediaType.equals("MOVIE", true) }.map { it.title }
+                                        traktWatchedShowTitles = watched.filter { !it.mediaType.equals("MOVIE", true) }.map { it.title }
                                         prefs.setCachedTraktWatchedTitles(titles, activeProfile.email)
                                         watched.forEach { item ->
                                             val r = personalRatings[TvDataProviders.normalizeWatchTitle(item.title)]
                                             val rStr = if (r != null) " [Rated $r/10]" else ""
                                             val firstSentence = item.overview.substringBefore(". ").trim().take(120)
                                             val desc = if (firstSentence.isNotBlank()) " — $firstSentence." else ""
-                                            collected.add("• ${item.title} (${item.year}, ${item.genre})$rStr$desc")
+                                            val line = "• ${item.title} (${item.year}, ${item.genre})$rStr$desc"
+                                            collected.add(line)
+                                            if (item.mediaType.equals("MOVIE", true)) collectedMovies.add(line) else collectedShows.add(line)
                                         }
                                         val enrichedWatched = TvDataProviders.enrichMoviePicksWithArtwork(watched.shuffled().take(18), prefs.getTmdbApiKey())
                                         watchAgainPicks = (enrichedWatched + watchAgainPicks)
@@ -1182,7 +1274,9 @@ private fun FuturisticBloodTvApp(
                                         wl.take(60).forEach { item ->
                                             val firstSentence = item.overview.substringBefore(". ").trim().take(120)
                                             val desc = if (firstSentence.isNotBlank()) " — $firstSentence." else ""
-                                            collected.add("• [Watchlist] ${item.title} (${item.year}, ${item.genre})$desc")
+                                            val line = "• [Watchlist] ${item.title} (${item.year}, ${item.genre})$desc"
+                                            collected.add(line)
+                                            if (item.mediaType.equals("MOVIE", true)) collectedMovies.add(line) else collectedShows.add(line)
                                         }
                                         val enrichedWl = TvDataProviders.enrichMoviePicksWithArtwork(wl, prefs.getTmdbApiKey())
                                         val allWatchedNorm = (prefs.getWatchedTitles(activeProfile.email) + traktWatchedTitles)
@@ -1201,6 +1295,8 @@ private fun FuturisticBloodTvApp(
                             if (collected.isNotEmpty()) {
                                 extraWatchHistory = collected.distinct()
                             }
+                            if (collectedMovies.isNotEmpty()) extraMovieHistory = collectedMovies.distinct()
+                            if (collectedShows.isNotEmpty()) extraShowHistory = collectedShows.distinct()
                             // Refresh live available Gemini models alongside Trakt & AI sync
                             val gKeyRefresh = prefs.getGeminiApiKey(activeProfile.email)
                             if (gKeyRefresh.isNotBlank()) {
@@ -1892,11 +1988,21 @@ private fun FuturisticBloodTvApp(
                                             )
                                         }
                                     }
+                                    val activeGeminiDisplayName = availableGeminiModels
+                                        .firstOrNull { it.modelId.equals(selectedGeminiModelId, ignoreCase = true) }
+                                        ?.displayName
+                                        ?: selectedGeminiModelId.replace("-", " ").replaceFirstChar { it.uppercase() }
                                     if (hasGeminiLinked && geminiPersona.summary.isNotBlank()) {
                                         Text(geminiPersona.summary, color = TextBright, fontSize = 12.sp, lineHeight = 17.sp)
+                                    } else if (hasGeminiLinked && homeState.isGeminiLoading) {
+                                        Text("✦ Analyzing your Trakt history & watch habits with $activeGeminiDisplayName...", color = Color(0xFFE2E8F0), fontSize = 12.sp, lineHeight = 17.sp)
+                                    } else if (hasGeminiLinked && !homeState.geminiError.isNullOrBlank()) {
+                                        Text(homeState.geminiError.orEmpty(), color = Color(0xFFFBBF24), fontSize = 11.5.sp, lineHeight = 16.sp)
                                     } else if (hasGeminiLinked && aiInsightCards.isNotEmpty()) {
                                         Text("${aiInsightCards.first().title}: ${aiInsightCards.first().body}", color = TextBright, fontSize = 12.sp, lineHeight = 17.sp)
-                                    } else if (!hasGeminiLinked) {
+                                    } else if (hasGeminiLinked) {
+                                        Text("Tap 'Sync Trakt & Refresh AI' in System to build your personalized viewer bio with $activeGeminiDisplayName.", color = Color(0xFFCBD5E1), fontSize = 12.sp, lineHeight = 17.sp)
+                                    } else {
                                         Text("Personalized locally with Blood wasm32 using your 7-day TV habits. Connect optional Gemini AI via Phone QR for deeper viewer insights.", color = Color(0xFFCBD5E1), fontSize = 12.sp, lineHeight = 17.sp)
                                     }
                                     if (hasGeminiLinked && geminiPersona.tonightPlan.isNotBlank()) {
@@ -2014,6 +2120,18 @@ private fun FuturisticBloodTvApp(
             )
         }
         var expandDesc by remember(pick.title) { mutableStateOf(false) }
+        var onDemandAiReason by remember(pick.title, pick.mediaType) { mutableStateOf("") }
+        var isAiReasonLoading by remember(pick.title, pick.mediaType) { mutableStateOf(false) }
+        val pickNormKey = remember(pick.title) { TvDataProviders.normalizeWatchTitle(pick.title) }
+        var userTraktRating by remember(pick.title, traktPersonalRatings) { mutableStateOf(traktPersonalRatings[pickNormKey]) }
+        var showRatingPicker by remember(pick.title) { mutableStateOf(false) }
+        var ratingSyncMsg by remember(pick.title) { mutableStateOf("") }
+        val isTvShow = !pick.mediaType.equals("MOVIE", ignoreCase = true)
+        var showSeasonsPicker by remember(pick.title) { mutableStateOf(false) }
+        var showSeasonsList by remember(pick.title) { mutableStateOf<List<Int>>(emptyList()) }
+        var watchedSeasonsSet by remember(pick.title) { mutableStateOf<Set<Int>>(emptySet()) }
+        var seasonSyncMsg by remember(pick.title) { mutableStateOf("") }
+        var isLoadingSeasons by remember(pick.title) { mutableStateOf(false) }
 
         // Fetch all modal details in parallel and commit together in ONE atomic update (zero jumping/flashing!)
         LaunchedEffect(pick.title) {
@@ -2062,6 +2180,30 @@ private fun FuturisticBloodTvApp(
                 providerInfo = prov
                 reviewsBundle = rev
                 isModalDetailsLoading = false
+                // On-demand personalized AI "Why It Matched You" when clicking a non-AI title (non-blocking!)
+                val gKey = prefs.getGeminiApiKey(activeProfile.email)
+                val alreadyHasUniqueAiReason = pick.reason.trim().startsWith("✦ AI")
+                if (gKey.isNotBlank() && !alreadyHasUniqueAiReason) {
+                    isAiReasonLoading = true
+                    gemini.generateTitleMatchInsight(
+                        apiKey = gKey,
+                        title = pick.title,
+                        year = pick.year,
+                        genre = pick.genre,
+                        mediaType = pick.mediaType,
+                        overview = resolvedOverview.ifBlank { pick.overview },
+                        persona = geminiPersona,
+                        profileName = activeProfile.name,
+                        profileEmail = activeProfile.email,
+                        weather = weather,
+                        modelId = selectedGeminiModelId,
+                        fallbackModelIds = availableGeminiModels.map { it.modelId },
+                        thinkingLevel = reasoningEffort.apiValue
+                    ).onSuccess { insight ->
+                        if (insight.isNotBlank()) onDemandAiReason = "✦ AI • $insight"
+                    }
+                    isAiReasonLoading = false
+                }
             }
         }
 
@@ -2273,21 +2415,74 @@ private fun FuturisticBloodTvApp(
                                 }
                             }
                         } else {
+                            val detailsScrollState = rememberScrollState()
+                            var detailsFocused by remember { mutableStateOf(false) }
+                            val cleanReason = pick.reason.trim().removeSuffix("…").removeSuffix("...").trim()
+                            val cleanDesc = descText.trim()
+                            val isDuplicateOfOverview = cleanReason.isNotBlank() && cleanDesc.isNotBlank() && (
+                                cleanDesc.startsWith(cleanReason.take(36), ignoreCase = true) ||
+                                cleanDesc.contains(cleanReason, ignoreCase = true) ||
+                                cleanReason.startsWith(cleanDesc.take(36), ignoreCase = true)
+                            )
+                            val canScrollDetails = detailsScrollState.maxValue > 0
                             Column(
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (detailsFocused && canScrollDetails) Color.White.copy(alpha = 0.06f) else Color.Transparent)
+                                    .border(
+                                        width = if (detailsFocused && canScrollDetails) 1.5.dp else 0.dp,
+                                        color = if (detailsFocused && canScrollDetails) theme.secondaryGlow else Color.Transparent,
+                                        shape = RoundedCornerShape(10.dp)
+                                    )
+                                    .onFocusChanged { detailsFocused = it.isFocused }
+                                    .onPreviewKeyEvent { ev ->
+                                        if (canScrollDetails && ev.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN) {
+                                            when (ev.nativeKeyEvent.keyCode) {
+                                                android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
+                                                    if (detailsScrollState.value < detailsScrollState.maxValue) {
+                                                        scope.launch {
+                                                            detailsScrollState.animateScrollTo((detailsScrollState.value + 110).coerceAtMost(detailsScrollState.maxValue))
+                                                        }
+                                                        true
+                                                    } else false
+                                                }
+                                                android.view.KeyEvent.KEYCODE_DPAD_UP -> {
+                                                    if (detailsScrollState.value > 0) {
+                                                        scope.launch {
+                                                            detailsScrollState.animateScrollTo((detailsScrollState.value - 110).coerceAtLeast(0))
+                                                        }
+                                                        true
+                                                    } else false
+                                                }
+                                                else -> false
+                                            }
+                                        } else false
+                                    }
+                                    .then(if (canScrollDetails) Modifier.focusable() else Modifier)
+                                    .verticalScroll(detailsScrollState)
+                                    .padding(horizontal = if (detailsFocused && canScrollDetails) 6.dp else 0.dp, vertical = 2.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
+                                if (canScrollDetails) {
+                                    Text(
+                                        text = if (detailsFocused) "▲▼ Press Up / Down to read full details" else "▲ Focus here to scroll & read full details",
+                                        color = theme.secondaryGlow,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                                 providerInfo?.let { prov ->
                                     val availColor = if (isRentOrBuy) Color(0xFFFBBF24) else Color(0xFF4ADE80)
                                     Row(
                                         modifier = Modifier
-                                            .fillMaxWidth(0.96f)
+                                            .fillMaxWidth(0.98f)
                                             .clip(RoundedCornerShape(10.dp))
                                             .background(availColor.copy(alpha = 0.14f))
                                             .border(1.dp, availColor.copy(alpha = 0.38f), RoundedCornerShape(10.dp))
                                             .padding(horizontal = 12.dp, vertical = 6.dp),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                        verticalAlignment = Alignment.Top
                                     ) {
                                         Text(
                                             if (isRentOrBuy) "RENT / BUY" else "INCLUDED",
@@ -2296,102 +2491,251 @@ private fun FuturisticBloodTvApp(
                                             fontWeight = FontWeight.ExtraBold,
                                             letterSpacing = 1.sp,
                                             maxLines = 1,
-                                            softWrap = false
+                                            softWrap = false,
+                                            modifier = Modifier.padding(top = 2.dp)
                                         )
-                                        Text(prov.detailLine, color = TextBright, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        Text(prov.detailLine, color = TextBright, fontSize = 12.sp, lineHeight = 16.sp)
                                     }
                                 }
                                 if (ratingAdvisory.isNotBlank() && !ratingAdvisory.contains("not listed", ignoreCase = true)) {
                                     Row(
                                         modifier = Modifier
-                                            .fillMaxWidth(0.96f)
+                                            .fillMaxWidth(0.98f)
                                             .clip(RoundedCornerShape(10.dp))
                                             .background(ratingColor.copy(alpha = 0.14f))
                                             .border(1.dp, ratingColor.copy(alpha = 0.38f), RoundedCornerShape(10.dp))
                                             .padding(horizontal = 12.dp, vertical = 6.dp),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                        verticalAlignment = Alignment.Top
                                     ) {
-                                        Text("RATING", color = ratingColor, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp, maxLines = 1, softWrap = false)
-                                        Text(ratingAdvisory, color = TextBright, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        Text("RATING", color = ratingColor, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp, maxLines = 1, softWrap = false, modifier = Modifier.padding(top = 2.dp))
+                                        Text(ratingAdvisory, color = TextBright, fontSize = 12.sp, lineHeight = 16.sp)
                                     }
                                 }
-                                if (pick.reason.isNotBlank()) {
+                                val effectiveMatchReason = when {
+                                    pick.reason.isNotBlank() && !isDuplicateOfOverview -> pick.reason.trim()
+                                    onDemandAiReason.isNotBlank() -> onDemandAiReason
+                                    else -> ""
+                                }
+                                if (effectiveMatchReason.isNotBlank() || isAiReasonLoading) {
                                     Column(
                                         modifier = Modifier
-                                            .fillMaxWidth(0.96f)
+                                            .fillMaxWidth(0.98f)
                                             .clip(RoundedCornerShape(10.dp))
                                             .background(theme.primaryGlow.copy(alpha = 0.16f))
                                             .border(1.dp, theme.primaryGlow.copy(alpha = 0.38f), RoundedCornerShape(10.dp))
-                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                            .padding(horizontal = 12.dp, vertical = 7.dp),
                                         verticalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
                                         Text("WHY IT MATCHED YOU", color = theme.primaryGlow, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
-                                        Text(pick.reason, color = TextBright, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            text = if (effectiveMatchReason.isNotBlank()) effectiveMatchReason else "✦ Personalizing why this matches your taste...",
+                                            color = if (effectiveMatchReason.isNotBlank()) TextBright else Color(0xFFCBD5E1),
+                                            fontSize = 12.sp,
+                                            lineHeight = 17.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
                                     }
                                 }
-                                val descScrollState = rememberScrollState()
-                                var descFocused by remember { mutableStateOf(false) }
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth(0.96f)
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (descFocused && expandDesc) Color.White.copy(alpha = 0.08f) else Color.Transparent)
-                                        .border(
-                                            width = if (descFocused && expandDesc) 1.5.dp else 0.dp,
-                                            color = if (descFocused && expandDesc) theme.secondaryGlow else Color.Transparent,
-                                            shape = RoundedCornerShape(10.dp)
-                                        )
-                                        .onFocusChanged { descFocused = it.isFocused }
-                                        .onPreviewKeyEvent { ev ->
-                                            if (expandDesc && ev.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN) {
-                                                when (ev.nativeKeyEvent.keyCode) {
-                                                    android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
-                                                        if (descScrollState.value < descScrollState.maxValue) {
-                                                            scope.launch {
-                                                                descScrollState.animateScrollTo((descScrollState.value + 110).coerceAtMost(descScrollState.maxValue))
-                                                            }
-                                                            true
-                                                        } else false
-                                                    }
-                                                    android.view.KeyEvent.KEYCODE_DPAD_UP -> {
-                                                        if (descScrollState.value > 0) {
-                                                            scope.launch {
-                                                                descScrollState.animateScrollTo((descScrollState.value - 110).coerceAtLeast(0))
-                                                            }
-                                                            true
-                                                        } else false
-                                                    }
-                                                    else -> false
-                                                }
-                                            } else false
+                                Text(
+                                    text = descText,
+                                    color = Color(0xFFE2E8F0),
+                                    fontSize = 13.sp,
+                                    lineHeight = 19.sp,
+                                    modifier = Modifier.fillMaxWidth(0.98f)
+                                )
+                            }
+                        }
+                    }
+                    }
+
+                    // 5b. Inline Trakt 1-10 Star Rating Picker (when opened via "★ Rate" pill)
+                    if (showRatingPicker) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF141B2E).copy(alpha = 0.92f))
+                                .border(1.dp, Color(0xFFFACC15).copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "RATE ON TRAKT (1–10)",
+                                    color = Color(0xFFFACC15),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 1.sp
+                                )
+                                if (ratingSyncMsg.isNotBlank()) {
+                                    Text(ratingSyncMsg, color = Color(0xFF4ADE80), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                for (score in 1..10) {
+                                    CyberPill(
+                                        label = "$score★",
+                                        active = userTraktRating == score,
+                                        accent = Color(0xFFFACC15),
+                                        onClick = {
+                                            userTraktRating = score
+                                            traktPersonalRatings = traktPersonalRatings + (pickNormKey to score)
+                                            ratingSyncMsg = "Saving $score/10 to Trakt..."
+                                            val tok = prefs.getTraktAccessToken(activeProfile.email)
+                                            val cid = prefs.getTraktClientId(activeProfile.email)
+                                            scope.launch {
+                                                val ok = YouTubeAndOAuth.syncTraktRating(tok, cid, pick.title, pick.mediaType, score)
+                                                ratingSyncMsg = if (ok) "✓ Rated $score/10 on Trakt!" else "Saved locally (Trakt sync failed)"
+                                            }
                                         }
-                                        .then(if (expandDesc) Modifier.focusable() else Modifier)
-                                        .verticalScroll(descScrollState)
-                                        .padding(horizontal = if (expandDesc) 8.dp else 0.dp, vertical = if (expandDesc) 6.dp else 0.dp)
-                                ) {
-                                    if (expandDesc && descScrollState.maxValue > 0) {
-                                        Text(
-                                            text = if (descFocused) "▲▼ Press Up / Down to scroll description" else "▲ Focus here to scroll full description",
-                                            color = theme.secondaryGlow,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                    }
-                                    Text(
-                                        text = descText,
-                                        color = Color(0xFFE2E8F0),
-                                        fontSize = 13.sp,
-                                        lineHeight = 19.sp,
-                                        maxLines = if (expandDesc) Int.MAX_VALUE else 3,
-                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (userTraktRating != null) {
+                                    CyberPill(
+                                        label = "Clear",
+                                        active = false,
+                                        accent = Color(0xFFF87171),
+                                        onClick = {
+                                            userTraktRating = null
+                                            traktPersonalRatings = traktPersonalRatings - pickNormKey
+                                            ratingSyncMsg = "Removing rating..."
+                                            val tok = prefs.getTraktAccessToken(activeProfile.email)
+                                            val cid = prefs.getTraktClientId(activeProfile.email)
+                                            scope.launch {
+                                                val ok = YouTubeAndOAuth.syncTraktRating(tok, cid, pick.title, pick.mediaType, 0)
+                                                ratingSyncMsg = if (ok) "Rating removed from Trakt" else "Cleared locally"
+                                            }
+                                        }
                                     )
                                 }
                             }
                         }
                     }
+
+                    // 5c. Inline TV Show Season / Whole Show Watched Picker
+                    if (isTvShow && showSeasonsPicker) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF141B2E).copy(alpha = 0.92f))
+                                .border(1.dp, Color(0xFF4ADE80).copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "MARK WATCHED (SEASON OR WHOLE SHOW)",
+                                    color = Color(0xFF4ADE80),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 1.sp
+                                )
+                                if (seasonSyncMsg.isNotBlank()) {
+                                    Text(seasonSyncMsg, color = Color(0xFF4ADE80), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                } else if (isLoadingSeasons) {
+                                    Text("Loading seasons...", color = TextMuted, fontSize = 11.sp)
+                                }
+                            }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                CyberPill(
+                                    label = if (isWatched) "✓ Whole Show Watched" else "Mark Whole Show",
+                                    active = isWatched,
+                                    accent = Color(0xFF4ADE80),
+                                    onClick = {
+                                        val traktTok = prefs.getTraktAccessToken(activeProfile.email)
+                                        val traktCid = prefs.getTraktClientId(activeProfile.email)
+                                        val norm = TvDataProviders.normalizeWatchTitle(pick.title)
+                                        if (isWatched) {
+                                            prefs.unmarkTitleWatched(pick.title, activeProfile.email)
+                                            val updatedTrakt = traktWatchedTitles.filterNot { TvDataProviders.normalizeWatchTitle(it) == norm }
+                                            traktWatchedTitles = updatedTrakt
+                                            prefs.setCachedTraktWatchedTitles(updatedTrakt, activeProfile.email)
+                                            watchAgainPicks = watchAgainPicks.filterNot { TvDataProviders.normalizeWatchTitle(it.title) == norm }
+                                            isWatched = false
+                                            watchedSeasonsSet = emptySet()
+                                            seasonSyncMsg = "Removed whole show from watched"
+                                            if (traktTok.isNotBlank() && traktCid.isNotBlank()) {
+                                                scope.launch {
+                                                    YouTubeAndOAuth.syncTitleToTraktHistory(traktTok, traktCid, pick.title, pick.mediaType, remove = true)
+                                                }
+                                            }
+                                        } else {
+                                            prefs.markTitleWatched(pick.title, activeProfile.email)
+                                            prefs.removeTitleFromWatchlist(pick.title, activeProfile.email)
+                                            watchLaterPicks = watchLaterPicks.filterNot { TvDataProviders.normalizeWatchTitle(it.title) == norm }
+                                            val watchedPick = pick.copy(
+                                                platform = effectivePlatform.ifBlank { "Watch Again" },
+                                                actionPackage = effectivePackage,
+                                                posterUrl = resolvedPoster,
+                                                overview = resolvedOverview,
+                                                reason = "Watched before • Rewatch anytime"
+                                            )
+                                            watchAgainPicks = (listOf(watchedPick) + watchAgainPicks)
+                                                .distinctBy { TvDataProviders.normalizeWatchTitle(it.title) }
+                                                .take(24)
+                                            inWatchlist = false
+                                            isWatched = true
+                                            watchedSeasonsSet = showSeasonsList.toSet()
+                                            rawWatchNext = rawWatchNext.filterNot { TvDataProviders.normalizeWatchTitle(it.title) == norm }
+                                            recomputeWithBlood(watchNext = rawWatchNext)
+                                            seasonSyncMsg = "✓ Whole show marked watched!"
+                                            if (traktTok.isNotBlank() && traktCid.isNotBlank()) {
+                                                scope.launch {
+                                                    YouTubeAndOAuth.syncTitleToTraktHistory(traktTok, traktCid, pick.title, pick.mediaType, remove = false)
+                                                    YouTubeAndOAuth.syncTitleToTraktWatchlist(traktTok, traktCid, pick.title, pick.mediaType, remove = true)
+                                                }
+                                            }
+                                        }
+                                    }
+                                )
+                                for (seasonNum in showSeasonsList.take(20)) {
+                                    val sWatched = watchedSeasonsSet.contains(seasonNum)
+                                    CyberPill(
+                                        label = if (sWatched) "✓ S$seasonNum" else "S$seasonNum",
+                                        active = sWatched,
+                                        accent = Color(0xFF38BDF8),
+                                        onClick = {
+                                            val nextMark = !sWatched
+                                            watchedSeasonsSet = if (nextMark) watchedSeasonsSet + seasonNum else watchedSeasonsSet - seasonNum
+                                            if (showSeasonsList.isNotEmpty() && watchedSeasonsSet.containsAll(showSeasonsList)) {
+                                                isWatched = true
+                                            } else if (!nextMark) {
+                                                isWatched = false
+                                            }
+                                            seasonSyncMsg = if (nextMark) "Marking Season $seasonNum on Trakt..." else "Removing Season $seasonNum..."
+                                            val tok = prefs.getTraktAccessToken(activeProfile.email)
+                                            val cid = prefs.getTraktClientId(activeProfile.email)
+                                            scope.launch {
+                                                val ok = YouTubeAndOAuth.syncTraktSeasonWatchedStatus(tok, cid, pick.title, seasonNum, nextMark)
+                                                seasonSyncMsg = when {
+                                                    ok && nextMark -> "✓ Season $seasonNum marked watched on Trakt!"
+                                                    ok && !nextMark -> "Season $seasonNum removed from Trakt history"
+                                                    else -> "Sign in with Trakt to sync per-season progress"
+                                                }
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     // 6. Action Buttons Row (FlowRow so buttons NEVER squish vertically!)
@@ -2424,28 +2768,62 @@ private fun FuturisticBloodTvApp(
                                 TvDataProviders.launchTrailer(context, url, pick.title, mainEmail)
                             }
                         )
-                        if (isLongDesc && !showReviewsView) {
-                            CyberPill(
-                                label = if (expandDesc) "▲ Less" else "▼ Full Description",
-                                active = expandDesc,
-                                accent = theme.secondaryGlow,
-                                onClick = { expandDesc = !expandDesc }
-                            )
-                        }
                         val reviewCount = reviewsBundle?.reviews?.size ?: 0
+                        val totalReviews = reviewsBundle?.totalReviewCount ?: reviewCount
                         if (reviewCount > 0) {
+                            val revBadgeText = if (totalReviews > reviewCount) "$reviewCount/$totalReviews" else "$reviewCount"
                             CyberPill(
-                                label = if (showReviewsView) "← Details" else "💬 Reviews ($reviewCount)",
+                                label = if (showReviewsView) "← Details" else "💬 Reviews ($revBadgeText)",
                                 active = showReviewsView,
                                 accent = Color(0xFFFACC15),
-                                onClick = { showReviewsView = !showReviewsView }
+                                onClick = {
+                                    showReviewsView = !showReviewsView
+                                    if (showReviewsView) showRatingPicker = false
+                                }
+                            )
+                        }
+                        if (prefs.getTraktAccessToken(activeProfile.email).isNotBlank()) {
+                            CyberPill(
+                                label = userTraktRating?.let { "★ $it/10" } ?: "★ Rate",
+                                active = showRatingPicker || userTraktRating != null,
+                                accent = Color(0xFFFACC15),
+                                onClick = { showRatingPicker = !showRatingPicker }
                             )
                         }
                         CyberPill(
-                            label = if (isWatched) "✓ Watched" else "Mark Watched",
-                            active = isWatched,
+                            label = when {
+                                isWatched -> "✓ Watched"
+                                isTvShow && watchedSeasonsSet.isNotEmpty() -> "✓ ${watchedSeasonsSet.size}S Watched"
+                                isTvShow -> "Mark Watched ▾"
+                                else -> "Mark Watched"
+                            },
+                            active = isWatched || showSeasonsPicker || watchedSeasonsSet.isNotEmpty(),
                             accent = Color(0xFF4ADE80),
                             onClick = {
+                                if (isTvShow) {
+                                    val opening = !showSeasonsPicker
+                                    showSeasonsPicker = opening
+                                    if (opening) {
+                                        showRatingPicker = false
+                                        if (showSeasonsList.isEmpty()) {
+                                            val tok = prefs.getTraktAccessToken(activeProfile.email)
+                                            val cid = prefs.getTraktClientId(activeProfile.email)
+                                            if (cid.isNotBlank()) {
+                                                isLoadingSeasons = true
+                                                scope.launch {
+                                                    val (seasons, completed) = YouTubeAndOAuth.fetchTraktShowSeasonsProgress(tok, cid, pick.title)
+                                                    showSeasonsList = seasons
+                                                    watchedSeasonsSet = completed
+                                                    if (seasons.isNotEmpty() && completed.containsAll(seasons)) {
+                                                        isWatched = true
+                                                    }
+                                                    isLoadingSeasons = false
+                                                }
+                                            }
+                                        }
+                                    }
+                                    return@CyberPill
+                                }
                                 val traktTok = prefs.getTraktAccessToken(activeProfile.email)
                                 val traktCid = prefs.getTraktClientId(activeProfile.email)
                                 val norm = TvDataProviders.normalizeWatchTitle(pick.title)

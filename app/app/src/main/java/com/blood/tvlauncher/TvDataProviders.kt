@@ -429,9 +429,68 @@ object TvDataProviders {
         else -> "Standard broadcast rating • Check your streaming app for full regional advisories."
     }
 
+    private fun extractContentAdvisories(descriptors: List<String>, keywords: List<String>, isAdultFlag: Boolean): List<String> {
+        val found = linkedSetOf<String>()
+        // 1. Official TMDB certification descriptors (e.g. "Nudity", "Strong Language", "Violence")
+        for (d in descriptors) {
+            val clean = d.trim()
+            if (clean.isNotBlank()) found.add(clean)
+        }
+        val kwLower = keywords.map { it.trim().lowercase(Locale.US) }
+        // 2. Specific content flags from TMDB crowd-verified keywords
+        val hasFullNudity = kwLower.any { it.contains("full frontal") || it.contains("frontal nudity") || it.contains("explicit nudity") }
+        val hasNudity = isAdultFlag || hasFullNudity || kwLower.any {
+            it.contains("nudity") || it.contains("nude") || it.contains("topless") || it.contains("stripper")
+        }
+        if (hasFullNudity) found.add("Full / Explicit Nudity")
+        else if (hasNudity) found.add("Nudity")
+
+        if (kwLower.any {
+                it.contains("sexual") || it == "sex" || it.contains("sex scene") ||
+                    it.contains("erotic") || it.contains("orgy") || it.contains("prostitut")
+            }
+        ) {
+            found.add("Sexual Content")
+        }
+        if (kwLower.any {
+                it.contains("profanity") || it.contains("foul language") || it.contains("strong language") ||
+                    it.contains("swearing") || it.contains("vulgar") || it.contains("cursing")
+            }
+        ) {
+            found.add("Foul Language")
+        }
+        val hasGore = kwLower.any {
+            it.contains("gore") || it.contains("graphic violence") || it.contains("brutal") ||
+                it.contains("torture") || it.contains("slasher") || it.contains("bloodbath") || it.contains("dismemberment")
+        }
+        val hasViolence = hasGore || kwLower.any {
+            it.contains("violence") || it.contains("blood") || it.contains("murder") ||
+                it.contains("massacre") || it.contains("shootout") || it.contains("fighting")
+        }
+        if (hasGore) found.add("Graphic Violence & Gore")
+        else if (hasViolence) found.add("Violence")
+
+        if (kwLower.any {
+                it.contains("drug") || it.contains("cocaine") || it.contains("heroin") ||
+                    it.contains("marijuana") || it.contains("alcoholism") || it.contains("substance abuse") || it.contains("smoking")
+            }
+        ) {
+            found.add("Drugs / Alcohol")
+        }
+        if (kwLower.any {
+                it.contains("suicide") || it.contains("self-harm") || it.contains("sexual assault") ||
+                    it.contains("abuse") || it.contains("psychological horror")
+            }
+        ) {
+            found.add("Intense / Disturbing Themes")
+        }
+        return found.toList()
+    }
+
     /**
-     * Fetches official US Content Rating (e.g. R, PG-13, TV-MA, TV-14) and human-readable
-     * parental advisory details (adult content, language, violence) via TMDB or iTunes fallback.
+     * Fetches official US Content Rating (e.g. R, PG-13, TV-MA, TV-14) plus title-specific
+     * parental advisories (nudity, sexual content, foul language, violence/gore, drugs/alcohol)
+     * from TMDB certification descriptors + keywords (with iTunes fallback).
      */
     suspend fun fetchTitleContentRating(
         title: String,
@@ -444,49 +503,85 @@ object TvDataProviders {
 
         val encoded = Uri.encode(title.trim())
         var cert = ""
+        val descriptors = mutableListOf<String>()
+        val keywords = mutableListOf<String>()
+        var isAdultFlag = false
 
-        // 1. TMDB official US certification / content_ratings when configured
+        // 1. TMDB official US certification, descriptors & content keywords when configured
         if (tmdbApiKey.isNotBlank()) {
             val isMovie = mediaType.equals("MOVIE", ignoreCase = true)
-            cert = runCatching {
+            runCatching {
                 val searchPath = if (isMovie) "/search/movie?query=$encoded" else "/search/tv?query=$encoded"
                 val id = httpClient.newCall(buildTmdbRequest(searchPath, tmdbApiKey).build()).execute().use { res ->
                     if (!res.isSuccessful) return@use 0
                     val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("results") ?: return@use 0
-                    if (arr.length() > 0) arr.getJSONObject(0).optInt("id", 0) else 0
+                    if (arr.length() > 0) {
+                        val first = arr.getJSONObject(0)
+                        isAdultFlag = first.optBoolean("adult", false)
+                        first.optInt("id", 0)
+                    } else 0
                 }
-                if (id <= 0) return@runCatching ""
+                if (id <= 0) return@runCatching
                 if (isMovie) {
                     httpClient.newCall(buildTmdbRequest("/movie/$id/release_dates", tmdbApiKey).build()).execute().use { res ->
-                        if (!res.isSuccessful) return@use ""
-                        val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("results") ?: return@use ""
+                        if (!res.isSuccessful) return@use
+                        val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("results") ?: return@use
                         for (i in 0 until arr.length()) {
                             val country = arr.getJSONObject(i)
                             if (country.optString("iso_3166_1").equals("US", true)) {
                                 val dates = country.optJSONArray("release_dates") ?: continue
                                 for (j in 0 until dates.length()) {
-                                    val c = dates.getJSONObject(j).optString("certification", "").trim()
-                                    if (c.isNotBlank()) return@use c
+                                    val entry = dates.getJSONObject(j)
+                                    val c = entry.optString("certification", "").trim()
+                                    if (c.isNotBlank() && cert.isBlank()) cert = c
+                                    val dArr = entry.optJSONArray("descriptors")
+                                    if (dArr != null) {
+                                        for (k in 0 until dArr.length()) {
+                                            val d = dArr.optString(k, "").trim()
+                                            if (d.isNotBlank()) descriptors.add(d)
+                                        }
+                                    }
                                 }
                             }
                         }
-                        ""
+                    }
+                    httpClient.newCall(buildTmdbRequest("/movie/$id/keywords", tmdbApiKey).build()).execute().use { res ->
+                        if (!res.isSuccessful) return@use
+                        val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("keywords") ?: return@use
+                        for (i in 0 until arr.length()) {
+                            val name = arr.getJSONObject(i).optString("name", "").trim()
+                            if (name.isNotBlank()) keywords.add(name)
+                        }
                     }
                 } else {
                     httpClient.newCall(buildTmdbRequest("/tv/$id/content_ratings", tmdbApiKey).build()).execute().use { res ->
-                        if (!res.isSuccessful) return@use ""
-                        val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("results") ?: return@use ""
+                        if (!res.isSuccessful) return@use
+                        val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("results") ?: return@use
                         for (i in 0 until arr.length()) {
                             val country = arr.getJSONObject(i)
                             if (country.optString("iso_3166_1").equals("US", true)) {
                                 val c = country.optString("rating", "").trim()
-                                if (c.isNotBlank()) return@use c
+                                if (c.isNotBlank() && cert.isBlank()) cert = c
+                                val dArr = country.optJSONArray("descriptors")
+                                if (dArr != null) {
+                                    for (k in 0 until dArr.length()) {
+                                        val d = dArr.optString(k, "").trim()
+                                        if (d.isNotBlank()) descriptors.add(d)
+                                    }
+                                }
                             }
                         }
-                        ""
+                    }
+                    httpClient.newCall(buildTmdbRequest("/tv/$id/keywords", tmdbApiKey).build()).execute().use { res ->
+                        if (!res.isSuccessful) return@use
+                        val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("results") ?: return@use
+                        for (i in 0 until arr.length()) {
+                            val name = arr.getJSONObject(i).optString("name", "").trim()
+                            if (name.isNotBlank()) keywords.add(name)
+                        }
                     }
                 }
-            }.getOrDefault("")
+            }
         }
 
         // 2. Keyless iTunes Search fallback (returns official US MPAA / TV Parental rating)
@@ -504,8 +599,15 @@ object TvDataProviders {
             }.getOrDefault("")
         }
 
-        val result = if (cert.isNotBlank()) cert to describeContentRating(cert) else "NR" to "Rating details not listed for this region."
-        if (cert.isNotBlank()) ratingCache[key] = result
+        val advisories = extractContentAdvisories(descriptors, keywords, isAdultFlag)
+        val baseDesc = if (cert.isNotBlank()) describeContentRating(cert) else "Rating details not listed for this region."
+        val fullAdvisory = when {
+            advisories.isNotEmpty() && cert.isNotBlank() -> "Contains: ${advisories.joinToString(" • ")} — $baseDesc"
+            advisories.isNotEmpty() -> "Contains: ${advisories.joinToString(" • ")}"
+            else -> baseDesc
+        }
+        val result = (if (cert.isNotBlank()) cert else "NR") to fullAdvisory
+        if (cert.isNotBlank() || advisories.isNotEmpty()) ratingCache[key] = result
         result
     }
 
@@ -1171,7 +1273,7 @@ object TvDataProviders {
                                     mediaType = if (mt == "movie") "MOVIE" else "SERIES",
                                     platform = installedApps.firstOrNull { it.packageName == fallbackPkg }?.label ?: "Watch on TV",
                                     matchPct = (vote * 10.0).toLong().coerceIn(75L, 99L),
-                                    reason = overview.take(85).ifBlank { "Via TMDB" },
+                                    reason = cleanSnippet(overview, 82).ifBlank { "Via TMDB" },
                                     actionPackage = fallbackPkg,
                                     posterUrl = poster,
                                     overview = overview
@@ -1216,7 +1318,7 @@ object TvDataProviders {
                                         mediaType = "SERIES",
                                         platform = net,
                                         matchPct = matchPct,
-                                        reason = summary.take(85).ifBlank { "TV Series on $net" },
+                                        reason = cleanSnippet(summary, 82).ifBlank { "TV Series on $net" },
                                         actionPackage = matchedPkg,
                                         posterUrl = poster,
                                         overview = summary
@@ -1253,7 +1355,7 @@ object TvDataProviders {
                                         mediaType = "MOVIE",
                                         platform = if (ytPkg.isNotBlank()) "YouTube (Rent/Buy)" else "Rent / Buy",
                                         matchPct = 92L,
-                                        reason = desc.take(85).ifBlank { "$year • $genre" },
+                                        reason = cleanSnippet(desc, 82).ifBlank { "$year • $genre" },
                                         actionPackage = ytPkg.ifBlank { fallbackPkg },
                                         posterUrl = poster,
                                         overview = desc,
@@ -1598,7 +1700,7 @@ object TvDataProviders {
                                 mediaType = mediaType,
                                 platform = prov?.platform ?: (fallbackSubApp?.label ?: "Watch on TV"),
                                 matchPct = (vote * 10.0).toLong().coerceIn(75L, 99L),
-                                reason = overview.take(85).ifBlank { prov?.detailLine ?: "$mood pick" },
+                                reason = cleanSnippet(overview, 82).ifBlank { prov?.detailLine ?: "$mood pick" },
                                 actionPackage = prov?.actionPackage?.ifBlank { fallbackPkg } ?: fallbackPkg,
                                 posterUrl = poster,
                                 overview = overview,
@@ -1643,6 +1745,15 @@ object TvDataProviders {
         }
     }
 
+    private fun cleanSnippet(text: String, maxLen: Int = 82): String {
+        val clean = text.trim().replace(Regex("\\s+"), " ")
+        if (clean.length <= maxLen) return clean
+        val cut = clean.take(maxLen)
+        val lastSpace = cut.lastIndexOf(' ')
+        val trimmed = if (lastSpace > maxLen / 2) cut.substring(0, lastSpace) else cut
+        return trimmed.trimEnd('.', ',', ';', ':') + "…"
+    }
+
     private fun fetchItunesMoviesByTerm(term: String, mood: String, ytPkg: String, fallbackPkg: String): List<MoviePick> = runCatching {
         val enc = Uri.encode(term)
         val req = Request.Builder().url("https://itunes.apple.com/search?term=$enc&media=movie&limit=10").build()
@@ -1666,7 +1777,7 @@ object TvDataProviders {
                             mediaType = "MOVIE",
                             platform = if (ytPkg.isNotBlank()) "YouTube" else "Movies",
                             matchPct = (86L + (i % 13)).coerceAtMost(98L),
-                            reason = desc.take(85).ifBlank { "$mood • $year" },
+                            reason = cleanSnippet(desc, 82).ifBlank { "$mood • $year" },
                             actionPackage = fallbackPkg,
                             posterUrl = poster,
                             overview = desc
@@ -1707,7 +1818,7 @@ object TvDataProviders {
                             mediaType = "SERIES",
                             platform = net,
                             matchPct = (rating * 10.0).toLong().coerceIn(78L, 98L),
-                            reason = summary.take(85).ifBlank { "$mood series on $net" },
+                            reason = cleanSnippet(summary, 82).ifBlank { "$mood series on $net" },
                             actionPackage = matchedPkg,
                             posterUrl = poster,
                             overview = summary

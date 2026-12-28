@@ -50,19 +50,21 @@ Because the Blood engine compiles to portable 32-bit `wasm32-wasi` and runs insi
 - **Programming Languages:** **Kotlin** (Android TV UI, services, networking, OAuth, local HTTP setup server) + **Blood `v0.0.25`** (compiled to 32-bit `wasm32-wasi` for ranking & personalization)
 - **UI Framework:** Jetpack Compose (Material 3, D-pad 10-foot TV focus navigation, Canvas animated cozy weather hearth)
 - **WebAssembly Runtime:** Chicory (`1.7.5`, pure-JVM WASI interpreter)
-- **Networking & Media:** OkHttp, Coil, AndroidX `TvProvider`, ZXing QR Code generator, optional Google Gemini Interactions API (`gemini-3.5-flash-lite`)
+- **Networking & Media:** OkHttp, Coil, AndroidX `TvProvider`, ZXing QR Code generator, optional Google Gemini Interactions API (`v1/interactions` with live `v1beta/models` discovery & automatic fallback), Trakt.tv OAuth 2.0 PKCE, TMDB API
 
 ## Features
 
 - **Welcome Back & 3-Pick Rotating AI Hero Carousel**: Auto-rotates every 8 seconds across 3 freshly shuffled picks with explicit **`✦ WHY`** recommendation pills; pauses on focus so pressing **Left / Right** switches picks and **OK** launches immediately.
-- **Multi-User Profile Switcher**: Quick avatar strip right above the Hero Banner — switching profiles isolates Google Account, Calendar, YouTube feed, Gemini AI key/persona, Trakt history, and Continue Watching per user while keeping TMDB shared across the TV.
-- **Cozy Weather Ambient Hearth Backdrop**: Detects your TV's native location + live NOAA (`api.weather.gov`) / Open-Meteo weather (zero third-party IP trackers) and smoothly crossfades 4 cozy hearth/lamp scenes per weather condition with rising firelight motes.
-- **Zero-Click Ambient AI (Optional Gemini)**: Automatically layers **AI Hero Archetypes**, **`✦ Because You Watched "<Title>"`**, **Auto Evening / Weekend Watch Mode**, **AI Smart App Ordering**, and a **2-column Gemini Viewer Profile** using your 7-day watch habits, YouTube Subscriptions & Liked Videos, TMDB Watchlist, and optional Trakt.tv history — works cleanly with zero nagging even when Gemini is not configured.
-- **4-Rail Discover**: Dynamic watch-based mood chips + **`+ More Genres`** hardcoded catalog, **↻ Refresh Picks**, and separate **`✦ AI Recommended Movies`**, **`✦ AI Recommended TV Shows`**, **`Movies For You`**, and **`TV Shows & Series For You`** rails.
-- **Full-Bleed Cinematic Title Detail Modal**: HD backdrop artwork, `★ / 10` score, Match %, official **US Content Ratings & Parental Advisories** (`R`, `TV-MA`, `PG-13`, `TV-14`, etc.), zero-flash expandable full description, and main-profile **`🎬 Trailer`** playback.
-- **Hardware Remote & Global Search**: Top-bar **Global Google Search (`⌕`)** via Katniss `VoiceInputActivity`, plus full remote **Home** and **Apps** (`ALL_APPS` / `KEYCODE_ALL_APPS`) button support.
-- **QR Code Phone Setup (`PhoneSetupServer.kt`)**: Built-in local Wi-Fi setup page (`http://<TV_IP>:8765`) for Gemini AI, YouTube Personal Feed, 1-tap TMDB OAuth callback (supports both v3 API keys & v4 Read Access Tokens), and optional Trakt.tv watch history.
-- **Standardized `CallixModal` & Privacy Transparency**: Click any **Data Source** tile in **System** to inspect what it reads locally, what stays 100% on your TV (zero private cloud collection), external requests, and controls.
+- **Multi-User Profile Switcher**: Quick avatar strip right above the Hero Banner with real Google account first-name lookup — switching profiles isolates Google Account, Calendar, YouTube feed, Gemini AI key/persona, Trakt OAuth/history/watchlist, Already Watched, and Continue Watching per user while keeping TMDB shared across the TV.
+- **5 Living-Room Ambient Background Modes**: Choose between **Live Weather** (native Android location + NOAA `api.weather.gov` / Open-Meteo fallback, zero third-party IP trackers), **AI Mood Canvas** (adapts to Gemini's tonight vibe), **Fireplace Hearth**, **Aurora Night**, and **Deep Minimal** — all rendered 100% locally on your TV GPU.
+- **Zero-Click Ambient AI with Live Gemini Model & Reasoning Effort Picker**: Dynamically discovers the latest available Gemini & Gemma text models for your API key (`v1beta/models`), lets you switch models and **Reasoning Effort** (`Auto`, `Minimal`, `Low`, `Medium`, `High`, `XHigh`) live in **System**, loads customizable system prompts from [`gemini_system_prompts.md`](app/app/src/main/assets/prompts/gemini_system_prompts.md), and automatically falls back on `503`/`429` spikes. Runs on launch and model switch, with fast on-demand **Why It Matched You** insights when clicking any title.
+- **Trakt.tv 1-Tap OAuth 2.0 PKCE & Two-Way Sync (Per Profile)**: Scan a QR code on your phone to sign in to your existing Trakt account (PKCE with Client ID only — no Client Secret). Syncs your full watched library (excluding watched titles from recommendations), two-way **Watch Later** (`+ Watch Later` / `✓ In Watchlist`, also bridging **Reelgood** via Trakt sync), **Mark Watched** & automatic scrobbling at **≥80%** completion, a **randomized Watch Again** rail, and **Trakt Community Ratings & Spoiler-Filtered Reviews** (with TMDB fallback and a **Review Spoilers** toggle in Settings).
+- **Subscription-First 4-Rail Discover**: Dynamic watch-based mood chips, platform filter, **`+ More Genres`**, **↻ Refresh Picks**, and separate **`✦ AI Recommended Movies`**, **`✦ AI Recommended TV Shows`**, **`Movies For You`**, and **`TV Shows & Series For You`** rails. Prioritizes titles **included** on your installed subscription apps (`✓ INCLUDED`) and clearly flags **`💲 RENT / BUY`** titles last.
+- **Smart Continue Watching**: Captures active playback via `MediaCaptureService` + `TvContract` with a **≥10% minimum progress** threshold (ignoring accidental clicks and preview trailers), auto-marks watched at **≥80%**, deduplicates across apps, and self-heals mismatched thumbnails.
+- **Full-Bleed Cinematic Title Detail Modal**: HD backdrop artwork, `★ / 10` Trakt/TMDB score, Match %, **`✓ INCLUDED`** / **`💲 RENT / BUY`** banner, official **US Content Ratings & Parental Advisories** (`R`, `TV-MA`, `PG-13`, `TV-14`, etc.), non-duplicating **WHY IT MATCHED YOU** callout, fully D-pad scrollable details (zero text cutoff), **`💬 Reviews`** viewer, and main-profile **`🎬 Trailer`** playback.
+- **Hardware Remote Shortcuts & Smooth Navigation**: Top-bar **Global Google Search (`⌕`)** via Katniss `VoiceInputActivity`, **`CallixRemoteKeyService`** (`AccessibilityService`) for dedicated remote streaming buttons (Netflix, YouTube, Prime Video, Vudu, Hulu, Disney+, Peacock, Tubi, Sling, HBO Max, Paramount+, Apple TV+), plus **Home** (always returns to top of For You, even from a modal) and **Double-Press Back** (scrolls current tab to top).
+- **QR Code Phone Setup (`PhoneSetupServer.kt`)**: Built-in local Wi-Fi setup page (`http://<TV_IP>:8765`) for Gemini AI, YouTube Personal Feed, 1-tap TMDB OAuth (v3 API keys & v4 Read Access Tokens), and 1-tap Trakt.tv PKCE sign-in.
+- **Live Telemetry & Privacy Transparency**: **System** opens directly to real-time RAM/storage/account telemetry, followed by Connections, AI Model & Review Preferences, Appearance & Atmosphere, and clickable **Data Sources & Transparency** cards inspecting what stays local vs. external endpoints.
 
 ---
 
@@ -110,9 +112,9 @@ Because the Blood engine compiles to portable 32-bit `wasm32-wasi` and runs insi
 1. On your TV, go to **System → Setup From Phone (QR)**.
 2. Scan the QR code with your phone (connected to the same home Wi-Fi).
 3. From your phone browser:
-   - **Gemini AI (Optional, per-profile):** Paste a free API key from [aistudio.google.com/apikey](https://aistudio.google.com/apikey) — it auto-saves uniquely for the active profile and immediately activates ambient AI picks & viewer insights.
+   - **Gemini AI (Optional, per-profile):** Paste a free API key from [aistudio.google.com/apikey](https://aistudio.google.com/apikey) — it auto-saves uniquely for the active profile, discovers the latest available Gemini/Gemma models, and immediately activates ambient AI picks & your Viewer Profile.
    - **TMDB Catalog & Watchlist (Optional, shared across TV):** Save a free TMDB v3 API key or v4 Read Access Token from [themoviedb.org/settings/api](https://www.themoviedb.org/settings/api), then tap **Sign In with TMDB (1-Tap)** — approving on TMDB redirects straight back to your TV.
-   - **Trakt.tv Cross-Platform History (Optional, per-profile):** Enter your Trakt username & free Client ID from [trakt.tv/oauth/applications](https://trakt.tv/oauth/applications) to feed your watched Netflix/Max/Hulu/Disney+/Prime/Plex history into Gemini.
+   - **Trakt.tv Two-Way Sync (Optional, per-profile):** Click **System → Sign In with Trakt** and scan the QR code on your phone to sign in to your existing Trakt.tv account via 1-tap OAuth 2.0 PKCE (no manual API key or Client Secret needed). Syncs your watched history, Watch Later list (including Reelgood via Trakt sync), ratings, and spoiler-filtered reviews.
 
 ---
 
@@ -141,23 +143,32 @@ Because the Blood engine compiles to portable 32-bit `wasm32-wasi` and runs insi
 ```text
 CallixTV/
 ├── .github/workflows/release.yml  # Automated signed universal APK GitHub Release workflow
-├── engine/                  # Blood 0.0.25 wasm32-wasi core engine
+├── engine/                        # Blood 0.0.25 wasm32-wasi core engine
 │   ├── package.blood
 │   └── main.blood
-├── app/                   # Universal 32-bit + 64-bit Kotlin/Compose Android TV APK
+├── app/                           # Universal 32-bit + 64-bit Kotlin/Compose Android TV APK
 │   └── app/src/main/
-│       ├── assets/launcher_engine.wasm
+│       ├── assets/
+│       │   ├── launcher_engine.wasm
+│       │   └── prompts/gemini_system_prompts.md  # Editable Markdown AI system & task prompts
 │       ├── res/drawable/          # Official CallixTV Aztec calli icon & 16:9 TV banner
 │       └── java/com/blood/tvlauncher/
 │           ├── MainActivity.kt
+│           ├── HubTab.kt
+│           ├── DiscoverTab.kt
+│           ├── AppsTab.kt
+│           ├── SystemTab.kt
+│           ├── UiComponents.kt
+│           ├── LauncherPrefs.kt
 │           ├── BloodWasmEngine.kt
 │           ├── GeminiPersonalizer.kt
 │           ├── TvDataProviders.kt
 │           ├── MediaCaptureService.kt
+│           ├── CallixRemoteKeyService.kt
 │           ├── YouTubeAndOAuth.kt
 │           ├── PhoneSetupServer.kt
 │           └── Models.kt
-├── docs/                          # Official logo & PII-free screenshots
+├── docs/                          # Official logo, PII-free screenshots & Trakt PKCE OAuth callback
 ├── AGENTS.md                      # Architecture & conventions guide for AI coding agents
 └── README.md
 ```
@@ -177,7 +188,7 @@ blood build launcher_engine.main --target wasm32-wasi --emit exe `
 ### 2. Build the Universal Android TV APK
 ```powershell
 cd app
-gradle assembleDebug --no-daemon
+gradle assembleDebug
 ```
 For signed releases, push a `v*` tag (e.g. `git tag v0.2.0 && git push origin v0.2.0`) — [`.github/workflows/release.yml`](.github/workflows/release.yml) builds, signs using repository secrets, matches `versionName` to the tag, and publishes the release automatically (`v0.*` tags are marked as pre-releases).
 
