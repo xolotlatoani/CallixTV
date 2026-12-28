@@ -366,9 +366,9 @@ object YouTubeAndOAuth {
     }.getOrDefault(false)
 
     /**
-     * Fetches 100% of the signed-in user's watched Movies (`/users/me/watched/movies`)
-     * and TV Shows (`/users/me/watched/shows?extended=noseasons`), sorted most-recently-watched first.
-     * Excludes every watched title from recommendations and feeds the newest favorites into "Watch Again" & Gemini.
+     * Fetches 100% of the signed-in user's watched Movies (`/users/me/watched/movies?extended=full`)
+     * and TV Shows (`/users/me/watched/shows?extended=full,noseasons`), including real genres,
+     * descriptions (`overview`), year, and play counts — sorted most-recently-watched first!
      */
     suspend fun fetchTraktWatchedPicks(
         accessToken: String,
@@ -395,17 +395,29 @@ object YouTubeAndOAuth {
                             val title = obj.optString("title", "").trim()
                             if (title.isBlank()) continue
                             val year = obj.optInt("year", 0).let { if (it > 0) it.toString() else "" }
+                            val plays = item.optInt("plays", 1).coerceAtLeast(1)
+                            val overview = obj.optString("overview", "").trim()
+                            val genresArr = obj.optJSONArray("genres")
+                            val genresStr = buildList {
+                                if (genresArr != null) {
+                                    for (g in 0 until minOf(genresArr.length(), 3)) {
+                                        val gn = genresArr.optString(g, "").trim()
+                                        if (gn.isNotBlank()) add(gn.replaceFirstChar { it.uppercase() })
+                                    }
+                                }
+                            }.joinToString(" / ")
                             val lastWatched = item.optString("last_watched_at", "")
                             add(
                                 lastWatched to MoviePick(
                                     title = title,
                                     year = year.ifBlank { if (mediaType == "MOVIE") "Movie" else "TV" },
-                                    genre = "Watched Before",
+                                    genre = genresStr.ifBlank { "Watched Before" },
                                     mediaType = mediaType,
                                     platform = "Watch Again",
-                                    matchPct = 96L,
-                                    reason = "In your watched history • Rewatch anytime",
-                                    actionPackage = fallbackPkg
+                                    matchPct = (94L + minOf(plays, 5)).coerceAtMost(99L),
+                                    reason = if (plays > 1) "Watched ${plays}x • Rewatch favorite" else "In your watched history • Rewatch anytime",
+                                    actionPackage = fallbackPkg,
+                                    overview = overview
                                 )
                             )
                         }
@@ -413,13 +425,48 @@ object YouTubeAndOAuth {
                 }
             }
 
-            val movies = fetchEndpoint("https://api.trakt.tv/users/me/watched/movies", "movie", "MOVIE")
-            val shows = fetchEndpoint("https://api.trakt.tv/users/me/watched/shows?extended=noseasons", "show", "SERIES")
+            val movies = fetchEndpoint("https://api.trakt.tv/users/me/watched/movies?extended=full", "movie", "MOVIE")
+            val shows = fetchEndpoint("https://api.trakt.tv/users/me/watched/shows?extended=full,noseasons", "show", "SERIES")
             (movies + shows)
                 .sortedByDescending { it.first }
                 .map { it.second }
                 .distinctBy { TvDataProviders.normalizeWatchTitle(it.title) }
         }
+    }
+
+    /**
+     * Fetches the user's personal Trakt.tv ratings (`/users/me/ratings`) mapped by normalized title -> rating (1..10).
+     */
+    suspend fun fetchTraktPersonalRatings(
+        accessToken: String,
+        clientId: String
+    ): Map<String, Int> = withContext(Dispatchers.IO) {
+        if (accessToken.isBlank() || clientId.isBlank()) return@withContext emptyMap()
+        runCatching {
+            val req = Request.Builder()
+                .url("https://api.trakt.tv/users/me/ratings")
+                .header("Content-Type", "application/json")
+                .header("Authorization", "Bearer ${accessToken.trim()}")
+                .header("trakt-api-version", "2")
+                .header("trakt-api-key", clientId.trim())
+                .build()
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use emptyMap()
+                val arr = org.json.JSONArray(res.body?.string().orEmpty())
+                buildMap {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        val r = o.optInt("rating", -1)
+                        if (r !in 1..10) continue
+                        val title = o.optJSONObject("movie")?.optString("title")
+                            ?: o.optJSONObject("show")?.optString("title")
+                            ?: ""
+                        val norm = TvDataProviders.normalizeWatchTitle(title)
+                        if (norm.isNotBlank()) put(norm, r)
+                    }
+                }
+            }
+        }.getOrDefault(emptyMap())
     }
 
     /**
@@ -582,7 +629,7 @@ object YouTubeAndOAuth {
         if (accessToken.isBlank() || clientId.isBlank()) return@withContext Result.success(emptyList())
         runCatching {
             val req = Request.Builder()
-                .url("https://api.trakt.tv/users/me/watchlist")
+                .url("https://api.trakt.tv/users/me/watchlist?extended=full")
                 .header("Content-Type", "application/json")
                 .header("Authorization", "Bearer ${accessToken.trim()}")
                 .header("trakt-api-version", "2")
@@ -600,17 +647,28 @@ object YouTubeAndOAuth {
                         val title = obj.optString("title", "").trim()
                         if (title.isBlank()) continue
                         val year = obj.optInt("year", 0).let { if (it > 0) it.toString() else "" }
+                        val overview = obj.optString("overview", "").trim()
+                        val genresArr = obj.optJSONArray("genres")
+                        val genresStr = buildList {
+                            if (genresArr != null) {
+                                for (g in 0 until minOf(genresArr.length(), 2)) {
+                                    val gn = genresArr.optString(g, "").trim()
+                                    if (gn.isNotBlank()) add(gn.replaceFirstChar { it.uppercase() })
+                                }
+                            }
+                        }.joinToString(" / ")
                         val mediaType = if (movie != null) "MOVIE" else "SERIES"
                         add(
                             MoviePick(
                                 title = title,
                                 year = year.ifBlank { if (mediaType == "MOVIE") "Movie" else "TV" },
-                                genre = "Trakt Watchlist",
+                                genre = genresStr.ifBlank { "Trakt Watchlist" },
                                 mediaType = mediaType,
                                 platform = "Watchlist",
                                 matchPct = 98L,
                                 reason = "From your Trakt / Reelgood Watchlist",
-                                actionPackage = fallbackPkg
+                                actionPackage = fallbackPkg,
+                                overview = overview
                             )
                         )
                     }

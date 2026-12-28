@@ -291,6 +291,12 @@ class LauncherPrefs(context: Context) {
     fun getAllowReviewSpoilers(): Boolean = prefs.getBoolean("allow_review_spoilers", false)
     fun setAllowReviewSpoilers(allow: Boolean) = prefs.edit().putBoolean("allow_review_spoilers", allow).apply()
 
+    fun getGeminiModel(): GeminiModelOption {
+        val raw = prefs.getString("gemini_model_option", GeminiModelOption.FLASH_35_LITE.name)
+        return runCatching { GeminiModelOption.valueOf(raw ?: "") }.getOrDefault(GeminiModelOption.FLASH_35_LITE)
+    }
+    fun setGeminiModel(model: GeminiModelOption) = prefs.edit().putString("gemini_model_option", model.name).apply()
+
     fun getPinnedPackages(): Set<String> = prefs.getStringSet("pinned_pkgs", emptySet()) ?: emptySet()
 
     fun togglePinned(pkg: String) {

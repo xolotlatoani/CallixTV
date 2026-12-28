@@ -51,7 +51,8 @@ class GeminiPersonalizer {
         youtubeChannels: List<String> = emptyList(),
         extraHistory: List<String> = emptyList(),
         alreadyWatched: List<String> = emptyList(),
-        customPrompt: String? = null
+        customPrompt: String? = null,
+        modelId: String = "gemini-3.5-flash-lite"
     ): Result<GeminiHomeBundle> = withContext(Dispatchers.IO) {
         if (apiKey.isBlank() && oauthBearerToken.isNullOrBlank()) {
             return@withContext Result.failure(
@@ -82,8 +83,8 @@ class GeminiPersonalizer {
             }
 
             val ytSubsText = if (youtubeChannels.isEmpty()) "None" else youtubeChannels.take(8).joinToString(", ")
-            val extraText = if (extraHistory.isEmpty()) "None" else extraHistory.take(16).joinToString(", ")
-            val watchedText = if (alreadyWatched.isEmpty()) "None" else alreadyWatched.take(25).joinToString(", ")
+            val extraText = if (extraHistory.isEmpty()) "None" else extraHistory.take(150).joinToString("\n")
+            val watchedText = if (alreadyWatched.isEmpty()) "None" else alreadyWatched.take(500).joinToString(", ")
             val (watchModeName, watchModeGuide) = TvDataProviders.resolveAutoWatchMode()
             val varietySeed = (System.currentTimeMillis() / 1000L) % 9973L
             val prompt = """
@@ -93,8 +94,9 @@ class GeminiPersonalizer {
                 Upcoming Synced Calendar Events: $calText
                 Recent 7-Day Platform Watch History: $usageText
                 Pending Movie/TV Continue Watching: $pending
-                Already Watched Movies & Shows (PRIMARY taste signal — DO NOT recommend any of these again!): $watchedText
-                Cross-Platform Trakt / Reelgood / TMDB History & Watchlist (PRIMARY taste signal for movies & TV!): $extraText
+                Complete Already Watched Titles List (DO NOT recommend ANY of these again!): $watchedText
+                Detailed Trakt / Reelgood / TMDB Taste Library (Titles, Genres, Personal Ratings & Descriptions — PRIMARY taste signal!):
+                $extraText
                 YouTube Subscribed Channels (LIGHT background context ONLY — only treat actual Movies or TV Shows watched on YouTube with full weight, not regular YouTube videos!): $ytSubsText
                 Installed Subscription Streaming Platforms (PRIORITIZE these, NEVER pick YouTube Rent/Buy!): $mediaApps
                 Freshness Seed: #$varietySeed
@@ -184,7 +186,7 @@ class GeminiPersonalizer {
                 .put("required", JSONArray().put("viewer_persona").put("cards").put("movie_picks"))
 
             val payload = JSONObject()
-                .put("model", "gemini-3.5-flash-lite")
+                .put("model", modelId)
                 .put(
                     "system_instruction",
                     "You are a futuristic AI Android TV concierge. Return strictly valid JSON matching the schema."
@@ -278,7 +280,8 @@ class GeminiPersonalizer {
         anchorTitle: String,
         anchorSubtitle: String,
         apps: List<InstalledApp>,
-        weather: WeatherInfo
+        weather: WeatherInfo,
+        modelId: String = "gemini-3.5-flash-lite"
     ): Result<List<MoviePick>> = withContext(Dispatchers.IO) {
         if (apiKey.isBlank() || anchorTitle.isBlank()) return@withContext Result.success(emptyList())
         runCatching {
@@ -332,7 +335,7 @@ class GeminiPersonalizer {
                 .put("required", JSONArray().put("movie_picks"))
 
             val payload = JSONObject()
-                .put("model", "gemini-3.5-flash-lite")
+                .put("model", modelId)
                 .put("system_instruction", "You are an Android TV follow-up recommender. Return strictly valid JSON matching the schema.")
                 .put("input", prompt)
                 .put("store", false)
@@ -390,7 +393,8 @@ class GeminiPersonalizer {
         weather: WeatherInfo,
         usageHistory: List<String>,
         apps: List<InstalledApp>,
-        alreadyWatched: List<String> = emptyList()
+        alreadyWatched: List<String> = emptyList(),
+        modelId: String = "gemini-3.5-flash-lite"
     ): Result<List<MoviePick>> = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) return@withContext Result.success(emptyList())
         runCatching {
@@ -398,7 +402,7 @@ class GeminiPersonalizer {
             val mediaApps = (if (subApps.isNotEmpty()) subApps else apps.filter { it.isMedia }).take(12)
                 .joinToString(", ") { "${it.label} [${it.packageName}]" }
             val usageText = if (usageHistory.isEmpty()) "General TV viewer" else usageHistory.joinToString(", ")
-            val watchedText = if (alreadyWatched.isEmpty()) "None" else alreadyWatched.take(40).joinToString(", ")
+            val watchedText = if (alreadyWatched.isEmpty()) "None" else alreadyWatched.take(500).joinToString(", ")
             val varietySeed = pageSeed * 31 + ((System.currentTimeMillis() / 1000L) % 997).toInt()
             val prompt = """
                 User: ${profile.name} | Top 7-Day Apps: $usageText | Weather: ${weather.tempF}F ${weather.condition}
@@ -449,7 +453,7 @@ class GeminiPersonalizer {
                 .put("required", JSONArray().put("movie_picks"))
 
             val payload = JSONObject()
-                .put("model", "gemini-3.5-flash-lite")
+                .put("model", modelId)
                 .put("system_instruction", "You are an Android TV discovery curator. Return strictly valid JSON matching the schema.")
                 .put("input", prompt)
                 .put("store", false)

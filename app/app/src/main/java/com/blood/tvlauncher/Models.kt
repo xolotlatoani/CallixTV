@@ -113,6 +113,13 @@ enum class BackgroundMode(val displayName: String, val subtitle: String) {
     DEEP_MINIMAL("Deep Minimal", "Clean obsidian with subtle accent")
 }
 
+enum class GeminiModelOption(val modelId: String, val displayName: String, val subtitle: String) {
+    FLASH_35_LITE("gemini-3.5-flash-lite", "3.5 Flash-Lite", "Fastest & lightest"),
+    FLASH_35("gemini-3.5-flash", "3.5 Flash", "Deeper taste reasoning"),
+    FLASH_25("gemini-2.5-flash", "2.5 Flash", "Stable & fast"),
+    PRO_25("gemini-2.5-pro", "2.5 Pro", "Deepest reasoning")
+}
+
 data class HeroSpotlight(
     val badge: String = "CALLIXTV",
     val title: String = "Welcome",

@@ -123,8 +123,10 @@ internal fun SystemTabContent(
     traktUsername: String,
     backgroundMode: BackgroundMode,
     allowReviewSpoilers: Boolean,
+    geminiModel: GeminiModelOption,
     onSelectBackgroundMode: (BackgroundMode) -> Unit,
     onToggleReviewSpoilers: () -> Unit,
+    onSelectGeminiModel: (GeminiModelOption) -> Unit,
     onConnectYouTube: () -> Unit,
     onConnectTmdbOAuth: () -> Unit,
     onConnectTrakt: () -> Unit,
@@ -340,31 +342,59 @@ internal fun SystemTabContent(
             }
         }
 
-        // 2b. REVIEWS & DEVICE PREFERENCES (Structured glass card)
+        // 2b. AI MODEL, REVIEWS & DEVICE PREFERENCES (Structured glass card)
         item {
             SectionTitle(
-                title = "Reviews & Device Preferences",
-                subtitle = "Control spoiler protection for Trakt/TMDB reviews and open Android TV settings",
+                title = "AI Model, Reviews & Device Preferences",
+                subtitle = "Choose your Gemini model, control spoiler protection, and open Android TV settings",
                 accent = Color(0xFFFBBF24)
             )
             Spacer(modifier = Modifier.height(10.dp))
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(18.dp))
                     .background(GlassCard)
                     .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(18.dp))
                     .padding(18.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                CyberPill(
-                    label = if (allowReviewSpoilers) "⚠️ Review Spoilers: Allowed" else "🛡️ Review Spoilers: Hidden",
-                    active = !allowReviewSpoilers,
-                    accent = if (allowReviewSpoilers) Color(0xFFFBBF24) else Color(0xFF4ADE80),
-                    onClick = onToggleReviewSpoilers
-                )
-                CyberPill("Android TV Settings", false, Color.White.copy(alpha = 0.25f), onOpenAndroidSettings)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("GEMINI AI MODEL", color = Color(0xFFC084FC), fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp)
+                        Text("${geminiModel.modelId} • ${geminiModel.subtitle}", color = TextMuted, fontSize = 11.sp)
+                    }
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        for (m in GeminiModelOption.entries) {
+                            CyberPill(
+                                label = m.displayName,
+                                active = m == geminiModel,
+                                accent = Color(0xFFC084FC),
+                                onClick = { onSelectGeminiModel(m) }
+                            )
+                        }
+                    }
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CyberPill(
+                        label = if (allowReviewSpoilers) "⚠️ Review Spoilers: Allowed" else "🛡️ Review Spoilers: Hidden",
+                        active = !allowReviewSpoilers,
+                        accent = if (allowReviewSpoilers) Color(0xFFFBBF24) else Color(0xFF4ADE80),
+                        onClick = onToggleReviewSpoilers
+                    )
+                    CyberPill("Android TV Settings", false, Color.White.copy(alpha = 0.25f), onOpenAndroidSettings)
+                }
             }
         }
 

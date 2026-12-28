@@ -299,6 +299,7 @@ private fun FuturisticBloodTvApp(
     var configVersion by remember { mutableIntStateOf(0) }
     var backgroundMode by remember { mutableStateOf(prefs.getBackgroundMode()) }
     var allowReviewSpoilers by remember { mutableStateOf(prefs.getAllowReviewSpoilers()) }
+    var geminiModel by remember { mutableStateOf(prefs.getGeminiModel()) }
     var showSettings by remember { mutableStateOf(false) }
     var apiKeyDraft by remember { mutableStateOf(prefs.getGeminiApiKey()) }
     var tmdbKeyDraft by remember { mutableStateOf(prefs.getTmdbApiKey()) }
@@ -499,7 +500,8 @@ private fun FuturisticBloodTvApp(
                 youtubeChannels = youtubeChannels,
                 extraHistory = extraWatchHistory,
                 alreadyWatched = (prefs.getWatchedTitles(activeProfile.email) + traktWatchedTitles).distinct(),
-                customPrompt = customPrompt
+                customPrompt = customPrompt,
+                modelId = geminiModel.modelId
             )
             res.onSuccess { bundle ->
                 val curHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
@@ -707,12 +709,20 @@ private fun FuturisticBloodTvApp(
             val fbMediaPkg = loadedApps.firstOrNull { it.isMedia && !it.packageName.contains("youtube", true) }?.packageName
                 ?: loadedApps.firstOrNull { it.isMedia }?.packageName.orEmpty()
             if (traktToken.isNotBlank() && traktCid.isNotBlank()) {
+                val personalRatings = YouTubeAndOAuth.fetchTraktPersonalRatings(traktToken, traktCid)
                 YouTubeAndOAuth.fetchTraktWatchedPicks(traktToken, traktCid, fbMediaPkg).onSuccess { traktWatched ->
                     if (traktWatched.isNotEmpty()) {
                         val titles = traktWatched.map { it.title }
                         traktWatchedTitles = titles
                         prefs.setCachedTraktWatchedTitles(titles, activeProfile.email)
-                        collectedExtra.addAll(titles)
+                        // Rich taste entries: title, year, genres, personal rating, and first sentence of description!
+                        traktWatched.forEach { item ->
+                            val r = personalRatings[TvDataProviders.normalizeWatchTitle(item.title)]
+                            val rStr = if (r != null) " [Rated $r/10]" else ""
+                            val firstSentence = item.overview.substringBefore(". ").trim().take(120)
+                            val desc = if (firstSentence.isNotBlank()) " — $firstSentence." else ""
+                            collectedExtra.add("• ${item.title} (${item.year}, ${item.genre})$rStr$desc")
+                        }
                         val enrichedWatched = TvDataProviders.enrichMoviePicksWithArtwork(traktWatched.shuffled().take(18), prefs.getTmdbApiKey())
                         watchAgainPicks = (watchAgainPicks + enrichedWatched)
                             .distinctBy { TvDataProviders.normalizeWatchTitle(it.title) }
@@ -723,7 +733,11 @@ private fun FuturisticBloodTvApp(
                 }
                 YouTubeAndOAuth.fetchTraktAuthenticatedWatchlist(traktToken, traktCid, fbMediaPkg).onSuccess { traktWl ->
                     if (traktWl.isNotEmpty()) {
-                        collectedExtra.addAll(traktWl.map { it.title })
+                        traktWl.take(60).forEach { item ->
+                            val firstSentence = item.overview.substringBefore(". ").trim().take(120)
+                            val desc = if (firstSentence.isNotBlank()) " — $firstSentence." else ""
+                            collectedExtra.add("• [Watchlist] ${item.title} (${item.year}, ${item.genre})$desc")
+                        }
                         val enrichedWl = TvDataProviders.enrichMoviePicksWithArtwork(traktWl, prefs.getTmdbApiKey())
                         val allWatchedNorm = (prefs.getWatchedTitles(activeProfile.email) + traktWatchedTitles)
                             .map { TvDataProviders.normalizeWatchTitle(it) }.toSet()
@@ -760,7 +774,7 @@ private fun FuturisticBloodTvApp(
             val anchor = loadedWatchNext.firstOrNull { !it.appPackage.contains("youtube", ignoreCase = true) }
             if (anchor != null && anchor.title.isNotBlank()) {
                 scope.launch {
-                    gemini.generateBecauseYouWatchedPicks(gKey, anchor.title, anchor.subtitle, loadedApps, weather)
+                    gemini.generateBecauseYouWatchedPicks(gKey, anchor.title, anchor.subtitle, loadedApps, weather, geminiModel.modelId)
                         .onSuccess { followUps ->
                             if (followUps.isNotEmpty()) {
                                 becauseYouWatchedTitle = anchor.title
@@ -931,7 +945,7 @@ private fun FuturisticBloodTvApp(
                             val gKey = prefs.getGeminiApiKey()
                             if (gKey.isNotBlank()) {
                                 val allWatched = (prefs.getWatchedTitles(activeProfile.email) + traktWatchedTitles).distinct()
-                                gemini.generateDiscoverPicks(gKey, mood, nextSeed, activeProfile, weather, usageHistory, rawApps, allWatched)
+                                gemini.generateDiscoverPicks(gKey, mood, nextSeed, activeProfile, weather, usageHistory, rawApps, allWatched, geminiModel.modelId)
                                     .onSuccess { aiPicks ->
                                         if (aiPicks.isNotEmpty()) {
                                             val enrichedAi = TvDataProviders.enrichMoviePicksWithArtwork(aiPicks, prefs.getTmdbApiKey())
@@ -957,7 +971,7 @@ private fun FuturisticBloodTvApp(
                                 val gKey = prefs.getGeminiApiKey()
                                 if (gKey.isNotBlank()) {
                                     val allWatched = (prefs.getWatchedTitles(activeProfile.email) + traktWatchedTitles).distinct()
-                                    gemini.generateDiscoverPicks(gKey, discoverMood, nextSeed, activeProfile, weather, usageHistory, rawApps, allWatched)
+                                    gemini.generateDiscoverPicks(gKey, discoverMood, nextSeed, activeProfile, weather, usageHistory, rawApps, allWatched, geminiModel.modelId)
                                         .onSuccess { aiPicks ->
                                             if (aiPicks.isNotEmpty()) {
                                                 val enrichedAi = TvDataProviders.enrichMoviePicksWithArtwork(aiPicks, prefs.getTmdbApiKey())
@@ -1048,6 +1062,7 @@ private fun FuturisticBloodTvApp(
                     traktUsername = remember(configVersion, activeProfile.email) { prefs.getTraktUsername(activeProfile.email) },
                     backgroundMode = backgroundMode,
                     allowReviewSpoilers = allowReviewSpoilers,
+                    geminiModel = geminiModel,
                     onSelectBackgroundMode = { mode ->
                         backgroundMode = mode
                         prefs.setBackgroundMode(mode)
@@ -1056,6 +1071,11 @@ private fun FuturisticBloodTvApp(
                         val next = !allowReviewSpoilers
                         allowReviewSpoilers = next
                         prefs.setAllowReviewSpoilers(next)
+                    },
+                    onSelectGeminiModel = { model ->
+                        geminiModel = model
+                        prefs.setGeminiModel(model)
+                        oauthStatusMsg = "Switched AI model to ${model.displayName} (${model.modelId})."
                     },
                     onConnectYouTube = {
                         scope.launch {
@@ -1106,12 +1126,19 @@ private fun FuturisticBloodTvApp(
                             val fbPkg = rawApps.firstOrNull { it.isMedia && !it.packageName.contains("youtube", true) }?.packageName
                                 ?: rawApps.firstOrNull { it.isMedia }?.packageName.orEmpty()
                             if (traktTok.isNotBlank() && traktCid.isNotBlank()) {
+                                val personalRatings = YouTubeAndOAuth.fetchTraktPersonalRatings(traktTok, traktCid)
                                 YouTubeAndOAuth.fetchTraktWatchedPicks(traktTok, traktCid, fbPkg).onSuccess { watched ->
                                     if (watched.isNotEmpty()) {
                                         val titles = watched.map { it.title }
                                         traktWatchedTitles = titles
                                         prefs.setCachedTraktWatchedTitles(titles, activeProfile.email)
-                                        collected.addAll(titles)
+                                        watched.forEach { item ->
+                                            val r = personalRatings[TvDataProviders.normalizeWatchTitle(item.title)]
+                                            val rStr = if (r != null) " [Rated $r/10]" else ""
+                                            val firstSentence = item.overview.substringBefore(". ").trim().take(120)
+                                            val desc = if (firstSentence.isNotBlank()) " — $firstSentence." else ""
+                                            collected.add("• ${item.title} (${item.year}, ${item.genre})$rStr$desc")
+                                        }
                                         val enrichedWatched = TvDataProviders.enrichMoviePicksWithArtwork(watched.shuffled().take(18), prefs.getTmdbApiKey())
                                         watchAgainPicks = (enrichedWatched + watchAgainPicks)
                                             .distinctBy { TvDataProviders.normalizeWatchTitle(it.title) }
@@ -1121,7 +1148,11 @@ private fun FuturisticBloodTvApp(
                                 }
                                 YouTubeAndOAuth.fetchTraktAuthenticatedWatchlist(traktTok, traktCid, fbPkg).onSuccess { wl ->
                                     if (wl.isNotEmpty()) {
-                                        collected.addAll(wl.map { it.title })
+                                        wl.take(60).forEach { item ->
+                                            val firstSentence = item.overview.substringBefore(". ").trim().take(120)
+                                            val desc = if (firstSentence.isNotBlank()) " — $firstSentence." else ""
+                                            collected.add("• [Watchlist] ${item.title} (${item.year}, ${item.genre})$desc")
+                                        }
                                         val enrichedWl = TvDataProviders.enrichMoviePicksWithArtwork(wl, prefs.getTmdbApiKey())
                                         val allWatchedNorm = (prefs.getWatchedTitles(activeProfile.email) + traktWatchedTitles)
                                             .map { TvDataProviders.normalizeWatchTitle(it) }.toSet()
