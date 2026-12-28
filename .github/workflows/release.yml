@@ -55,7 +55,6 @@ jobs:
           CALLIX_KEY_ALIAS: ${{ secrets.CALLIX_KEY_ALIAS }}
           CALLIX_KEY_PASSWORD: ${{ secrets.CALLIX_KEY_PASSWORD }}
           CALLIX_TRAKT_CLIENT_ID: ${{ secrets.CALLIX_TRAKT_CLIENT_ID }}
-          CALLIX_TRAKT_CLIENT_SECRET: ${{ secrets.CALLIX_TRAKT_CLIENT_SECRET }}
         run: |
           TAG="${{ github.event.inputs.tag || github.ref_name }}"
           VER="${TAG#v}"

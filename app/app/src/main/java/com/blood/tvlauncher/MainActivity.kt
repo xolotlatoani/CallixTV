@@ -231,7 +231,7 @@ private fun FuturisticBloodTvApp(
     var extraWatchHistory by remember { mutableStateOf<List<String>>(emptyList()) }
     var oauthStatusMsg by remember { mutableStateOf<String?>(null) }
     var tmdbPendingAuth by remember { mutableStateOf<TmdbAuthStart?>(null) }
-    var traktPendingAuth by remember { mutableStateOf<TraktDeviceAuthStart?>(null) }
+    var traktQrUrl by remember { mutableStateOf<String?>(null) }
     var phoneSetupUrl by remember { mutableStateOf<String?>(null) }
     var configVersion by remember { mutableIntStateOf(0) }
     var showSettings by remember { mutableStateOf(false) }
@@ -494,7 +494,10 @@ private fun FuturisticBloodTvApp(
                 phoneSetupUrl = null
             }
             tmdbPendingAuth != null -> tmdbPendingAuth = null
-            traktPendingAuth != null -> traktPendingAuth = null
+            traktQrUrl != null -> {
+                phoneSetupServer.stop()
+                traktQrUrl = null
+            }
             selectedPick != null -> selectedPick = null
             selectedInsight != null -> selectedInsight = null
             showSettings -> showSettings = false
@@ -911,19 +914,7 @@ private fun FuturisticBloodTvApp(
                         }
                     },
                     onConnectTrakt = {
-                        if (!prefs.hasTraktAppCredentials()) {
-                            phoneSetupUrl = phoneSetupServer.start()
-                        } else {
-                            scope.launch {
-                                oauthStatusMsg = "Starting Trakt.tv device sign-in..."
-                                YouTubeAndOAuth.startTraktDeviceOAuth(prefs.getTraktClientId()).onSuccess { start ->
-                                    traktPendingAuth = start
-                                    oauthStatusMsg = null
-                                }.onFailure { e ->
-                                    oauthStatusMsg = e.message
-                                }
-                            }
-                        }
+                        traktQrUrl = "${phoneSetupServer.start()}/trakt-start"
                     },
                     onOpenPhoneSetup = {
                         phoneSetupUrl = phoneSetupServer.start()
@@ -937,80 +928,51 @@ private fun FuturisticBloodTvApp(
         }
     }
 
-    // Standardized CallixModal: Trakt.tv Device OAuth (Sign in with existing Trakt account — zero API keys!)
-    traktPendingAuth?.let { auth ->
-        val targetEmail = activeProfile.email
-        LaunchedEffect(auth.deviceCode) {
-            val cid = prefs.getTraktClientId()
-            val csec = prefs.getTraktClientSecret()
-            val deadline = System.currentTimeMillis() + auth.expiresInSec * 1000L
-            while (System.currentTimeMillis() < deadline && traktPendingAuth?.deviceCode == auth.deviceCode) {
-                delay(auth.intervalSec * 1000L)
-                when (val res = YouTubeAndOAuth.pollTraktDeviceToken(auth.deviceCode, cid, csec)) {
-                    is TraktPollResult.Authorized -> {
-                        prefs.setTraktAccessToken(res.accessToken, targetEmail)
-                        if (res.refreshToken.isNotBlank()) prefs.setTraktRefreshToken(res.refreshToken, targetEmail)
-                        val uname = YouTubeAndOAuth.fetchTraktMeUsername(res.accessToken, cid) ?: "trakt_user"
-                        prefs.setTraktUsername(uname, targetEmail)
-                        oauthStatusMsg = "Trakt.tv signed in as @$uname!"
-                        traktPendingAuth = null
-                        configVersion++
-                        runGeminiPersonalization(interactiveOAuth = false)
-                        break
-                    }
-                    is TraktPollResult.Expired -> {
-                        oauthStatusMsg = "Trakt activation code expired. Try again."
-                        traktPendingAuth = null
-                        break
-                    }
-                    is TraktPollResult.Denied -> {
-                        oauthStatusMsg = "Trakt sign-in was declined."
-                        traktPendingAuth = null
-                        break
-                    }
-                    else -> Unit
-                }
-            }
-        }
+    // Standardized CallixModal: Trakt.tv OAuth 2.0 PKCE 1-Tap Sign-In (Client ID only, zero secret!)
+    traktQrUrl?.let { qrUrl ->
+        val isNowLinked = remember(configVersion, activeProfile.email) { prefs.isTraktLinked(activeProfile.email) }
+        val linkedUser = remember(configVersion, activeProfile.email) { prefs.getTraktUsername(activeProfile.email) }
         CallixModal(
-            badge = "TRAKT.TV • SIGN IN",
-            title = "Sign In with Your Trakt.tv Account",
-            accent = Color(0xFFED1C24),
-            onDismiss = { traktPendingAuth = null },
+            badge = "TRAKT.TV • OAUTH PKCE",
+            title = if (isNowLinked) "Trakt.tv Connected (@$linkedUser)" else "Sign In with Your Trakt.tv Account",
+            accent = if (isNowLinked) Color(0xFF4ADE80) else Color(0xFFED1C24),
+            onDismiss = {
+                phoneSetupServer.stop()
+                traktQrUrl = null
+            },
             actions = {
-                CyberPill("Cancel", false, Color.White.copy(alpha = 0.25f)) { traktPendingAuth = null }
+                CyberPill(
+                    label = if (isNowLinked) "Done" else "Cancel",
+                    active = isNowLinked,
+                    accent = if (isNowLinked) Color(0xFF4ADE80) else Color.White.copy(alpha = 0.25f)
+                ) {
+                    phoneSetupServer.stop()
+                    traktQrUrl = null
+                }
             }
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(22.dp), verticalAlignment = Alignment.CenterVertically) {
-                QrCodeBox(content = auth.verificationUrl, sizeDp = 168)
+                QrCodeBox(content = qrUrl, sizeDp = 172)
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    HudChip(
+                        if (isNowLinked) "✓ LINKED (@$linkedUser)" else "1-TAP PKCE • NO API KEY",
+                        if (isNowLinked) Color(0xFF4ADE80) else Color(0xFFED1C24)
+                    )
                     Text(
-                        text = "Scan the QR code (or visit ${auth.verificationUrl}) on your phone, sign in to your existing Trakt.tv account, and enter this code:",
+                        text = if (isNowLinked) {
+                            "Signed in for ${activeProfile.name}! Your watched Netflix, HBO Max, Hulu, Disney+, Prime & Plex history now personalizes Gemini recommendations."
+                        } else {
+                            "Scan this QR code with your phone (same Wi-Fi). It opens Trakt.tv directly — sign in to your existing account and tap Authorize to connect ${activeProfile.name} automatically."
+                        },
                         color = Color(0xFFCBD5E1),
                         fontSize = 13.sp,
                         lineHeight = 18.sp
                     )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color(0xFFED1C24).copy(alpha = 0.14f))
-                            .border(1.5.dp, Color(0xFFED1C24), RoundedCornerShape(14.dp))
-                            .padding(vertical = 14.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = auth.userCode,
-                            color = TextBright,
-                            fontSize = 30.sp,
-                            fontWeight = FontWeight.Black,
-                            letterSpacing = 5.sp
-                        )
-                    }
                     Text(
-                        text = "Waiting for approval… This screen will close automatically the moment you tap Authorize.",
-                        color = TextMuted,
-                        fontSize = 12.sp
+                        text = qrUrl,
+                        color = theme.primaryGlow,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
                     )
                 }
             }
