@@ -240,6 +240,24 @@ private fun FuturisticBloodTvApp(
     val activeProfile = profiles.getOrElse(activeProfileIdx) {
         ProfileInfo(prefs.getCustomProfileName(), "tv.local", false)
     }
+    LaunchedEffect(activeProfile.email) {
+        prefs.setActiveProfileEmail(activeProfile.email)
+    }
+
+    fun switchToProfile(index: Int) {
+        if (index == activeProfileIdx || index !in profiles.indices) return
+        val nextProf = profiles[index]
+        prefs.setActiveProfileEmail(nextProf.email)
+        activeProfileIdx = index
+        // Clear per-profile personalization state so everything reloads cleanly for the new user
+        geminiCards = emptyList()
+        geminiMoviePicks = emptyList()
+        geminiPersona = GeminiViewerPersona()
+        becauseYouWatchedTitle = ""
+        becauseYouWatchedPicks = emptyList()
+        youtubeVideos = emptyList()
+        configVersion++
+    }
 
     // Native Android TV Google Account Picker (links already-signed-in TV Google account with 1 click)
     val accountPickerLauncher = rememberLauncherForActivityResult(
@@ -249,10 +267,18 @@ private fun FuturisticBloodTvApp(
             val pickedName = result.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME).orEmpty()
             if (pickedName.isNotBlank()) {
                 prefs.setLinkedGoogleEmail(pickedName)
-                profiles = TvDataProviders.loadProfiles(context, prefs)
-                activeProfileIdx = 0
+                prefs.setActiveProfileEmail(pickedName)
+                val reloaded = TvDataProviders.loadProfiles(context, prefs)
+                profiles = reloaded
+                val targetIdx = reloaded.indexOfFirst { it.email.equals(pickedName, ignoreCase = true) }.coerceAtLeast(0)
+                activeProfileIdx = targetIdx
                 geminiCards = emptyList()
                 geminiMoviePicks = emptyList()
+                geminiPersona = GeminiViewerPersona()
+                becauseYouWatchedTitle = ""
+                becauseYouWatchedPicks = emptyList()
+                youtubeVideos = emptyList()
+                configVersion++
             }
         }
     }
@@ -618,6 +644,10 @@ private fun FuturisticBloodTvApp(
                     weather = weather,
                     usageHistory = usageHistory,
                     profile = activeProfile,
+                    profiles = profiles,
+                    activeProfileIdx = activeProfileIdx,
+                    onSelectProfile = { idx -> switchToProfile(idx) },
+                    onAddOrSwitchTvAccount = { launchTvGoogleAccountPicker() },
                     theme = theme,
                     telemetry = telemetry,
                     calendarEvents = calendarEvents,
@@ -2044,6 +2074,10 @@ private fun HubTabContent(
     weather: WeatherInfo,
     usageHistory: List<String>,
     profile: ProfileInfo,
+    profiles: List<ProfileInfo>,
+    activeProfileIdx: Int,
+    onSelectProfile: (Int) -> Unit,
+    onAddOrSwitchTvAccount: () -> Unit,
     theme: LauncherTheme,
     telemetry: SystemTelemetry,
     calendarEvents: List<CalendarEvent>,
@@ -2061,6 +2095,77 @@ private fun HubTabContent(
         contentPadding = PaddingValues(top = 4.dp, bottom = 36.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
+        // 0. Quick Multi-User Profile Switcher Strip (Right Above the For You Hero Banner)
+        item {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 44.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                items(profiles.indices.toList()) { idx ->
+                    val p = profiles[idx]
+                    val isSelected = idx == activeProfileIdx
+                    val shortName = p.name.substringAfterLast(' ').ifBlank { p.name }
+                    var focused by remember { mutableStateOf(false) }
+                    val scale by animateFloatAsState(if (focused) 1.06f else 1f, label = "profScale")
+                    Row(
+                        modifier = Modifier
+                            .scale(scale)
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(
+                                when {
+                                    focused -> theme.primaryGlow.copy(alpha = 0.30f)
+                                    isSelected -> theme.primaryGlow.copy(alpha = 0.16f)
+                                    else -> GlassCard
+                                }
+                            )
+                            .border(
+                                width = if (focused) 2.dp else 1.dp,
+                                color = if (focused) Color.White else if (isSelected) theme.primaryGlow else Color.White.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(22.dp)
+                            )
+                            .onFocusChanged { focused = it.isFocused }
+                            .focusable()
+                            .clickable { onSelectProfile(idx) }
+                            .padding(start = 6.dp, end = 14.dp, top = 5.dp, bottom = 5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(if (isSelected) theme.primaryGlow else Color.White.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = shortName.take(1).uppercase(),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (isSelected) Color.Black else TextBright
+                            )
+                        }
+                        Text(
+                            text = if (isSelected) "$shortName  ●" else shortName,
+                            fontSize = 12.sp,
+                            fontWeight = if (isSelected || focused) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isSelected || focused) TextBright else TextMuted,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+                item {
+                    CyberPill(
+                        label = "+ Switch / Add Profile",
+                        active = false,
+                        accent = theme.secondaryGlow,
+                        onClick = onAddOrSwitchTvAccount
+                    )
+                }
+            }
+        }
+
         // 1. Welcome Back Hero Banner — Auto-Rotates 3 Picks; DPAD Left/Right switches when focused
         item {
             val featuredPicks = remember(homeState.moviePicks) {
