@@ -614,7 +614,7 @@ private fun FuturisticBloodTvApp(
         watchLaterPicks = localWatchlist
         val fbPkgInit = loadedApps.firstOrNull { it.isMedia && !it.packageName.contains("youtube", true) }?.packageName
             ?: loadedApps.firstOrNull { it.isMedia }?.packageName.orEmpty()
-        val localWatchedPicks = prefs.getWatchedTitles(activeProfile.email).take(16).map { title ->
+        val localWatchedPicks = prefs.getWatchedTitles(activeProfile.email).shuffled().take(16).map { title ->
             MoviePick(
                 title = title,
                 year = "Watched",
@@ -713,10 +713,11 @@ private fun FuturisticBloodTvApp(
                         traktWatchedTitles = titles
                         prefs.setCachedTraktWatchedTitles(titles, activeProfile.email)
                         collectedExtra.addAll(titles)
-                        val enrichedWatched = TvDataProviders.enrichMoviePicksWithArtwork(traktWatched.take(18), prefs.getTmdbApiKey())
+                        val enrichedWatched = TvDataProviders.enrichMoviePicksWithArtwork(traktWatched.shuffled().take(18), prefs.getTmdbApiKey())
                         watchAgainPicks = (watchAgainPicks + enrichedWatched)
                             .distinctBy { TvDataProviders.normalizeWatchTitle(it.title) }
-                            .take(24)
+                            .shuffled()
+                            .take(20)
                         recomputeWithBlood(loadedApps, loadedWatchNext, weather, loadedCal, localInsights, geminiMoviePicks)
                     }
                 }
@@ -1111,10 +1112,11 @@ private fun FuturisticBloodTvApp(
                                         traktWatchedTitles = titles
                                         prefs.setCachedTraktWatchedTitles(titles, activeProfile.email)
                                         collected.addAll(titles)
-                                        val enrichedWatched = TvDataProviders.enrichMoviePicksWithArtwork(watched.take(18), prefs.getTmdbApiKey())
+                                        val enrichedWatched = TvDataProviders.enrichMoviePicksWithArtwork(watched.shuffled().take(18), prefs.getTmdbApiKey())
                                         watchAgainPicks = (enrichedWatched + watchAgainPicks)
                                             .distinctBy { TvDataProviders.normalizeWatchTitle(it.title) }
-                                            .take(24)
+                                            .shuffled()
+                                            .take(20)
                                     }
                                 }
                                 YouTubeAndOAuth.fetchTraktAuthenticatedWatchlist(traktTok, traktCid, fbPkg).onSuccess { wl ->
