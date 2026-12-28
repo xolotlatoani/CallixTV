@@ -283,6 +283,7 @@ internal fun HubTabContent(
     becauseYouWatchedTitle: String,
     becauseYouWatchedPicks: List<MoviePick>,
     watchLaterPicks: List<MoviePick>,
+    watchAgainPicks: List<MoviePick>,
     hasTraktLinked: Boolean,
     youtubeVideos: List<YouTubeVideoItem>,
     weather: WeatherInfo,
@@ -810,6 +811,32 @@ internal fun HubTabContent(
                             theme = theme,
                             onClick = { onLaunchYouTubeVideo(vid) }
                         )
+                    }
+                }
+            }
+        }
+
+        // 4b. Watch Again Rail (Local watched history enhanced with Trakt.tv!)
+        if (watchAgainPicks.isNotEmpty()) {
+            item {
+                Box(modifier = Modifier.padding(horizontal = 44.dp)) {
+                    SectionTitle(
+                        title = "Watch Again",
+                        subtitle = if (hasTraktLinked) {
+                            "${watchAgainPicks.size} favorites from your local history & Trakt.tv"
+                        } else {
+                            "${watchAgainPicks.size} titles from your local watch history"
+                        },
+                        accent = Color(0xFF4ADE80)
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 44.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    items(watchAgainPicks, key = { "wa_${it.mediaType}_${it.title}" }) { pick ->
+                        MoviePickCard(pick = pick, theme = theme, onClick = { onLaunchPick(pick) })
                     }
                 }
             }

@@ -309,17 +309,19 @@ object YouTubeAndOAuth {
         accessToken: String,
         clientId: String,
         title: String,
-        mediaTypeHint: String = ""
+        mediaTypeHint: String = "",
+        remove: Boolean = false
     ): Boolean = withContext(Dispatchers.IO) {
         if (accessToken.isBlank() || clientId.isBlank() || title.isBlank()) return@withContext false
-        syncTitleToTraktHistorySync(accessToken, clientId, title, mediaTypeHint)
+        syncTitleToTraktHistorySync(accessToken, clientId, title, mediaTypeHint, remove)
     }
 
     fun syncTitleToTraktHistorySync(
         accessToken: String,
         clientId: String,
         title: String,
-        mediaTypeHint: String = ""
+        mediaTypeHint: String = "",
+        remove: Boolean = false
     ): Boolean = runCatching {
         if (accessToken.isBlank() || clientId.isBlank() || title.isBlank()) return@runCatching false
         val cleanTitle = TvDataProviders.normalizeWatchTitle(title).ifBlank { title.trim() }
@@ -351,8 +353,9 @@ object YouTubeAndOAuth {
         val payloadKey = if (kind == "movie") "movies" else "shows"
         val entry = JSONObject().put("ids", JSONObject().put("trakt", traktId))
         val body = JSONObject().put(payloadKey, org.json.JSONArray().put(entry)).toString()
+        val endpoint = if (remove) "https://api.trakt.tv/sync/history/remove" else "https://api.trakt.tv/sync/history"
         val syncReq = Request.Builder()
-            .url("https://api.trakt.tv/sync/history")
+            .url(endpoint)
             .header("Content-Type", "application/json")
             .header("Authorization", "Bearer ${accessToken.trim()}")
             .header("trakt-api-version", "2")
@@ -361,6 +364,56 @@ object YouTubeAndOAuth {
             .build()
         http.newCall(syncReq).execute().use { it.isSuccessful }
     }.getOrDefault(false)
+
+    /**
+     * Fetches the signed-in user's watched Movies & TV Shows from Trakt.tv (`/users/me/history?limit=40`)
+     * as structured [MoviePick] items for both excluding already-watched titles from recommendations
+     * and powering the "Watch Again" rail.
+     */
+    suspend fun fetchTraktWatchedPicks(
+        accessToken: String,
+        clientId: String,
+        fallbackPkg: String
+    ): Result<List<MoviePick>> = withContext(Dispatchers.IO) {
+        if (accessToken.isBlank() || clientId.isBlank()) return@withContext Result.success(emptyList())
+        runCatching {
+            val req = Request.Builder()
+                .url("https://api.trakt.tv/users/me/history?limit=40")
+                .header("Content-Type", "application/json")
+                .header("Authorization", "Bearer ${accessToken.trim()}")
+                .header("trakt-api-version", "2")
+                .header("trakt-api-key", clientId.trim())
+                .build()
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use emptyList()
+                val arr = org.json.JSONArray(res.body?.string().orEmpty())
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val item = arr.getJSONObject(i)
+                        val movie = item.optJSONObject("movie")
+                        val show = item.optJSONObject("show")
+                        val obj = movie ?: show ?: continue
+                        val title = obj.optString("title", "").trim()
+                        if (title.isBlank()) continue
+                        val year = obj.optInt("year", 0).let { if (it > 0) it.toString() else "" }
+                        val mediaType = if (movie != null) "MOVIE" else "SERIES"
+                        add(
+                            MoviePick(
+                                title = title,
+                                year = year.ifBlank { if (mediaType == "MOVIE") "Movie" else "TV" },
+                                genre = "Watched on Trakt",
+                                mediaType = mediaType,
+                                platform = "Watch Again",
+                                matchPct = 96L,
+                                reason = "Watched before • Rewatch anytime (Trakt.tv)",
+                                actionPackage = fallbackPkg
+                            )
+                        )
+                    }
+                }.distinctBy { TvDataProviders.normalizeWatchTitle(it.title) }
+            }
+        }
+    }
 
     /**
      * Adds or removes a Movie/TV Show in the signed-in user's Trakt.tv Watchlist

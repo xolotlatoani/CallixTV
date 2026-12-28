@@ -95,6 +95,7 @@ internal fun DiscoverTabContent(
     allApps: List<InstalledApp>,
     theme: LauncherTheme,
     scrollToTopSignal: Long,
+    watchedNormalized: Set<String> = emptySet(),
     promptDraft: String,
     selectedMood: String,
     selectedPlatform: String,
@@ -154,8 +155,10 @@ internal fun DiscoverTabContent(
     val availablePlatforms = remember(sourceCatalog) {
         listOf("All") + sourceCatalog.map { it.platform }.distinct()
     }
-    val filteredCatalog = remember(sourceCatalog, selectedMood, selectedPlatform, q) {
+    val filteredCatalog = remember(sourceCatalog, selectedMood, selectedPlatform, q, watchedNormalized) {
         sourceCatalog.filter { p ->
+            // Exclude already-watched titles (local + Trakt.tv) from recommendations unless explicitly searching
+            val notAlreadyWatched = q.isNotBlank() || !watchedNormalized.contains(TvDataProviders.normalizeWatchTitle(p.title))
             val moodOk = liveSearchResults.isNotEmpty() || selectedMood == "All" ||
                 p.genre.contains(selectedMood, ignoreCase = true) ||
                 p.reason.contains(selectedMood, ignoreCase = true) ||
@@ -165,7 +168,7 @@ internal fun DiscoverTabContent(
                 p.title.contains(q, ignoreCase = true) ||
                 p.genre.contains(q, ignoreCase = true) ||
                 p.platform.contains(q, ignoreCase = true)
-            moodOk && platOk && textOk
+            notAlreadyWatched && moodOk && platOk && textOk
         }
     }
 
