@@ -1703,13 +1703,57 @@ private fun FuturisticBloodTvApp(
                         }
                     }
 
-                    // 5. Scrollable / Expandable Full Description (smooth in-place scroll, zero dialog resize flash!)
+                    // 5. Scrollable / Expandable Full Description (D-pad Up/Down scrollable when expanded!)
+                    val descScrollState = rememberScrollState()
+                    var descFocused by remember { mutableStateOf(false) }
                     Column(
                         modifier = Modifier
-                            .fillMaxWidth(0.82f)
+                            .fillMaxWidth(0.84f)
                             .weight(1f, fill = false)
-                            .verticalScroll(rememberScrollState())
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (descFocused && expandDesc) Color.White.copy(alpha = 0.08f) else Color.Transparent)
+                            .border(
+                                width = if (descFocused && expandDesc) 1.5.dp else 0.dp,
+                                color = if (descFocused && expandDesc) theme.secondaryGlow else Color.Transparent,
+                                shape = RoundedCornerShape(10.dp)
+                            )
+                            .onFocusChanged { descFocused = it.isFocused }
+                            .onPreviewKeyEvent { ev ->
+                                if (expandDesc && ev.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN) {
+                                    when (ev.nativeKeyEvent.keyCode) {
+                                        android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
+                                            if (descScrollState.value < descScrollState.maxValue) {
+                                                scope.launch {
+                                                    descScrollState.animateScrollTo((descScrollState.value + 110).coerceAtMost(descScrollState.maxValue))
+                                                }
+                                                true
+                                            } else false
+                                        }
+                                        android.view.KeyEvent.KEYCODE_DPAD_UP -> {
+                                            if (descScrollState.value > 0) {
+                                                scope.launch {
+                                                    descScrollState.animateScrollTo((descScrollState.value - 110).coerceAtLeast(0))
+                                                }
+                                                true
+                                            } else false
+                                        }
+                                        else -> false
+                                    }
+                                } else false
+                            }
+                            .then(if (expandDesc) Modifier.focusable() else Modifier)
+                            .verticalScroll(descScrollState)
+                            .padding(horizontal = if (expandDesc) 8.dp else 0.dp, vertical = if (expandDesc) 6.dp else 0.dp)
                     ) {
+                        if (expandDesc && descScrollState.maxValue > 0) {
+                            Text(
+                                text = if (descFocused) "▲▼ Press Up / Down to scroll description" else "▲ Focus here to scroll full description",
+                                color = theme.secondaryGlow,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                        }
                         Text(
                             text = descText,
                             color = Color(0xFFE2E8F0),
