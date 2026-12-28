@@ -141,10 +141,10 @@ Because the Blood engine compiles to portable 32-bit `wasm32-wasi` and runs insi
 ```text
 CallixTV/
 ├── .github/workflows/release.yml  # Automated signed universal APK GitHub Release workflow
-├── blood-engine/                  # Blood 0.0.25 wasm32-wasi core engine
+├── engine/                  # Blood 0.0.25 wasm32-wasi core engine
 │   ├── package.blood
 │   └── main.blood
-├── android-app/                   # Universal 32-bit + 64-bit Kotlin/Compose Android TV APK
+├── app/                   # Universal 32-bit + 64-bit Kotlin/Compose Android TV APK
 │   └── app/src/main/
 │       ├── assets/launcher_engine.wasm
 │       ├── res/drawable/          # Official CallixTV Aztec calli icon & 16:9 TV banner
@@ -164,19 +164,19 @@ CallixTV/
 
 ### 1. Test & Build the Blood `wasm32-wasi` Engine
 ```powershell
-cd blood-engine
+cd engine
 blood check
 blood lint
 blood test --engine vm
 $env:BLOOD_CPU = "generic"
 blood build launcher_engine.main --target wasm32-wasi --emit exe `
-  -o ..\android-app\app\src\main\assets\launcher_engine.wasm
+  -o ..\app\app\src\main\assets\launcher_engine.wasm
 ```
 *(Ensure your C/WASM toolchain passes `-mno-simd128` for Chicory compatibility — see [AGENTS.md](AGENTS.md) for details.)*
 
 ### 2. Build the Universal Android TV APK
 ```powershell
-cd android-app
+cd app
 gradle assembleDebug --no-daemon
 ```
 For signed releases, push a `v*` tag (e.g. `git tag v0.2.0 && git push origin v0.2.0`) — [`.github/workflows/release.yml`](.github/workflows/release.yml) builds, signs using repository secrets, matches `versionName` to the tag, and publishes the release automatically (`v0.*` tags are marked as pre-releases).
