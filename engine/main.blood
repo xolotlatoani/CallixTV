@@ -573,7 +573,7 @@ pub fn compute_home_state(input: HomeInput) -> HomeState {
     HomeState {
         greeting: move greeting,
         subtitle: move subtitle,
-        engine_badge: "Blood 0.0.25 (wasm32)",
+        engine_badge: "Blood 0.0.26 (wasm32)",
         hero: move hero,
         insights: move insights,
         movie_picks: move movie_picks,

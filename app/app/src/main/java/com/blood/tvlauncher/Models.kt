@@ -150,7 +150,7 @@ data class HeroSpotlight(
 data class HomeUiState(
     val greeting: String = "Welcome",
     val subtitle: String = "Loading...",
-    val engineBadge: String = "Blood 0.0.25 (wasm32)",
+    val engineBadge: String = "Blood 0.0.26 (wasm32)",
     val hero: HeroSpotlight = HeroSpotlight(),
     val insights: List<InsightCard> = emptyList(),
     val moviePicks: List<MoviePick> = emptyList(),
@@ -413,7 +413,7 @@ object LauncherJson {
         return HomeUiState(
             greeting = obj.optString("greeting", "Welcome"),
             subtitle = obj.optString("subtitle", ""),
-            engineBadge = obj.optString("engine_badge", "Blood 0.0.25 (wasm32)"),
+            engineBadge = obj.optString("engine_badge", "Blood 0.0.26 (wasm32)"),
             hero = hero,
             insights = insights,
             moviePicks = picks,
