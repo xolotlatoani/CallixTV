@@ -669,28 +669,49 @@ object TvDataProviders {
         "https://www.youtube.com/results?search_query=$q"
     }
 
-    fun launchTrailer(context: Context, trailerUrl: String, title: String) {
+    /**
+     * Always launches trailers in the main YouTube TV app (never YouTube Kids) and passes
+     * the main profile's Google account hint so trailers don't get trapped in a kid profile.
+     */
+    fun launchTrailer(context: Context, trailerUrl: String, title: String, mainAccountEmail: String = "") {
         if (trailerUrl.isBlank()) return
-        val ytTvPkg = "com.google.android.youtube.tv"
-        // If it's a direct YouTube watch URL, open straight in YouTube TV app
+        val mainYtPkg = "com.google.android.youtube.tv"
+        val isAdultEmail = mainAccountEmail.isNotBlank() && mainAccountEmail != "tv.local"
+
         if (trailerUrl.contains("watch?v=")) {
-            val directYt = Intent(Intent.ACTION_VIEW, Uri.parse(trailerUrl)).apply {
-                setPackage(ytTvPkg)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val videoId = trailerUrl.substringAfter("watch?v=").substringBefore("&")
+            val directYt = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$videoId")).apply {
+                setPackage(mainYtPkg)
+                if (isAdultEmail) {
+                    putExtra("authAccount", mainAccountEmail)
+                    putExtra("account_name", mainAccountEmail)
+                }
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             }
             if (runCatching { context.startActivity(directYt) }.isSuccess) return
         } else {
-            // Search inside YouTube TV app for "<Title> official trailer"
             val ytSearch = Intent(Intent.ACTION_SEARCH).apply {
-                setPackage(ytTvPkg)
+                setPackage(mainYtPkg)
                 putExtra("query", "$title official trailer")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (isAdultEmail) {
+                    putExtra("authAccount", mainAccountEmail)
+                    putExtra("account_name", mainAccountEmail)
+                }
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             }
             if (runCatching { context.startActivity(ytSearch) }.isSuccess) return
         }
-        // Universal fallback
+        // Fallback: explicitly target main YouTube TV package if installed, avoiding YouTube Kids
         runCatching {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(trailerUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            val fallback = Intent(Intent.ACTION_VIEW, Uri.parse(trailerUrl)).apply {
+                setPackage(mainYtPkg)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(fallback)
+        }.onFailure {
+            runCatching {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(trailerUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
         }
     }
 
