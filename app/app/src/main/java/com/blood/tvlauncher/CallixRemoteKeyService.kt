@@ -37,26 +37,28 @@ class CallixRemoteKeyService : AccessibilityService() {
             return true
         }
 
-        if (event.action == KeyEvent.ACTION_DOWN && (code >= 180 || scan >= 240)) {
+        if (event.action == KeyEvent.ACTION_DOWN &&
+            (code >= RemoteKeyCodes.UNHANDLED_KEYCODE_LOG_THRESHOLD || scan >= RemoteKeyCodes.UNHANDLED_SCANCODE_LOG_THRESHOLD)
+        ) {
             Log.i("CallixRemoteKey", "Unhandled remote key: code=$code scan=$scan name=$name")
         }
         return super.onKeyEvent(event)
     }
 
     private fun resolveStreamingPackage(code: Int, scan: Int, name: String): String? = when {
-        name.contains("NETFLIX") || code == 265 -> "com.netflix.ninja"
-        name.contains("YOUTUBE") || code == 293 || scan == 245 -> "com.google.android.youtube.tv"
-        name.contains("AMAZON") || name.contains("PRIME") || code == 295 || scan == 244 -> "com.amazon.amazonvideo.livingroom"
-        name.contains("VUDU") || name.contains("FANDANGO") || scan == 258 -> "air.com.vudu.air.DownloaderTablet"
-        name.contains("HULU") || code == 296 || scan == 248 || scan == 469 -> "com.hulu.livingroomplus"
-        name.contains("DISNEY") || code == 607 || scan == 481 -> "com.disney.disneyplus"
-        name.contains("PEACOCK") || code == 608 || scan == 483 -> "com.peacocktv.peacockandroid"
-        name.contains("TUBI") || code == 606 || scan == 482 -> "com.tubitv"
-        name.contains("SLING") || scan == 243 -> "com.sling"
-        name.contains("GOOGLE_PLAY") || code == 303 || scan == 260 -> "com.android.vending"
-        name.contains("HBO") || name.contains("HBOMAX") -> "com.wbd.stream"
-        name.contains("PARAMOUNT") -> "com.cbs.ott"
-        name.contains("APPLE") -> "com.apple.atve.androidtv.appletv"
+        name.contains("NETFLIX") || code == RemoteKeyCodes.KEYCODE_NETFLIX -> StreamingPackage.NETFLIX.packageName
+        name.contains("YOUTUBE") || code == RemoteKeyCodes.KEYCODE_YOUTUBE || scan == RemoteKeyCodes.SCAN_YOUTUBE -> StreamingPackage.YOUTUBE.packageName
+        name.contains("AMAZON") || name.contains("PRIME") || code == RemoteKeyCodes.KEYCODE_AMAZON_PRIME || scan == RemoteKeyCodes.SCAN_AMAZON_PRIME -> StreamingPackage.PRIME_VIDEO.packageName
+        name.contains("VUDU") || name.contains("FANDANGO") || scan == RemoteKeyCodes.SCAN_VUDU -> StreamingPackage.VUDU.packageName
+        name.contains("HULU") || code == RemoteKeyCodes.KEYCODE_HULU || scan == RemoteKeyCodes.SCAN_HULU_PRIMARY || scan == RemoteKeyCodes.SCAN_HULU_ALT -> StreamingPackage.HULU.packageName
+        name.contains("DISNEY") || code == RemoteKeyCodes.KEYCODE_DISNEY_PLUS || scan == RemoteKeyCodes.SCAN_DISNEY_PLUS -> StreamingPackage.DISNEY_PLUS.packageName
+        name.contains("PEACOCK") || code == RemoteKeyCodes.KEYCODE_PEACOCK || scan == RemoteKeyCodes.SCAN_PEACOCK -> StreamingPackage.PEACOCK.packageName
+        name.contains("TUBI") || code == RemoteKeyCodes.KEYCODE_TUBI || scan == RemoteKeyCodes.SCAN_TUBI -> StreamingPackage.TUBI.packageName
+        name.contains("SLING") || scan == RemoteKeyCodes.SCAN_SLING -> StreamingPackage.SLING.packageName
+        name.contains("GOOGLE_PLAY") || code == RemoteKeyCodes.KEYCODE_GOOGLE_PLAY || scan == RemoteKeyCodes.SCAN_GOOGLE_PLAY -> StreamingPackage.GOOGLE_PLAY.packageName
+        name.contains("HBO") || name.contains("HBOMAX") -> StreamingPackage.HBO_MAX.packageName
+        name.contains("PARAMOUNT") -> StreamingPackage.PARAMOUNT_PLUS.packageName
+        name.contains("APPLE") -> StreamingPackage.APPLE_TV.packageName
         else -> null
     }
 
@@ -70,7 +72,7 @@ class CallixRemoteKeyService : AccessibilityService() {
         } else {
             runCatching {
                 startActivity(
-                    Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$targetPkg"))
+                    Intent(Intent.ACTION_VIEW, Uri.parse("${NetworkConfig.PLAY_STORE_MARKET_URI_PREFIX}$targetPkg"))
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
             }

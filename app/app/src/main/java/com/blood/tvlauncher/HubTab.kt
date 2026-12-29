@@ -418,7 +418,7 @@ internal fun HubTabContent(
                 "Ready to watch, $firstName"
             )
             val welcomeLine = welcomeGreetings[safeIdx % welcomeGreetings.size]
-            val aiBriefs = homeState.insights.filter { it.tag.contains("✦ AI") }
+            val aiBriefs = homeState.insights.filter { it.tag.contains(UiConstants.AI_REASON_BADGE_PREFIX) }
             val activeAiBrief = if (aiBriefs.isNotEmpty()) aiBriefs[safeIdx % aiBriefs.size] else null
             val heroScale by animateFloatAsState(if (heroFocused) 1.015f else 1f, animationSpec = tween(160, easing = FastOutSlowInEasing), label = "heroScale")
 
@@ -569,7 +569,7 @@ internal fun HubTabContent(
                             ) {
                                 Text("✦ WHY", color = Color(0xFFC084FC), fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
                                 Text(
-                                    text = whyLine.removePrefix("✦ AI • ").trim(),
+                                    text = whyLine.removePrefix("${UiConstants.AI_REASON_BADGE_PREFIX} • ").trim(),
                                     color = TextBright,
                                     fontSize = 11.sp,
                                     maxLines = 1,
@@ -852,7 +852,7 @@ internal fun HubTabContent(
             }
             Spacer(modifier = Modifier.height(4.dp))
             val localOnlyInsights = remember(homeState.insights) {
-                homeState.insights.filterNot { it.tag.contains("✦ AI") }
+                homeState.insights.filterNot { it.tag.contains(UiConstants.AI_REASON_BADGE_PREFIX) }
             }
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 44.dp, vertical = 10.dp),

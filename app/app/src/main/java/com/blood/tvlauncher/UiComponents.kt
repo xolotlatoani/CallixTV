@@ -527,8 +527,9 @@ internal fun MoviePickCard(
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             val cardRentOrBuy = pick.accessType.contains("RENT", ignoreCase = true) || pick.accessType.contains("BUY", ignoreCase = true)
-            val cardAddOn = pick.accessType.equals("ADD-ON", ignoreCase = true)
-            val cardExtraSub = pick.accessType.equals("EXTRA SUB", ignoreCase = true)
+            val cardAccess = ContentAccessType.fromRaw(pick.accessType)
+            val cardAddOn = cardAccess == ContentAccessType.ADD_ON
+            val cardExtraSub = cardAccess == ContentAccessType.EXTRA_SUB
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(
@@ -1014,7 +1015,7 @@ internal fun AppTile(
             .combinedClickable(
                 onClick = {
                     val now = android.os.SystemClock.elapsedRealtime()
-                    if (!longPressHandled && (now - lastLongPressMs) > 650L) onClick()
+                    if (!longPressHandled && (now - lastLongPressMs) > UiConstants.LONG_PRESS_CLICK_COOLDOWN_MS) onClick()
                 },
                 onLongClick = {
                     longPressHandled = true

@@ -24,11 +24,11 @@ import java.nio.charset.StandardCharsets
 class BloodWasmEngine(private val context: Context) {
     private val module: WasmModule? by lazy {
         runCatching {
-            context.assets.open("launcher_engine.wasm").use { stream ->
+            context.assets.open(EngineConfig.WASM_ASSET_FILENAME).use { stream ->
                 Parser.parse(stream)
             }
         }.onFailure { err ->
-            Log.e("BloodWasmEngine", "Failed to load launcher_engine.wasm", err)
+            Log.e("BloodWasmEngine", "Failed to load ${EngineConfig.WASM_ASSET_FILENAME}", err)
         }.getOrNull()
     }
 
@@ -81,7 +81,7 @@ class BloodWasmEngine(private val context: Context) {
                             .withImportValues(imports)
                             .build()
                     } catch (exit: WasiExitException) {
-                        if (exit.exitCode() != 0) throw exit
+                        if (exit.exitCode() != EngineConfig.WASM_SUCCESS_EXIT_CODE) throw exit
                     }
                 }
                 stdout.toString(StandardCharsets.UTF_8.name()).trim()
@@ -95,18 +95,18 @@ class BloodWasmEngine(private val context: Context) {
         }
 
         val fallbackGreeting = when {
-            hour < 12 -> "Good morning, ${profile.name}"
-            hour < 18 -> "Good afternoon, ${profile.name}"
+            hour < EngineConfig.MORNING_END_HOUR -> "Good morning, ${profile.name}"
+            hour < EngineConfig.AFTERNOON_END_HOUR -> "Good afternoon, ${profile.name}"
             else -> "Good evening, ${profile.name}"
         }
         return HomeUiState(
             greeting = fallbackGreeting,
             subtitle = "${profile.email.ifBlank { "Local Profile" }}  •  ${apps.size} apps",
-            engineBadge = "Fallback (WASM unavailable)",
+            engineBadge = EngineConfig.ENGINE_BADGE_FALLBACK,
             insights = geminiCards,
             moviePicks = moviePicks,
             playNext = watchNext,
-            pinnedApps = apps.take(6),
+            pinnedApps = apps.take(EngineConfig.FALLBACK_PINNED_APPS_LIMIT),
             apps = apps,
             totalApps = apps.size,
             pendingTitles = watchNext.size

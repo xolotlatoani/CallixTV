@@ -34,16 +34,16 @@ data class GeminiHomeBundle(
 
 class GeminiPersonalizer(private val appContext: Context? = null) {
     private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(90, TimeUnit.SECONDS)
-        .callTimeout(100, TimeUnit.SECONDS)
+        .connectTimeout(NetworkConfig.GEMINI_CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .readTimeout(NetworkConfig.GEMINI_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .callTimeout(NetworkConfig.GEMINI_CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .build()
 
     private val titleInsightCache = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     private val promptSections: Map<String, String> by lazy {
         val raw = runCatching {
-            appContext?.assets?.open("prompts/gemini_system_prompts.md")?.bufferedReader()?.use { it.readText() }.orEmpty()
+            appContext?.assets?.open(EngineConfig.PROMPTS_ASSET_PATH)?.bufferedReader()?.use { it.readText() }.orEmpty()
         }.getOrDefault("")
         parsePromptMarkdown(raw)
     }
@@ -87,7 +87,7 @@ class GeminiPersonalizer(private val appContext: Context? = null) {
         profileName: String,
         profileEmail: String = "",
         weather: WeatherInfo,
-        modelId: String = "gemini-3.5-flash-lite",
+        modelId: String = GeminiModelOption.DEFAULT.modelId,
         fallbackModelIds: List<String> = emptyList(),
         thinkingLevel: String = ""
     ): Result<String> = withContext(Dispatchers.IO) {
@@ -109,7 +109,7 @@ class GeminiPersonalizer(private val appContext: Context? = null) {
             val prompt = """
                 Viewer: $profileName ($personaContext$weatherText)
                 Title: "$title" ($year, $genre, $mediaType)
-                Plot summary (DO NOT repeat or paraphrase the plot!): ${overview.take(220)}
+                Plot summary (DO NOT repeat or paraphrase the plot!): ${overview.take(UiConstants.TITLE_MATCH_OVERVIEW_MAX_CHARS)}
 
                 $taskInstruction
             """.trimIndent()

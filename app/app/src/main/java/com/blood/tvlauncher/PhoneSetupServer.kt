@@ -31,7 +31,7 @@ class PhoneSetupServer(
     @Volatile
     private var running = false
     private var serverSocket: ServerSocket? = null
-    val port: Int = 8765
+    val port: Int = NetworkConfig.PHONE_SETUP_SERVER_PORT
 
     @Volatile
     private var pendingTraktVerifier: String = ""
@@ -39,12 +39,12 @@ class PhoneSetupServer(
     private var pendingTraktProfileEmail: String = ""
 
     private val http = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
+        .connectTimeout(NetworkConfig.DEFAULT_CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .readTimeout(NetworkConfig.PHONE_SERVER_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .build()
 
     fun getLocalUrl(): String {
-        val ip = findLanIpv4() ?: "127.0.0.1"
+        val ip = findLanIpv4() ?: NetworkConfig.LOOPBACK_IPV4
         return "http://$ip:$port"
     }
 
@@ -115,7 +115,7 @@ class PhoneSetupServer(
                 }
                 val callbackUrl = "${getLocalUrl()}/tmdb-callback"
                 val encodedCb = URLEncoder.encode(callbackUrl, "UTF-8")
-                val approveUrl = "https://www.themoviedb.org/authenticate/$token?redirect_to=$encodedCb"
+                val approveUrl = "${NetworkConfig.TMDB_AUTH_BASE_URL}/$token?redirect_to=$encodedCb"
                 sendRedirect(s, approveUrl)
                 return
             }

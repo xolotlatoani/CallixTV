@@ -43,8 +43,8 @@ data class TraktTokenBundle(
 
 object YouTubeAndOAuth {
     private val http = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
+        .connectTimeout(NetworkConfig.DEFAULT_CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .readTimeout(NetworkConfig.DEFAULT_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .build()
 
     /**
@@ -56,13 +56,13 @@ object YouTubeAndOAuth {
         email: String,
         activity: Activity? = null
     ): String? = withContext(Dispatchers.IO) {
-        if (email.isBlank() || email == "tv.local") return@withContext null
+        if (email.isBlank() || email == PrefKeys.LOCAL_PROFILE_EMAIL) return@withContext null
         runCatching {
             val am = AccountManager.get(context)
-            val acct = am.getAccountsByType("com.google")
+            val acct = am.getAccountsByType(NetworkConfig.GOOGLE_ACCOUNT_TYPE)
                 .firstOrNull { it.name.equals(email, ignoreCase = true) }
                 ?: return@withContext null
-            val scope = "oauth2:https://www.googleapis.com/auth/userinfo.profile"
+            val scope = NetworkConfig.GOOGLE_SCOPE_PROFILE
             val future = if (activity != null) {
                 am.getAuthToken(acct, scope, null, activity, null, null)
             } else {
@@ -72,7 +72,7 @@ object YouTubeAndOAuth {
             if (token.isNullOrBlank()) return@withContext null
 
             val req = Request.Builder()
-                .url("https://www.googleapis.com/oauth2/v3/userinfo")
+                .url(NetworkConfig.GOOGLE_USERINFO_URL)
                 .header("Authorization", "Bearer $token")
                 .build()
             http.newCall(req).execute().use { res ->
@@ -95,15 +95,15 @@ object YouTubeAndOAuth {
         email: String,
         activity: Activity? = null
     ): Pair<String?, String?> = withContext(Dispatchers.IO) {
-        if (email.isBlank() || email == "tv.local") {
+        if (email.isBlank() || email == PrefKeys.LOCAL_PROFILE_EMAIL) {
             return@withContext null to "Link your TV Google Account first."
         }
         runCatching {
             val am = AccountManager.get(context)
-            val acct = am.getAccountsByType("com.google")
+            val acct = am.getAccountsByType(NetworkConfig.GOOGLE_ACCOUNT_TYPE)
                 .firstOrNull { it.name.equals(email, ignoreCase = true) }
                 ?: return@withContext null to "Google account $email not found on TV."
-            val scope = "oauth2:https://www.googleapis.com/auth/youtube.readonly"
+            val scope = NetworkConfig.GOOGLE_SCOPE_YOUTUBE_READONLY
             val future = if (activity != null) {
                 am.getAuthToken(acct, scope, null, activity, null, null)
             } else {

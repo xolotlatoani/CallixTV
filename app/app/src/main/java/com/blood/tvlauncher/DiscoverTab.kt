@@ -139,9 +139,9 @@ internal fun DiscoverTabContent(
             .entries
             .sortedByDescending { it.value }
             .map { it.key }
-            .take(5)
+            .take(UiConstants.DISCOVER_MAX_PERSONAL_MOODS)
         val defaults = listOf("Sci-Fi", "Thriller", "Action", "Comedy", "Drama")
-        (listOf("All") + (fromWatched + defaults).distinctBy { it.lowercase(Locale.US) }.take(5))
+        (listOf(UiConstants.DISCOVER_ALL_FILTER) + (fromWatched + defaults).distinctBy { it.lowercase(Locale.US) }.take(UiConstants.DISCOVER_MAX_PERSONAL_MOODS))
     }
     val visibleMoods = if (showMoreGenres) {
         (personalMoods + hardcodedExtraGenres).distinctBy { it.lowercase(Locale.US) }
@@ -159,8 +159,8 @@ internal fun DiscoverTabContent(
         if (q.isNotBlank() && liveSearchResults.isNotEmpty()) {
             liveSearchResults
         } else if (liveSearchResults.isNotEmpty()) {
-            val aiFromHome = if (selectedMood == "All") {
-                homeState.moviePicks.filter { it.reason.startsWith("✦ AI") }
+            val aiFromHome = if (selectedMood == UiConstants.DISCOVER_ALL_FILTER) {
+                homeState.moviePicks.filter { it.reason.startsWith(UiConstants.AI_REASON_BADGE_PREFIX) }
             } else {
                 emptyList()
             }
@@ -170,7 +170,7 @@ internal fun DiscoverTabContent(
         }
     }
     val availablePlatforms = remember(sourceCatalog) {
-        listOf("All") + sourceCatalog
+        listOf(UiConstants.DISCOVER_ALL_FILTER) + sourceCatalog
             .map { canonicalPlatform(it.platform) }
             .filter { it.isNotBlank() }
             .distinctBy { it.lowercase(Locale.US) }
@@ -179,12 +179,12 @@ internal fun DiscoverTabContent(
         sourceCatalog.filter { p ->
             // Exclude already-watched titles (local + Trakt.tv) from recommendations unless explicitly searching
             val notAlreadyWatched = q.isNotBlank() || !watchedNormalized.contains(TvDataProviders.normalizeWatchTitle(p.title))
-            val moodOk = liveSearchResults.isNotEmpty() || selectedMood == "All" ||
+            val moodOk = liveSearchResults.isNotEmpty() || selectedMood == UiConstants.DISCOVER_ALL_FILTER ||
                 p.genre.contains(selectedMood, ignoreCase = true) ||
                 (selectedMood.equals("Sci-Fi", true) && p.genre.contains("Science", ignoreCase = true)) ||
                 p.reason.contains(selectedMood, ignoreCase = true) ||
                 (selectedMood == "Thriller" && p.genre.contains("Mystery", ignoreCase = true))
-            val platOk = selectedPlatform == "All" ||
+            val platOk = selectedPlatform == UiConstants.DISCOVER_ALL_FILTER ||
                 canonicalPlatform(p.platform).equals(canonicalPlatform(selectedPlatform), ignoreCase = true)
             val textOk = q.isBlank() || liveSearchResults.isNotEmpty() ||
                 p.title.contains(q, ignoreCase = true) ||
@@ -194,12 +194,12 @@ internal fun DiscoverTabContent(
         }
     }
 
-    val aiTagged = filteredCatalog.filter { it.reason.startsWith("✦ AI") }
-    val aiMovies = remember(aiTagged) { aiTagged.filter { it.mediaType.equals("MOVIE", ignoreCase = true) }.shuffled() }
-    val aiShows = remember(aiTagged) { aiTagged.filter { !it.mediaType.equals("MOVIE", ignoreCase = true) }.shuffled() }
+    val aiTagged = filteredCatalog.filter { it.reason.startsWith(UiConstants.AI_REASON_BADGE_PREFIX) }
+    val aiMovies = remember(aiTagged) { aiTagged.filter { MediaKind.isMovie(it.mediaType) }.shuffled() }
+    val aiShows = remember(aiTagged) { aiTagged.filter { !MediaKind.isMovie(it.mediaType) }.shuffled() }
     val aiTitles = remember(aiTagged) { aiTagged.map { it.title.lowercase(Locale.US) }.toSet() }
-    val movies = filteredCatalog.filter { it.mediaType.equals("MOVIE", ignoreCase = true) && !aiTitles.contains(it.title.lowercase(Locale.US)) }
-    val shows = filteredCatalog.filter { !it.mediaType.equals("MOVIE", ignoreCase = true) && !aiTitles.contains(it.title.lowercase(Locale.US)) }
+    val movies = filteredCatalog.filter { MediaKind.isMovie(it.mediaType) && !aiTitles.contains(it.title.lowercase(Locale.US)) }
+    val shows = filteredCatalog.filter { !MediaKind.isMovie(it.mediaType) && !aiTitles.contains(it.title.lowercase(Locale.US)) }
     var showSearchDialog by remember { mutableStateOf(false) }
     LaunchedEffect(scrollToTopSignal) {
         if (scrollToTopSignal > 0L) {

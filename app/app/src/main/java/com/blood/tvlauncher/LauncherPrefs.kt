@@ -31,78 +31,78 @@ import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
 class LauncherPrefs(context: Context) {
-    private val prefs = context.getSharedPreferences("blood_tv_prefs", Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences(PrefKeys.PREFS_FILE_NAME, Context.MODE_PRIVATE)
 
     private fun profileKey(base: String, email: String = getActiveProfileEmail()): String {
         val clean = email.trim().lowercase(Locale.US).replace(Regex("[^a-z0-9]"), "_")
-        return if (clean.isBlank() || clean == "tv_local") base else "${base}_$clean"
+        return if (clean.isBlank() || clean == PrefKeys.LOCAL_PROFILE_KEY_SUFFIX) base else "${base}_$clean"
     }
 
-    fun getActiveProfileEmail(): String = prefs.getString("active_profile_email", "") ?: ""
-    fun setActiveProfileEmail(email: String) = prefs.edit().putString("active_profile_email", email.trim()).apply()
+    fun getActiveProfileEmail(): String = prefs.getString(PrefKeys.ACTIVE_PROFILE_EMAIL, "") ?: ""
+    fun setActiveProfileEmail(email: String) = prefs.edit().putString(PrefKeys.ACTIVE_PROFILE_EMAIL, email.trim()).apply()
 
     // Unique per Google profile (falls back to legacy global key for the primary profile if unset)
     fun getGeminiApiKey(email: String = getActiveProfileEmail()): String {
-        val scoped = prefs.getString(profileKey("gemini_api_key", email), "").orEmpty()
+        val scoped = prefs.getString(profileKey(PrefKeys.GEMINI_API_KEY, email), "").orEmpty()
         if (scoped.isNotBlank()) return scoped
         val linked = getLinkedGoogleEmail()
         if (linked.isBlank() || linked.equals(email, ignoreCase = true)) {
-            return prefs.getString("gemini_api_key", "") ?: ""
+            return prefs.getString(PrefKeys.GEMINI_API_KEY, "") ?: ""
         }
         return ""
     }
     fun setGeminiApiKey(key: String, email: String = getActiveProfileEmail()) {
-        prefs.edit().putString(profileKey("gemini_api_key", email), key.trim()).apply()
+        prefs.edit().putString(profileKey(PrefKeys.GEMINI_API_KEY, email), key.trim()).apply()
     }
 
     // Shared / generic across all profiles on the TV
-    fun getTmdbApiKey(): String = prefs.getString("tmdb_api_key", "") ?: ""
-    fun setTmdbApiKey(key: String) = prefs.edit().putString("tmdb_api_key", key.trim()).apply()
+    fun getTmdbApiKey(): String = prefs.getString(PrefKeys.TMDB_API_KEY, "") ?: ""
+    fun setTmdbApiKey(key: String) = prefs.edit().putString(PrefKeys.TMDB_API_KEY, key.trim()).apply()
 
-    fun getTmdbSessionId(): String = prefs.getString("tmdb_session_id", "") ?: ""
-    fun setTmdbSessionId(sid: String) = prefs.edit().putString("tmdb_session_id", sid.trim()).apply()
+    fun getTmdbSessionId(): String = prefs.getString(PrefKeys.TMDB_SESSION_ID, "") ?: ""
+    fun setTmdbSessionId(sid: String) = prefs.edit().putString(PrefKeys.TMDB_SESSION_ID, sid.trim()).apply()
 
     // Optional per-profile Trakt.tv cross-platform watch history sync (unique per user via OAuth Device Login!)
     fun getTraktUsername(email: String = getActiveProfileEmail()): String =
-        prefs.getString(profileKey("trakt_username", email), "").orEmpty()
+        prefs.getString(profileKey(PrefKeys.TRAKT_USERNAME, email), "").orEmpty()
     fun setTraktUsername(user: String, email: String = getActiveProfileEmail()) =
-        prefs.edit().putString(profileKey("trakt_username", email), user.trim()).apply()
+        prefs.edit().putString(profileKey(PrefKeys.TRAKT_USERNAME, email), user.trim()).apply()
 
     fun getTraktAccessToken(email: String = getActiveProfileEmail()): String =
-        prefs.getString(profileKey("trakt_access_token", email), "").orEmpty()
+        prefs.getString(profileKey(PrefKeys.TRAKT_ACCESS_TOKEN, email), "").orEmpty()
     fun setTraktAccessToken(token: String, email: String = getActiveProfileEmail()) =
-        prefs.edit().putString(profileKey("trakt_access_token", email), token.trim()).apply()
+        prefs.edit().putString(profileKey(PrefKeys.TRAKT_ACCESS_TOKEN, email), token.trim()).apply()
 
     fun getTraktRefreshToken(email: String = getActiveProfileEmail()): String =
-        prefs.getString(profileKey("trakt_refresh_token", email), "").orEmpty()
+        prefs.getString(profileKey(PrefKeys.TRAKT_REFRESH_TOKEN, email), "").orEmpty()
     fun setTraktRefreshToken(token: String, email: String = getActiveProfileEmail()) =
-        prefs.edit().putString(profileKey("trakt_refresh_token", email), token.trim()).apply()
+        prefs.edit().putString(profileKey(PrefKeys.TRAKT_REFRESH_TOKEN, email), token.trim()).apply()
 
     fun clearTraktAuth(email: String = getActiveProfileEmail()) {
         prefs.edit()
-            .remove(profileKey("trakt_access_token", email))
-            .remove(profileKey("trakt_refresh_token", email))
-            .remove(profileKey("trakt_username", email))
+            .remove(profileKey(PrefKeys.TRAKT_ACCESS_TOKEN, email))
+            .remove(profileKey(PrefKeys.TRAKT_REFRESH_TOKEN, email))
+            .remove(profileKey(PrefKeys.TRAKT_USERNAME, email))
             .apply()
     }
 
     fun getTraktClientId(email: String = getActiveProfileEmail()): String {
         val builtIn = BuildConfig.TRAKT_CLIENT_ID.trim()
         if (builtIn.isNotBlank()) return builtIn
-        val scoped = prefs.getString(profileKey("trakt_client_id", email), "").orEmpty()
+        val scoped = prefs.getString(profileKey(PrefKeys.TRAKT_CLIENT_ID, email), "").orEmpty()
         if (scoped.isNotBlank()) return scoped
-        val globalSaved = prefs.getString("trakt_app_client_id", "").orEmpty()
+        val globalSaved = prefs.getString(PrefKeys.TRAKT_APP_CLIENT_ID, "").orEmpty()
         if (globalSaved.isNotBlank()) return globalSaved
         val linked = getLinkedGoogleEmail()
         if (linked.isBlank() || linked.equals(email, ignoreCase = true)) {
-            return prefs.getString("trakt_client_id", "") ?: ""
+            return prefs.getString(PrefKeys.TRAKT_CLIENT_ID, "") ?: ""
         }
         return ""
     }
     fun setTraktClientId(id: String, email: String = getActiveProfileEmail()) =
         prefs.edit()
-            .putString(profileKey("trakt_client_id", email), id.trim())
-            .putString("trakt_app_client_id", id.trim())
+            .putString(profileKey(PrefKeys.TRAKT_CLIENT_ID, email), id.trim())
+            .putString(PrefKeys.TRAKT_APP_CLIENT_ID, id.trim())
             .apply()
 
     fun hasTraktAppCredentials(): Boolean =
@@ -115,19 +115,19 @@ class LauncherPrefs(context: Context) {
     // Trailer launch cooldown + title memory so MediaCaptureService never records preview trailers in Continue Watching
     fun markTrailerLaunched(title: String = "") {
         prefs.edit()
-            .putLong("last_trailer_launch_ms", System.currentTimeMillis())
-            .putString("last_trailer_title", TvDataProviders.normalizeWatchTitle(title))
+            .putLong(PrefKeys.LAST_TRAILER_LAUNCH_MS, System.currentTimeMillis())
+            .putString(PrefKeys.LAST_TRAILER_TITLE, TvDataProviders.normalizeWatchTitle(title))
             .apply()
     }
-    fun getLastTrailerTitle(): String = prefs.getString("last_trailer_title", "").orEmpty()
-    fun isWithinTrailerWindow(windowMs: Long = TimeUnit.MINUTES.toMillis(10)): Boolean {
-        val ts = prefs.getLong("last_trailer_launch_ms", 0L)
+    fun getLastTrailerTitle(): String = prefs.getString(PrefKeys.LAST_TRAILER_TITLE, "").orEmpty()
+    fun isWithinTrailerWindow(windowMs: Long = TimeUnit.MINUTES.toMillis(WatchThresholds.TRAILER_LAUNCH_COOLDOWN_MINUTES)): Boolean {
+        val ts = prefs.getLong(PrefKeys.LAST_TRAILER_LAUNCH_MS, 0L)
         return ts > 0L && (System.currentTimeMillis() - ts) in 0L..windowMs
     }
 
     // Per-profile Already Watched history (used to refine Gemini taste & avoid re-recommending watched titles)
     fun getWatchedTitles(email: String = getActiveProfileEmail()): List<String> {
-        val raw = prefs.getString(profileKey("watched_titles", email), "[]") ?: "[]"
+        val raw = prefs.getString(profileKey(PrefKeys.WATCHED_TITLES, email), "[]") ?: "[]"
         return runCatching {
             val arr = org.json.JSONArray(raw)
             buildList {
@@ -148,7 +148,7 @@ class LauncherPrefs(context: Context) {
         val next = (listOf(clean) + getWatchedTitles(email).filterNot { it.equals(clean, ignoreCase = true) }).take(60)
         val arr = org.json.JSONArray()
         next.forEach { arr.put(it) }
-        prefs.edit().putString(profileKey("watched_titles", email), arr.toString()).apply()
+        prefs.edit().putString(profileKey(PrefKeys.WATCHED_TITLES, email), arr.toString()).apply()
         removeSavedWatchNext(clean, email)
     }
 
@@ -156,12 +156,12 @@ class LauncherPrefs(context: Context) {
         val next = getWatchedTitles(email).filterNot { it.equals(title.trim(), ignoreCase = true) }
         val arr = org.json.JSONArray()
         next.forEach { arr.put(it) }
-        prefs.edit().putString(profileKey("watched_titles", email), arr.toString()).apply()
+        prefs.edit().putString(profileKey(PrefKeys.WATCHED_TITLES, email), arr.toString()).apply()
     }
 
     // Cached full Trakt.tv watched library per profile (prevents cold-start race with Gemini & modal "Watched" badge!)
     fun getCachedTraktWatchedTitles(email: String = getActiveProfileEmail()): List<String> {
-        val raw = prefs.getString(profileKey("trakt_watched_cache", email), "[]") ?: "[]"
+        val raw = prefs.getString(profileKey(PrefKeys.TRAKT_WATCHED_CACHE, email), "[]") ?: "[]"
         return runCatching {
             val arr = org.json.JSONArray(raw)
             buildList {
@@ -176,12 +176,12 @@ class LauncherPrefs(context: Context) {
     fun setCachedTraktWatchedTitles(titles: List<String>, email: String = getActiveProfileEmail()) {
         val arr = org.json.JSONArray()
         titles.distinct().take(1500).forEach { arr.put(it) }
-        prefs.edit().putString(profileKey("trakt_watched_cache", email), arr.toString()).apply()
+        prefs.edit().putString(profileKey(PrefKeys.TRAKT_WATCHED_CACHE, email), arr.toString()).apply()
     }
 
     // Per-profile Watch Later / Watchlist (two-way synced with Trakt.tv /sync/watchlist!)
     fun getWatchlistPicks(email: String = getActiveProfileEmail()): List<MoviePick> {
-        val raw = prefs.getString(profileKey("watchlist_picks", email), "[]") ?: "[]"
+        val raw = prefs.getString(profileKey(PrefKeys.WATCHLIST_PICKS, email), "[]") ?: "[]"
         return runCatching {
             val arr = org.json.JSONArray(raw)
             buildList {
@@ -253,64 +253,64 @@ class LauncherPrefs(context: Context) {
                     .put("access_type", p.accessType)
             )
         }
-        prefs.edit().putString(profileKey("watchlist_picks", email), arr.toString()).apply()
+        prefs.edit().putString(profileKey(PrefKeys.WATCHLIST_PICKS, email), arr.toString()).apply()
     }
 
-    fun getCityOverride(): String = prefs.getString("city_override", "") ?: ""
-    fun setCityOverride(city: String) = prefs.edit().putString("city_override", city.trim()).apply()
+    fun getCityOverride(): String = prefs.getString(PrefKeys.CITY_OVERRIDE, "") ?: ""
+    fun setCityOverride(city: String) = prefs.edit().putString(PrefKeys.CITY_OVERRIDE, city.trim()).apply()
 
-    fun getCustomProfileName(): String = prefs.getString("custom_profile_name", "Living Room") ?: "Living Room"
-    fun setCustomProfileName(name: String) = prefs.edit().putString("custom_profile_name", name.trim()).apply()
+    fun getCustomProfileName(): String = prefs.getString(PrefKeys.CUSTOM_PROFILE_NAME, PrefKeys.DEFAULT_PROFILE_NAME) ?: PrefKeys.DEFAULT_PROFILE_NAME
+    fun setCustomProfileName(name: String) = prefs.edit().putString(PrefKeys.CUSTOM_PROFILE_NAME, name.trim()).apply()
 
-    fun getLinkedGoogleEmail(): String = prefs.getString("linked_google_email", "") ?: ""
-    fun setLinkedGoogleEmail(email: String) = prefs.edit().putString("linked_google_email", email.trim()).apply()
+    fun getLinkedGoogleEmail(): String = prefs.getString(PrefKeys.LINKED_GOOGLE_EMAIL, "") ?: ""
+    fun setLinkedGoogleEmail(email: String) = prefs.edit().putString(PrefKeys.LINKED_GOOGLE_EMAIL, email.trim()).apply()
 
     // Cached real first name (given_name) fetched from the user's Google Account (per email)
     fun getCachedGoogleFirstName(email: String): String =
-        prefs.getString(profileKey("google_given_name", email), "").orEmpty()
+        prefs.getString(profileKey(PrefKeys.GOOGLE_GIVEN_NAME, email), "").orEmpty()
     fun setCachedGoogleFirstName(email: String, firstName: String) {
         val clean = firstName.trim()
         if (clean.isNotBlank()) {
-            prefs.edit().putString(profileKey("google_given_name", email), clean).apply()
+            prefs.edit().putString(profileKey(PrefKeys.GOOGLE_GIVEN_NAME, email), clean).apply()
         }
     }
 
     fun getTheme(): LauncherTheme {
-        val raw = prefs.getString("theme_name", LauncherTheme.STOCK_FUTURE.name)
+        val raw = prefs.getString(PrefKeys.THEME_NAME, LauncherTheme.STOCK_FUTURE.name)
         return runCatching { LauncherTheme.valueOf(raw ?: "") }.getOrDefault(LauncherTheme.STOCK_FUTURE)
     }
 
-    fun setTheme(theme: LauncherTheme) = prefs.edit().putString("theme_name", theme.name).apply()
+    fun setTheme(theme: LauncherTheme) = prefs.edit().putString(PrefKeys.THEME_NAME, theme.name).apply()
 
     fun getBackgroundMode(): BackgroundMode {
-        val raw = prefs.getString("background_mode", BackgroundMode.LIVE_WEATHER.name)
+        val raw = prefs.getString(PrefKeys.BACKGROUND_MODE, BackgroundMode.LIVE_WEATHER.name)
         return runCatching { BackgroundMode.valueOf(raw ?: "") }.getOrDefault(BackgroundMode.LIVE_WEATHER)
     }
-    fun setBackgroundMode(mode: BackgroundMode) = prefs.edit().putString("background_mode", mode.name).apply()
+    fun setBackgroundMode(mode: BackgroundMode) = prefs.edit().putString(PrefKeys.BACKGROUND_MODE, mode.name).apply()
 
-    fun getAllowReviewSpoilers(): Boolean = prefs.getBoolean("allow_review_spoilers", false)
-    fun setAllowReviewSpoilers(allow: Boolean) = prefs.edit().putBoolean("allow_review_spoilers", allow).apply()
+    fun getAllowReviewSpoilers(): Boolean = prefs.getBoolean(PrefKeys.ALLOW_REVIEW_SPOILERS, false)
+    fun setAllowReviewSpoilers(allow: Boolean) = prefs.edit().putBoolean(PrefKeys.ALLOW_REVIEW_SPOILERS, allow).apply()
 
     fun getGeminiModelId(): String {
-        val raw = prefs.getString("gemini_model_id", "").orEmpty().trim()
+        val raw = prefs.getString(PrefKeys.GEMINI_MODEL_ID, "").orEmpty().trim()
         if (raw.isNotBlank()) return raw
         // Migrate legacy enum-based preference if present
-        return when (prefs.getString("gemini_model_option", "")) {
+        return when (prefs.getString(PrefKeys.LEGACY_GEMINI_MODEL_OPTION, "")) {
             "FLASH_25" -> "gemini-2.5-flash"
             "PRO_25" -> "gemini-2.5-pro"
             else -> GeminiModelOption.DEFAULT.modelId
         }
     }
-    fun setGeminiModelId(modelId: String) = prefs.edit().putString("gemini_model_id", modelId.trim()).apply()
+    fun setGeminiModelId(modelId: String) = prefs.edit().putString(PrefKeys.GEMINI_MODEL_ID, modelId.trim()).apply()
 
     fun getReasoningEffort(): ReasoningEffort {
-        val raw = prefs.getString("gemini_reasoning_effort", ReasoningEffort.AUTO.name)
+        val raw = prefs.getString(PrefKeys.GEMINI_REASONING_EFFORT, ReasoningEffort.AUTO.name)
         return runCatching { ReasoningEffort.valueOf(raw ?: "") }.getOrDefault(ReasoningEffort.AUTO)
     }
-    fun setReasoningEffort(effort: ReasoningEffort) = prefs.edit().putString("gemini_reasoning_effort", effort.name).apply()
+    fun setReasoningEffort(effort: ReasoningEffort) = prefs.edit().putString(PrefKeys.GEMINI_REASONING_EFFORT, effort.name).apply()
 
     fun getCachedGeminiModels(): List<GeminiModelOption> {
-        val raw = prefs.getString("cached_gemini_models", "[]") ?: "[]"
+        val raw = prefs.getString(PrefKeys.CACHED_GEMINI_MODELS, PrefKeys.EMPTY_JSON_ARRAY) ?: PrefKeys.EMPTY_JSON_ARRAY
         return runCatching {
             val arr = org.json.JSONArray(raw)
             buildList {
@@ -341,12 +341,12 @@ class LauncherPrefs(context: Context) {
                     .put("subtitle", m.subtitle)
             )
         }
-        prefs.edit().putString("cached_gemini_models", arr.toString()).apply()
+        prefs.edit().putString(PrefKeys.CACHED_GEMINI_MODELS, arr.toString()).apply()
     }
 
     // Per-profile cached Gemini Viewer Persona so the profile bio is populated immediately on launch
     fun getCachedGeminiPersona(email: String = getActiveProfileEmail()): GeminiViewerPersona {
-        val raw = prefs.getString(profileKey("gemini_persona_cache", email), "").orEmpty()
+        val raw = prefs.getString(profileKey(PrefKeys.CACHED_GEMINI_PERSONA, email), "").orEmpty()
         if (raw.isBlank()) return GeminiViewerPersona()
         return runCatching {
             val o = JSONObject(raw)
@@ -368,12 +368,12 @@ class LauncherPrefs(context: Context) {
             .put("tonight_plan", persona.tonightPlan)
             .put("hero_title", persona.heroTitle)
             .put("hero_subtitle", persona.heroSubtitle)
-        prefs.edit().putString(profileKey("gemini_persona_cache", email), o.toString()).apply()
+        prefs.edit().putString(profileKey(PrefKeys.CACHED_GEMINI_PERSONA, email), o.toString()).apply()
     }
 
     // Per-profile cached Gemini picks & brief cards so switching profiles is instant and never re-calls Gemini automatically
     fun getCachedGeminiPicks(email: String = getActiveProfileEmail()): List<MoviePick> {
-        val raw = prefs.getString(profileKey("gemini_picks_cache", email), "[]") ?: "[]"
+        val raw = prefs.getString(profileKey(PrefKeys.CACHED_GEMINI_PICKS, email), "[]") ?: "[]"
         return runCatching {
             val arr = org.json.JSONArray(raw)
             buildList {
@@ -419,11 +419,11 @@ class LauncherPrefs(context: Context) {
                     .put("access_type", p.accessType)
             )
         }
-        prefs.edit().putString(profileKey("gemini_picks_cache", email), arr.toString()).apply()
+        prefs.edit().putString(profileKey(PrefKeys.CACHED_GEMINI_PICKS, email), arr.toString()).apply()
     }
 
     fun getCachedGeminiCards(email: String = getActiveProfileEmail()): List<InsightCard> {
-        val raw = prefs.getString(profileKey("gemini_cards_cache", email), "[]") ?: "[]"
+        val raw = prefs.getString(profileKey(PrefKeys.CACHED_GEMINI_CARDS, email), "[]") ?: "[]"
         return runCatching {
             val arr = org.json.JSONArray(raw)
             buildList {
@@ -453,28 +453,28 @@ class LauncherPrefs(context: Context) {
                     .put("action_package", c.actionPackage)
             )
         }
-        prefs.edit().putString(profileKey("gemini_cards_cache", email), arr.toString()).apply()
+        prefs.edit().putString(profileKey(PrefKeys.CACHED_GEMINI_CARDS, email), arr.toString()).apply()
     }
 
-    fun getPinnedPackages(): Set<String> = prefs.getStringSet("pinned_pkgs", emptySet()) ?: emptySet()
+    fun getPinnedPackages(): Set<String> = prefs.getStringSet(PrefKeys.PINNED_PACKAGES, emptySet()) ?: emptySet()
 
     fun togglePinned(pkg: String) {
         val next = getPinnedPackages().toMutableSet()
         if (next.contains(pkg)) next.remove(pkg) else next.add(pkg)
-        prefs.edit().putStringSet("pinned_pkgs", next).apply()
+        prefs.edit().putStringSet(PrefKeys.PINNED_PACKAGES, next).apply()
     }
 
-    fun getLaunchCount(pkg: String): Long = prefs.getLong("launch_$pkg", 0L)
+    fun getLaunchCount(pkg: String): Long = prefs.getLong("${PrefKeys.LAUNCH_COUNT_PREFIX}$pkg", 0L)
     fun recordLaunch(pkg: String) {
-        prefs.edit().putLong("launch_$pkg", getLaunchCount(pkg) + 1L).apply()
+        prefs.edit().putLong("${PrefKeys.LAUNCH_COUNT_PREFIX}$pkg", getLaunchCount(pkg) + 1L).apply()
     }
 
     fun getSavedWatchNext(email: String = getActiveProfileEmail()): List<WatchNextItem> {
-        val k = profileKey("saved_watch_next", email)
+        val k = profileKey(PrefKeys.SAVED_WATCH_NEXT, email)
         val raw = prefs.getString(k, null)
             ?: if (getLinkedGoogleEmail().isBlank() || getLinkedGoogleEmail().equals(email, ignoreCase = true)) {
-                prefs.getString("saved_watch_next", "[]") ?: "[]"
-            } else "[]"
+                prefs.getString(PrefKeys.SAVED_WATCH_NEXT, PrefKeys.EMPTY_JSON_ARRAY) ?: PrefKeys.EMPTY_JSON_ARRAY
+            } else PrefKeys.EMPTY_JSON_ARRAY
         val parsed = runCatching {
             val arr = org.json.JSONArray(raw)
             buildList {
@@ -545,7 +545,7 @@ class LauncherPrefs(context: Context) {
                     .put("last_engaged_ms", w.lastEngagedMs)
             )
         }
-        prefs.edit().putString(profileKey("saved_watch_next", email), arr.toString()).apply()
+        prefs.edit().putString(profileKey(PrefKeys.SAVED_WATCH_NEXT, email), arr.toString()).apply()
     }
 }
 

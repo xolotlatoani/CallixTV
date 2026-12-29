@@ -99,7 +99,7 @@ internal fun AppsTabContent(
     onTogglePinMode: () -> Unit,
     onAppClick: (InstalledApp) -> Unit
 ) {
-    val cats = listOf("ALL", "STREAMING", "MUSIC", "SYSTEM")
+    val cats = AppCategory.FILTER_TABS.map { it.code }
     LaunchedEffect(scrollToTopSignal) {
         if (scrollToTopSignal > 0L) listState.animateScrollToItem(0)
     }
@@ -134,7 +134,7 @@ internal fun AppsTabContent(
             }
         }
 
-        val rows = homeState.apps.chunked(5)
+        val rows = homeState.apps.chunked(UiConstants.APPS_GRID_COLUMNS)
         items(rows) { rowApps ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -149,7 +149,7 @@ internal fun AppsTabContent(
                         onClick = { onAppClick(app) }
                     )
                 }
-                repeat(5 - rowApps.size) { Spacer(modifier = Modifier.weight(1f)) }
+                repeat(UiConstants.APPS_GRID_COLUMNS - rowApps.size) { Spacer(modifier = Modifier.weight(1f)) }
             }
         }
     }

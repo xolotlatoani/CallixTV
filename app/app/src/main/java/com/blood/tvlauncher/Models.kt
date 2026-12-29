@@ -43,7 +43,7 @@ data class SystemTelemetry(
 data class InstalledApp(
     val packageName: String,
     val label: String,
-    val category: String = "OTHER",
+    val category: String = AppCategory.OTHER.code,
     val isMedia: Boolean = false,
     val isPinned: Boolean = false,
     val launchCount: Long = 0,
@@ -73,7 +73,7 @@ data class MoviePick(
     val title: String,
     val year: String,
     val genre: String,
-    val mediaType: String = "MOVIE",
+    val mediaType: String = MediaKind.MOVIE.apiValue,
     val platform: String,
     val matchPct: Long,
     val reason: String,
@@ -150,7 +150,7 @@ data class HeroSpotlight(
 data class HomeUiState(
     val greeting: String = "Welcome",
     val subtitle: String = "Loading...",
-    val engineBadge: String = "Blood 0.0.26 (wasm32)",
+    val engineBadge: String = EngineConfig.ENGINE_BADGE_VERSION,
     val hero: HeroSpotlight = HeroSpotlight(),
     val insights: List<InsightCard> = emptyList(),
     val moviePicks: List<MoviePick> = emptyList(),
@@ -358,9 +358,9 @@ object LauncherJson {
                         title = item.optString("title", ""),
                         year = item.optString("year", ""),
                         genre = item.optString("genre", ""),
-                        mediaType = item.optString("media_type", "MOVIE"),
+                        mediaType = item.optString("media_type", MediaKind.MOVIE.apiValue),
                         platform = item.optString("platform", ""),
-                        matchPct = item.optLong("match_pct", 90L),
+                        matchPct = item.optLong("match_pct", WatchThresholds.DEFAULT_MATCH_PCT),
                         reason = item.optString("reason", ""),
                         actionPackage = item.optString("action_package", "")
                     )
@@ -396,7 +396,7 @@ object LauncherJson {
                     InstalledApp(
                         packageName = pkg,
                         label = item.optString("label", existing?.label ?: pkg),
-                        category = item.optString("category", existing?.category ?: "OTHER"),
+                        category = item.optString("category", existing?.category ?: AppCategory.OTHER.code),
                         isMedia = item.optBoolean("is_media", existing?.isMedia ?: false),
                         isPinned = item.optBoolean("is_pinned", existing?.isPinned ?: false),
                         launchCount = item.optLong("launch_count", existing?.launchCount ?: 0L),
@@ -413,7 +413,7 @@ object LauncherJson {
         return HomeUiState(
             greeting = obj.optString("greeting", "Welcome"),
             subtitle = obj.optString("subtitle", ""),
-            engineBadge = obj.optString("engine_badge", "Blood 0.0.26 (wasm32)"),
+            engineBadge = obj.optString("engine_badge", EngineConfig.ENGINE_BADGE_VERSION),
             hero = hero,
             insights = insights,
             moviePicks = picks,

@@ -738,7 +738,10 @@ object TvDataProviders {
             if (isTrailerTitle(item.title, item.subtitle)) continue
             if (isYouTubeKidsContent(item.title, item.subtitle, item.appPackage)) continue
             // Enforce 10%..89% watched for auto-captured titles (manual "+ Play Next" items use id "saved_...")
-            if (!item.id.startsWith("saved_") && (item.progressPct < 10L || item.progressPct >= 90L)) continue
+            if (!item.id.startsWith(UiConstants.SAVED_WATCH_NEXT_ID_PREFIX) &&
+                (item.progressPct < WatchThresholds.MIN_CONTINUE_WATCHING_PROGRESS_PCT ||
+                    item.progressPct >= WatchThresholds.MAX_CONTINUE_WATCHING_PROGRESS_PCT)
+            ) continue
             val key = normalizeWatchTitle(item.title)
             if (key.isBlank() || watchedNormalized.contains(key)) continue
             val prev = byKey[key]

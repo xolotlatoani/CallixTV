@@ -281,14 +281,14 @@ private fun FuturisticBloodTvApp(
     var geminiJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var becauseYouWatchedTitle by remember { mutableStateOf("") }
     var becauseYouWatchedPicks by remember { mutableStateOf<List<MoviePick>>(emptyList()) }
-    var appCategory by remember { mutableStateOf("ALL") }
+    var appCategory by remember { mutableStateOf(AppCategory.ALL.code) }
     var pinMode by remember { mutableStateOf(false) }
     var clockText by remember { mutableStateOf("") }
     var dateText by remember { mutableStateOf("") }
     var homeState by remember { mutableStateOf(HomeUiState()) }
     var discoverPrompt by remember { mutableStateOf("") }
-    var discoverMood by remember { mutableStateOf("All") }
-    var discoverPlatform by remember { mutableStateOf("All") }
+    var discoverMood by remember { mutableStateOf(UiConstants.DISCOVER_ALL_FILTER) }
+    var discoverPlatform by remember { mutableStateOf(UiConstants.DISCOVER_ALL_FILTER) }
     var discoverPageSeed by remember { mutableIntStateOf(0) }
     var liveSearchResults by remember { mutableStateOf<List<MoviePick>>(emptyList()) }
     var isSearchingLive by remember { mutableStateOf(false) }
@@ -325,7 +325,7 @@ private fun FuturisticBloodTvApp(
     var profileNameDraft by remember { mutableStateOf(prefs.getCustomProfileName()) }
 
     val activeProfile = profiles.getOrElse(activeProfileIdx) {
-        ProfileInfo(prefs.getCustomProfileName(), "tv.local", false)
+        ProfileInfo(prefs.getCustomProfileName(), PrefKeys.LOCAL_PROFILE_EMAIL, false)
     }
     LaunchedEffect(activeProfile.email) {
         prefs.setActiveProfileEmail(activeProfile.email)
@@ -391,7 +391,7 @@ private fun FuturisticBloodTvApp(
             val intent = AccountManager.newChooseAccountIntent(
                 null,
                 null,
-                arrayOf("com.google"),
+                arrayOf(NetworkConfig.GOOGLE_ACCOUNT_TYPE),
                 null,
                 null,
                 null,
@@ -405,13 +405,13 @@ private fun FuturisticBloodTvApp(
 
     // Live clock ticker
     LaunchedEffect(Unit) {
-        val timeFmt = SimpleDateFormat("h:mm a", Locale.getDefault())
-        val dayFmt = SimpleDateFormat("EEE, MMM d", Locale.getDefault())
+        val timeFmt = SimpleDateFormat(UiConstants.TIME_FORMAT_CLOCK, Locale.getDefault())
+        val dayFmt = SimpleDateFormat(UiConstants.TIME_FORMAT_DATE, Locale.getDefault())
         while (true) {
             val now = Date()
             clockText = timeFmt.format(now)
             dateText = dayFmt.format(now)
-            delay(30_000L)
+            delay(UiConstants.CLOCK_REFRESH_INTERVAL_MS)
         }
     }
 
@@ -466,7 +466,7 @@ private fun FuturisticBloodTvApp(
             // Enrich Top Picks with real HD movie/show thumbnails & synopses asynchronously (uses TMDB when set!)
             val enrichedRaw = TvDataProviders.enrichMoviePicksWithArtwork(personalizedPicks, prefs.getTmdbApiKey(), apps)
             // Drop recommendations whose live TMDB check shows an uninstalled service (e.g. FuboTV)
-            val enriched = enrichedRaw.filterNot { it.accessType.equals("EXTRA SUB", ignoreCase = true) }
+            val enriched = enrichedRaw.filterNot { ContentAccessType.fromRaw(it.accessType) == ContentAccessType.EXTRA_SUB }
                 .ifEmpty { enrichedRaw }
             homeState = homeState.copy(moviePicks = enriched)
         }
@@ -586,7 +586,7 @@ private fun FuturisticBloodTvApp(
                 val localCards = TvDataProviders.buildLocalPersonalInsights(
                     activeProfile, wx, cal, usage, telemetry, curHour, watchNext.size
                 )
-                val aiTaggedCards = bundle.insights.map { it.copy(tag = "✦ AI • ${it.tag}") }
+                val aiTaggedCards = bundle.insights.map { it.copy(tag = "${UiConstants.AI_REASON_BADGE_PREFIX} • ${it.tag}") }
                 val mergedInsights = localCards + aiTaggedCards
                 val tvPicks = tvPicksRes.getOrDefault(emptyList())
                 val mergedPicks = (bundle.moviePicks + tvPicks + geminiMoviePicks)
@@ -673,7 +673,7 @@ private fun FuturisticBloodTvApp(
             selectedInsight = null
             showSettings = false
             lastBackPressMs = now
-        } else if (now - lastBackPressMs <= 1_800L) {
+        } else if (now - lastBackPressMs <= UiConstants.DOUBLE_BACK_SCROLL_TOP_WINDOW_MS) {
             lastBackPressMs = 0L
             scrollToTopSignal = now
         } else {
@@ -701,14 +701,14 @@ private fun FuturisticBloodTvApp(
         watchLaterPicks = localWatchlist
         val fbPkgInit = loadedApps.firstOrNull { it.isMedia && !it.packageName.contains("youtube", true) }?.packageName
             ?: loadedApps.firstOrNull { it.isMedia }?.packageName.orEmpty()
-        val localWatchedPicks = prefs.getWatchedTitles(activeProfile.email).shuffled().take(16).map { title ->
+        val localWatchedPicks = prefs.getWatchedTitles(activeProfile.email).shuffled().take(UiConstants.WATCH_AGAIN_LOCAL_SEED_LIMIT).map { title ->
             MoviePick(
                 title = title,
                 year = "Watched",
                 genre = "Watched Before",
-                mediaType = "MOVIE",
+                mediaType = MediaKind.MOVIE.apiValue,
                 platform = "Watch Again",
-                matchPct = 95L,
+                matchPct = WatchThresholds.WATCH_AGAIN_MATCH_PCT,
                 reason = "From your local watch history",
                 actionPackage = fbPkgInit
             )
@@ -930,7 +930,7 @@ private fun FuturisticBloodTvApp(
             discoverPageSeed = nextSeed
             val baseRaw = TvDataProviders.discoverByGenre(discoverMood, nextSeed, rawApps, prefs.getTmdbApiKey())
             val base = TvDataProviders.enrichMoviePicksWithArtwork(baseRaw, prefs.getTmdbApiKey())
-            val aiPicks = homeState.moviePicks.filter { it.reason.startsWith("✦ AI") }
+            val aiPicks = homeState.moviePicks.filter { it.reason.startsWith(UiConstants.AI_REASON_BADGE_PREFIX) }
             liveSearchResults = (aiPicks + base).distinctBy { "${it.mediaType}:${it.title.lowercase(Locale.US)}" }
             isSearchingLive = false
         }
@@ -1101,7 +1101,7 @@ private fun FuturisticBloodTvApp(
                             isSearchingLive = true
                             val baseRaw = TvDataProviders.discoverByGenre(mood, nextSeed, rawApps, prefs.getTmdbApiKey())
                             val base = TvDataProviders.enrichMoviePicksWithArtwork(baseRaw, prefs.getTmdbApiKey())
-                            val existingAi = homeState.moviePicks.filter { it.reason.startsWith("✦ AI") }
+                            val existingAi = homeState.moviePicks.filter { it.reason.startsWith(UiConstants.AI_REASON_BADGE_PREFIX) }
                             liveSearchResults = (existingAi + base).distinctBy { "${it.mediaType}:${it.title.lowercase(Locale.US)}" }
                             isSearchingLive = false
                         }
@@ -1117,7 +1117,7 @@ private fun FuturisticBloodTvApp(
                             } else {
                                 val baseRaw = TvDataProviders.discoverByGenre(discoverMood, nextSeed, rawApps, prefs.getTmdbApiKey())
                                 val base = TvDataProviders.enrichMoviePicksWithArtwork(baseRaw, prefs.getTmdbApiKey())
-                                val existingAi = homeState.moviePicks.filter { it.reason.startsWith("✦ AI") }
+                                val existingAi = homeState.moviePicks.filter { it.reason.startsWith(UiConstants.AI_REASON_BADGE_PREFIX) }
                                 liveSearchResults = (existingAi + base).distinctBy { "${it.mediaType}:${it.title.lowercase(Locale.US)}" }
                             }
                             isSearchingLive = false
@@ -1867,7 +1867,7 @@ private fun FuturisticBloodTvApp(
                             }
                             val watchLbl = if (totalWatchMins >= 60L) "${totalWatchMins / 60}h" else "${totalWatchMins}m"
                             val aiInsightCards = homeState.insights.filter { it.tag.contains("AI", ignoreCase = true) }
-                            val aiPicksList = homeState.moviePicks.filter { it.reason.startsWith("✦ AI") }
+                            val aiPicksList = homeState.moviePicks.filter { it.reason.startsWith(UiConstants.AI_REASON_BADGE_PREFIX) }
                             val topGenres = (if (aiPicksList.isNotEmpty()) aiPicksList else homeState.moviePicks)
                                 .map { it.genre.substringBefore(" /").trim() }
                                 .filter { it.isNotBlank() }
@@ -2217,7 +2217,7 @@ private fun FuturisticBloodTvApp(
                 isModalDetailsLoading = false
                 // On-demand personalized AI "Why It Matched You" when clicking a non-AI title (non-blocking!)
                 val gKey = prefs.getGeminiApiKey(activeProfile.email)
-                val alreadyHasUniqueAiReason = pick.reason.trim().startsWith("✦ AI")
+                val alreadyHasUniqueAiReason = pick.reason.trim().startsWith(UiConstants.AI_REASON_BADGE_PREFIX)
                 if (gKey.isNotBlank() && !alreadyHasUniqueAiReason) {
                     isAiReasonLoading = true
                     gemini.generateTitleMatchInsight(
@@ -2235,7 +2235,7 @@ private fun FuturisticBloodTvApp(
                         fallbackModelIds = availableGeminiModels.map { it.modelId },
                         thinkingLevel = reasoningEffort.apiValue
                     ).onSuccess { insight ->
-                        if (insight.isNotBlank()) onDemandAiReason = "✦ AI • $insight"
+                        if (insight.isNotBlank()) onDemandAiReason = "${UiConstants.AI_REASON_BADGE_PREFIX} • $insight"
                     }
                     isAiReasonLoading = false
                 }
@@ -2244,14 +2244,14 @@ private fun FuturisticBloodTvApp(
 
         val effectivePlatform = providerInfo?.platform?.ifBlank { pick.platform } ?: pick.platform
         val effectivePackage = providerInfo?.actionPackage?.ifBlank { pick.actionPackage } ?: pick.actionPackage
-        val effectiveAccess = (providerInfo?.accessType?.ifBlank { pick.accessType } ?: pick.accessType).uppercase(Locale.US)
-        val isRentOrBuy = effectiveAccess.contains("RENT") || effectiveAccess.contains("BUY")
-        val isAddOn = effectiveAccess == "ADD-ON"
-        val isExtraSub = effectiveAccess == "EXTRA SUB"
+        val effectiveAccessType = ContentAccessType.fromRaw(providerInfo?.accessType?.ifBlank { pick.accessType } ?: pick.accessType)
+        val isRentOrBuy = effectiveAccessType.isRentOrBuy
+        val isAddOn = effectiveAccessType == ContentAccessType.ADD_ON
+        val isExtraSub = effectiveAccessType == ContentAccessType.EXTRA_SUB
         val platformColor = platformAccentColor(effectivePlatform, theme.secondaryGlow)
         val ratingOutOf10 = reviewsBundle?.communityScore?.let {
             String.format(Locale.US, "%.1f", it)
-        } ?: String.format(Locale.US, "%.1f", (pick.matchPct.coerceIn(70L, 99L) / 10.0))
+        } ?: String.format(Locale.US, "%.1f", (pick.matchPct.coerceIn(WatchThresholds.MIN_DISPLAY_MATCH_PCT, WatchThresholds.MAX_DISPLAY_MATCH_PCT) / 10.0))
         val ratingSourceSuffix = reviewsBundle?.source?.takeIf { it.isNotBlank() && reviewsBundle?.communityScore != null }
             ?.let { " ($it)" } ?: ""
         val ratingColor = when (contentRating.uppercase(Locale.US)) {
@@ -2270,7 +2270,7 @@ private fun FuturisticBloodTvApp(
 
         val watchButtonFocusRequester = remember(pick.title) { androidx.compose.ui.focus.FocusRequester() }
         LaunchedEffect(pick.title) {
-            delay(60L)
+            delay(UiConstants.MODAL_INITIAL_FOCUS_DELAY_MS)
             runCatching { watchButtonFocusRequester.requestFocus() }
         }
 
@@ -2281,8 +2281,8 @@ private fun FuturisticBloodTvApp(
             // Spacious cinema modal with generous breathing room
             Box(
                 modifier = Modifier
-                    .width(856.dp)
-                    .height(540.dp)
+                    .width(UiConstants.MODAL_WIDTH_DP.dp)
+                    .height(UiConstants.MODAL_HEIGHT_DP.dp)
                     .clip(RoundedCornerShape(24.dp))
                     .background(Color(0xFF0A0E18))
                     .border(1.5.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(24.dp))
@@ -2326,7 +2326,7 @@ private fun FuturisticBloodTvApp(
 
                 // Foreground Content (fixed-height Column so toggling Full Description never flashes the backdrop!)
                 val descText = resolvedOverview.ifBlank { "Loading full description..." }
-                val isLongDesc = descText.length > 160
+                val isLongDesc = descText.length > UiConstants.LONG_DESCRIPTION_CHAR_THRESHOLD
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -2349,12 +2349,13 @@ private fun FuturisticBloodTvApp(
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             HudChip(effectivePlatform.uppercase(), platformColor)
-                            when {
-                                isAddOn -> HudChip("➕ ADD-ON REQUIRED", Color(0xFFF59E0B))
-                                isExtraSub -> HudChip("EXTRA SUBSCRIPTION", Color(0xFFA855F7))
-                                isRentOrBuy -> HudChip("💲 $effectiveAccess", Color(0xFFFBBF24))
-                                effectiveAccess == "INCLUDED" -> HudChip("✓ INCLUDED", Color(0xFF4ADE80))
-                                effectiveAccess == "FREE" -> HudChip("✓ FREE", Color(0xFF38BDF8))
+                            when (effectiveAccessType) {
+                                ContentAccessType.ADD_ON -> HudChip(ContentAccessType.ADD_ON.badgeLabel, Color(0xFFF59E0B))
+                                ContentAccessType.EXTRA_SUB -> HudChip(ContentAccessType.EXTRA_SUB.badgeLabel, Color(0xFFA855F7))
+                                ContentAccessType.RENT_OR_BUY -> HudChip(ContentAccessType.RENT_OR_BUY.badgeLabel, Color(0xFFFBBF24))
+                                ContentAccessType.INCLUDED -> HudChip(ContentAccessType.INCLUDED.badgeLabel, Color(0xFF4ADE80))
+                                ContentAccessType.FREE -> HudChip(ContentAccessType.FREE.badgeLabel, Color(0xFF38BDF8))
+                                ContentAccessType.UNKNOWN -> Unit
                             }
                             HudChip("★ $ratingOutOf10 / 10$ratingSourceSuffix", Color(0xFFFACC15))
                             HudChip("${pick.matchPct}% MATCH", Color(0xFF4ADE80))
@@ -2423,13 +2424,13 @@ private fun FuturisticBloodTvApp(
                                             when (ev.nativeKeyEvent.keyCode) {
                                                 android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
                                                     if (revScroll.value < revScroll.maxValue) {
-                                                        scope.launch { revScroll.animateScrollTo((revScroll.value + 120).coerceAtMost(revScroll.maxValue)) }
+                                                        scope.launch { revScroll.animateScrollTo((revScroll.value + UiConstants.MODAL_SCROLL_STEP_PX).coerceAtMost(revScroll.maxValue)) }
                                                         true
                                                     } else false
                                                 }
                                                 android.view.KeyEvent.KEYCODE_DPAD_UP -> {
                                                     if (revScroll.value > 0) {
-                                                        scope.launch { revScroll.animateScrollTo((revScroll.value - 120).coerceAtLeast(0)) }
+                                                        scope.launch { revScroll.animateScrollTo((revScroll.value - UiConstants.MODAL_SCROLL_STEP_PX).coerceAtLeast(0)) }
                                                         true
                                                     } else false
                                                 }
@@ -2481,9 +2482,9 @@ private fun FuturisticBloodTvApp(
                             val cleanReason = pick.reason.trim().removeSuffix("…").removeSuffix("...").trim()
                             val cleanDesc = descText.trim()
                             val isDuplicateOfOverview = cleanReason.isNotBlank() && cleanDesc.isNotBlank() && (
-                                cleanDesc.startsWith(cleanReason.take(36), ignoreCase = true) ||
+                                cleanDesc.startsWith(cleanReason.take(UiConstants.DUPLICATE_OVERVIEW_PREFIX_LEN), ignoreCase = true) ||
                                 cleanDesc.contains(cleanReason, ignoreCase = true) ||
-                                cleanReason.startsWith(cleanDesc.take(36), ignoreCase = true)
+                                cleanReason.startsWith(cleanDesc.take(UiConstants.DUPLICATE_OVERVIEW_PREFIX_LEN), ignoreCase = true)
                             )
                             val canScrollDetails = detailsScrollState.maxValue > 0
                             Column(
@@ -2795,7 +2796,7 @@ private fun FuturisticBloodTvApp(
                                         }
                                     }
                                 )
-                                for (seasonNum in showSeasonsList.take(20)) {
+                                for (seasonNum in showSeasonsList.take(WatchThresholds.MAX_SEASON_PILLS_DISPLAYED)) {
                                     val sWatched = watchedSeasonsSet.contains(seasonNum)
                                     CyberPill(
                                         label = if (sWatched) "✓ S$seasonNum" else "S$seasonNum",
@@ -2852,7 +2853,7 @@ private fun FuturisticBloodTvApp(
                             accent = Color(0xFFFF0033),
                             onClick = {
                                 val url = trailerUrl.ifBlank {
-                                    "https://www.youtube.com/results?search_query=${android.net.Uri.encode("${pick.title} ${pick.year} official trailer")}"
+                                    "${NetworkConfig.YOUTUBE_TRAILER_SEARCH_BASE_URL}${android.net.Uri.encode("${pick.title} ${pick.year} official trailer")}"
                                 }
                                 val mainEmail = profiles.firstOrNull { it.isGoogleAccount }?.email ?: activeProfile.email
                                 TvDataProviders.launchTrailer(context, url, pick.title, mainEmail)
@@ -2965,7 +2966,7 @@ private fun FuturisticBloodTvApp(
                                     actionPackage = effectivePackage,
                                     posterUrl = resolvedPoster,
                                     overview = resolvedOverview,
-                                    accessType = effectiveAccess
+                                    accessType = effectiveAccessType.code
                                 )
                                 val traktTok = prefs.getTraktAccessToken(activeProfile.email)
                                 val traktCid = prefs.getTraktClientId(activeProfile.email)
@@ -3002,7 +3003,7 @@ private fun FuturisticBloodTvApp(
     // Standardized CallixModal: Long-Press App Options (Open, Pin, Clear Cache/Data, Uninstall)
     selectedAppForOptions?.let { app ->
         val modalOpenedAtMs = remember(app.packageName) { android.os.SystemClock.elapsedRealtime() }
-        fun isAccidentalRelease(): Boolean = (android.os.SystemClock.elapsedRealtime() - modalOpenedAtMs) < 550L
+        fun isAccidentalRelease(): Boolean = (android.os.SystemClock.elapsedRealtime() - modalOpenedAtMs) < UiConstants.MODAL_ACTION_RELEASE_GUARD_MS
         CallixModal(
             badge = "APP OPTIONS  •  ${app.category}",
             title = app.label,

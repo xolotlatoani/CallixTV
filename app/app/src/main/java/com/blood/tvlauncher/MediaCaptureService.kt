@@ -116,7 +116,7 @@ class MediaCaptureService : NotificationListenerService() {
         val lastTrailer = prefs.getLastTrailerTitle()
         val matchesLaunchedTrailer = lastTrailer.isNotBlank() &&
             (normTitle == lastTrailer || normTitle.contains(lastTrailer) || lastTrailer.contains(normTitle))
-        if (prefs.isWithinTrailerWindow() && (pkg.contains("youtube", ignoreCase = true) || durationMs in 1L..300_000L || matchesLaunchedTrailer)) {
+        if (prefs.isWithinTrailerWindow() && (pkg.contains("youtube", ignoreCase = true) || durationMs in 1L..WatchThresholds.SHORT_TRAILER_MAX_DURATION_MS || matchesLaunchedTrailer)) {
             return
         }
 
@@ -131,11 +131,11 @@ class MediaCaptureService : NotificationListenerService() {
                 subtitleRaw.contains("Full Movie", ignoreCase = true) ||
                 Regex("\\b(S\\d{1,2}E\\d{1,3}|Season\\s+\\d+|Episode\\s+\\d+)\\b", RegexOption.IGNORE_CASE)
                     .containsMatchIn("$title $subtitleRaw") ||
-                durationMs >= 4_500_000L // >= 75 min feature-length film
+                durationMs >= WatchThresholds.YOUTUBE_FEATURE_FILM_MIN_DURATION_MS
             )
 
         // Only auto-mark as Already Watched once the user finishes >= 80% of a real show/movie (> 8 min)
-        if (durationMs >= 480_000L && pct >= 80L) {
+        if (durationMs >= WatchThresholds.AUTO_SCROBBLE_MIN_DURATION_MS && pct >= WatchThresholds.AUTO_SCROBBLE_COMPLETION_PCT) {
             // Treat YouTube Movies/TV shows just like Netflix/Max/Hulu; ignore regular YouTube videos for movie/TV history
             if (!isYouTube || isYouTubeMovieOrShow) {
                 prefs.markTitleWatched(title)
@@ -153,12 +153,12 @@ class MediaCaptureService : NotificationListenerService() {
         }
 
         // Drop finished short videos (>= 90%) from Continue Watching as well
-        if (durationMs > 0L && pct >= 90L) {
+        if (durationMs > 0L && pct >= WatchThresholds.MAX_CONTINUE_WATCHING_PROGRESS_PCT) {
             return
         }
 
         // Only add to Continue Watching once at least 10% of the title has been watched (avoids accidental clicks!)
-        val reachedThreshold = if (durationMs > 0L) pct >= 10L else posMs >= 120_000L
+        val reachedThreshold = if (durationMs > 0L) pct >= WatchThresholds.MIN_CONTINUE_WATCHING_PROGRESS_PCT else posMs >= WatchThresholds.CONTINUE_WATCHING_FALLBACK_POSITION_MS
         if (!reachedThreshold) {
             return
         }
@@ -176,7 +176,7 @@ class MediaCaptureService : NotificationListenerService() {
             append(appShort)
             if (subtitleRaw.isNotBlank()) {
                 append(" • ")
-                append(subtitleRaw.take(28))
+                append(subtitleRaw.take(UiConstants.SUBTITLE_CHANNEL_MAX_CHARS))
             }
             append(" • ")
             append(timePart)
