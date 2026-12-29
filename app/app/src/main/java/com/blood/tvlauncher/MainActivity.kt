@@ -2268,6 +2268,12 @@ private fun FuturisticBloodTvApp(
             else -> "▶ Watch on $effectivePlatform"
         }
 
+        val watchButtonFocusRequester = remember(pick.title) { androidx.compose.ui.focus.FocusRequester() }
+        LaunchedEffect(pick.title) {
+            delay(60L)
+            runCatching { watchButtonFocusRequester.requestFocus() }
+        }
+
         androidx.compose.ui.window.Dialog(
             onDismissRequest = { selectedPick = null },
             properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
@@ -2831,6 +2837,7 @@ private fun FuturisticBloodTvApp(
                             label = watchLabel,
                             active = true,
                             accent = theme.primaryGlow,
+                            focusRequester = watchButtonFocusRequester,
                             onClick = {
                                 // Don't prematurely add to Continue Watching on click — MediaCaptureService adds it once >= 10% is watched!
                                 selectedPick = null

@@ -697,8 +697,37 @@ object TvDataProviders {
     }
 
     /**
-     * Removes trailers, already-watched titles, and duplicate entries for the same unfinished title,
-     * preserving the most recently engaged entry (while keeping the best available artwork/intent).
+     * Returns true when a Watch Next / MediaSession item is from the YouTube Kids app
+     * OR from a YouTube Kids profile / kids channel played inside the regular YouTube TV app.
+     * (Android TV's MediaMetadata does not expose which YouTube profile is active.)
+     */
+    fun isYouTubeKidsContent(title: String, subtitle: String, appPackage: String): Boolean {
+        val pkgLower = appPackage.lowercase(Locale.US)
+        if (pkgLower.contains("tvkids") || pkgLower.contains("youtubekids") || pkgLower.contains("youtube.kids")) {
+            return true
+        }
+        if (!pkgLower.contains("youtube")) return false
+        val combined = "$title $subtitle".lowercase(Locale.US)
+        val kidsSignals = listOf(
+            "youtube kids", "kids songs", "nursery rhymes", "baby songs", "canciones infantiles",
+            "para niños", "para ninos", "kids toy", "toddler", "lullaby",
+            "cocomelon", "blippi", "ms rachel", "baby shark", "pinkfong",
+            "super simple songs", "little baby bum", "peppa pig", "paw patrol",
+            "pbs kids", "nick jr", "disney junior", "chuchutv", "chu chu tv",
+            "looloo kids", "loo loo kids", "dave and ava", "ryan's world", "ryans world",
+            "vlad and niki", "vlad y niki", "vlad & niki", "vlad and nikita",
+            "like nastya", "nastya", "diana y roma", "diana and roma", "kids diana",
+            "vanimani", "jason vlogs", "millimone", "aprende peque",
+            "plim plim", "bely y beto", "la granja de zenon", "el reino infantil",
+            "pocoyo", "bluey", "masha and the bear", "masha y el oso", "babytv"
+        )
+        return kidsSignals.any { combined.contains(it) }
+    }
+
+    /**
+     * Removes trailers, YouTube Kids content, finished (>=90%) items, already-watched titles,
+     * and duplicate entries for the same unfinished title, preserving the most recently engaged
+     * entry (while keeping the best available artwork/intent).
      */
     fun deduplicateWatchNext(
         items: List<WatchNextItem>,
@@ -707,10 +736,9 @@ object TvDataProviders {
         val byKey = linkedMapOf<String, WatchNextItem>()
         for (item in items) {
             if (isTrailerTitle(item.title, item.subtitle)) continue
-            val pkgLower = item.appPackage.lowercase(Locale.US)
-            if (pkgLower.contains("tvkids") || pkgLower.contains("youtubekids") || pkgLower.contains("youtube.kids")) continue
-            // Enforce >= 10% watched for auto-captured titles (manual "+ Play Next" items use id "saved_...")
-            if (!item.id.startsWith("saved_") && item.progressPct < 10L) continue
+            if (isYouTubeKidsContent(item.title, item.subtitle, item.appPackage)) continue
+            // Enforce 10%..89% watched for auto-captured titles (manual "+ Play Next" items use id "saved_...")
+            if (!item.id.startsWith("saved_") && (item.progressPct < 10L || item.progressPct >= 90L)) continue
             val key = normalizeWatchTitle(item.title)
             if (key.isBlank() || watchedNormalized.contains(key)) continue
             val prev = byKey[key]

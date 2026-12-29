@@ -407,10 +407,25 @@ internal fun CyberPill(
     active: Boolean,
     accent: Color,
     onClick: () -> Unit
+) = CyberPill(
+    label = label,
+    active = active,
+    accent = accent,
+    focusRequester = null,
+    onClick = onClick
+)
+
+@Composable
+internal fun CyberPill(
+    label: String,
+    active: Boolean,
+    accent: Color,
+    focusRequester: FocusRequester?,
+    onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
     val focusMemory = LocalFocusMemory.current
-    val focusReq = remember { FocusRequester() }
+    val focusReq = focusRequester ?: remember { FocusRequester() }
     val scale by animateFloatAsState(if (focused) 1.07f else 1f, animationSpec = tween(150, easing = FastOutSlowInEasing), label = "pillScale")
     Box(
         modifier = Modifier
