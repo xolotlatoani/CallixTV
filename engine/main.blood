@@ -1,5 +1,68 @@
 namespace launcher_engine
 
+// Time-of-day greeting cutoffs (24-hour clock)
+const LATE_NIGHT_END_HOUR: u64 = 5
+const MORNING_END_HOUR: u64 = 12
+const AFTERNOON_END_HOUR: u64 = 18
+
+// Continue Watching active window & default dock capacity
+const ACTIVE_PROGRESS_MIN_PCT: u64 = 5
+const ACTIVE_PROGRESS_MAX_PCT: u64 = 95
+const DEFAULT_PINNED_APPS_LIMIT: u64 = 6
+
+// Engine metadata & process status
+const ENGINE_BADGE_VERSION: str = "Blood 0.0.26 (wasm32)"
+const EXIT_CODE_SUCCESS: u8 = 0
+const ERROR_INVALID_INPUT_JSON: str = "{\"error\":\"invalid_input_json\"}"
+
+// App categories & media types
+const CATEGORY_ALL: str = "ALL"
+const CATEGORY_MEDIA: str = "MEDIA"
+const MEDIA_TYPE_MOVIE: str = "MOVIE"
+const MEDIA_TYPE_SERIES: str = "SERIES"
+
+// Hero spotlight & insight card tags
+const BADGE_CONTINUE_WATCHING: str = "CONTINUE WATCHING"
+const BADGE_CALENDAR_NEXT: str = "UP NEXT ON YOUR CALENDAR"
+const TAG_WEATHER: str = "WEATHER"
+const TAG_CALENDAR: str = "CALENDAR"
+const TAG_ACCOUNT: str = "ACCOUNT"
+const TAG_PLAY_NEXT: str = "PLAY NEXT"
+const TAG_LIBRARY: str = "LIBRARY"
+
+// Default fallback profile & action labels
+const DEFAULT_GREETING_NAME: str = "there"
+const DEFAULT_PROFILE_LABEL: str = "TV Profile"
+const DEFAULT_HOME_LABEL: str = "Home"
+const DEFAULT_VIEWER_LABEL: str = "Viewer"
+
+// Streaming package lookup substrings & canonical platform display names
+const PKG_HINT_NETFLIX: str = "netflix"
+const PKG_HINT_HULU: str = "hulu"
+const PKG_HINT_DISNEY: str = "disney"
+const PKG_HINT_MAX: str = "wbd.stream"
+const PKG_HINT_CRUNCHYROLL: str = "crunchyroll"
+const PKG_HINT_PRIME: str = "amazonvideo"
+const PKG_HINT_PEACOCK: str = "peacock"
+const PKG_HINT_YOUTUBE: str = "youtube.tv"
+
+const PLATFORM_NETFLIX: str = "Netflix"
+const PLATFORM_HULU: str = "Hulu"
+const PLATFORM_DISNEY_PLUS: str = "Disney+"
+const PLATFORM_MAX: str = "Max"
+const PLATFORM_CRUNCHYROLL: str = "Crunchyroll"
+const PLATFORM_PRIME_VIDEO: str = "Prime Video"
+const PLATFORM_PEACOCK: str = "Peacock"
+const PLATFORM_YOUTUBE: str = "YouTube"
+
+// Fallback recommendation match score tiers
+const MATCH_PCT_TOP_PICK: u64 = 98
+const MATCH_PCT_FEATURED: u64 = 97
+const MATCH_PCT_STRONG: u64 = 96
+const MATCH_PCT_RECOMMENDED: u64 = 95
+const MATCH_PCT_SOLID: u64 = 94
+const MATCH_PCT_NOTABLE: u64 = 93
+
 @derive(std.Json, Eq, Show)
 pub struct ProfileInput {
     pub name: str,
@@ -106,12 +169,12 @@ pub struct HomeState {
 }
 
 pub fn build_greeting(name: str, hour: u64) -> str {
-    let who = if name.trim().is_empty() { "there" } else { name.trim() }
-    if hour < 5 {
+    let who = if name.trim().is_empty() { DEFAULT_GREETING_NAME } else { name.trim() }
+    if hour < LATE_NIGHT_END_HOUR {
         "Late night, $who"
-    } else if hour < 12 {
+    } else if hour < MORNING_END_HOUR {
         "Good morning, $who"
-    } else if hour < 18 {
+    } else if hour < AFTERNOON_END_HOUR {
         "Good afternoon, $who"
     } else {
         "Good evening, $who"
@@ -119,7 +182,7 @@ pub fn build_greeting(name: str, hour: u64) -> str {
 }
 
 pub fn build_subtitle(email: str, pending_count: u64, cal_count: u64, app_count: u64) -> str {
-    let acct = if email.trim().is_empty() { "TV Profile" } else { email.trim() }
+    let acct = if email.trim().is_empty() { DEFAULT_PROFILE_LABEL } else { email.trim() }
     if pending_count > 0 && cal_count > 0 {
         "$acct  •  $pending_count Play Next  •  $cal_count events today"
     } else if pending_count > 0 {
@@ -133,8 +196,8 @@ pub fn build_subtitle(email: str, pending_count: u64, cal_count: u64, app_count:
 
 priv fn sort_watch_next(mut items: Vec<WatchNextItem>) {
     items.sort_by { a, b =>
-        let a_active = a.progress_pct >= 5 && a.progress_pct <= 95
-        let b_active = b.progress_pct >= 5 && b.progress_pct <= 95
+        let a_active = a.progress_pct >= ACTIVE_PROGRESS_MIN_PCT && a.progress_pct <= ACTIVE_PROGRESS_MAX_PCT
+        let b_active = b.progress_pct >= ACTIVE_PROGRESS_MIN_PCT && b.progress_pct <= ACTIVE_PROGRESS_MAX_PCT
         if a_active && !b_active {
             Ordering.Less
         } else if !a_active && b_active {
@@ -150,9 +213,9 @@ priv fn sort_watch_next(mut items: Vec<WatchNextItem>) {
 }
 
 priv fn matches_category(app: AppItem, cat: str) -> bool {
-    if cat.is_empty() || cat == "ALL" {
+    if cat.is_empty() || cat == CATEGORY_ALL {
         true
-    } else if cat == "MEDIA" {
+    } else if cat == CATEGORY_MEDIA {
         app.is_media
     } else {
         app.category == cat
@@ -198,9 +261,9 @@ priv fn collect_pinned(apps: Vec<AppItem>) -> Vec<AppItem> {
         }
     }
     if pinned.is_empty() {
-        // Default quick-dock: top 6 ranked media apps
-        let ranked = sort_and_filter_apps(apps, "MEDIA", "")
-        let limit = if ranked.len() < 6 { ranked.len() } else { 6 }
+        // Default quick-dock: top ranked media apps
+        let ranked = sort_and_filter_apps(apps, CATEGORY_MEDIA, "")
+        let limit = if ranked.len() < DEFAULT_PINNED_APPS_LIMIT { ranked.len() } else { DEFAULT_PINNED_APPS_LIMIT }
         for i in 0..limit {
             pinned.push(ranked[i].clone())
         }
@@ -225,7 +288,7 @@ priv fn build_hero(
             "${top.subtitle}  •  Ready to watch from your Play Next queue"
         }
         return HeroSpotlight {
-            badge: "CONTINUE WATCHING",
+            badge: BADGE_CONTINUE_WATCHING,
             title: move top.title,
             description: move desc,
             action_label: "Resume Now",
@@ -250,7 +313,7 @@ priv fn build_hero(
     if calendar.len() > 0 {
         let ev = calendar[0].clone()
         return HeroSpotlight {
-            badge: "UP NEXT ON YOUR CALENDAR",
+            badge: BADGE_CALENDAR_NEXT,
             title: move ev.title,
             description: "${ev.time_label}  •  ${ev.location}",
             action_label: "Ask Gemini",
@@ -259,7 +322,7 @@ priv fn build_hero(
             poster_uri: "",
         }
     }
-    let who = if profile.name.trim().is_empty() { "Home" } else { profile.name.trim() }
+    let who = if profile.name.trim().is_empty() { DEFAULT_HOME_LABEL } else { profile.name.trim() }
     let w_desc = if weather.condition.is_empty() {
         "Personalized Android TV hub powered by Blood wasm32 and Gemini."
     } else {
@@ -286,10 +349,10 @@ priv fn fallback_insights(
     apps_count: u64,
 ) -> Vec<InsightCard> {
     let cards: Vec<InsightCard> = []
-    let who = if profile.name.trim().is_empty() { "Viewer" } else { profile.name.trim() }
+    let who = if profile.name.trim().is_empty() { DEFAULT_VIEWER_LABEL } else { profile.name.trim() }
     if !weather.condition.is_empty() {
         cards.push(InsightCard {
-            tag: "WEATHER",
+            tag: TAG_WEATHER,
             title: "${weather.temp_f}F  •  ${weather.condition}",
             body: "${weather.city} — High ${weather.high_f}F, Low ${weather.low_f}F today.",
             action_package: "",
@@ -298,14 +361,14 @@ priv fn fallback_insights(
     if calendar.len() > 0 {
         let ev = calendar[0].clone()
         cards.push(InsightCard {
-            tag: "CALENDAR",
+            tag: TAG_CALENDAR,
             title: move ev.title,
             body: "${ev.time_label} — synced from ${profile.email}",
             action_package: "",
         })
     } else {
         cards.push(InsightCard {
-            tag: "ACCOUNT",
+            tag: TAG_ACCOUNT,
             title: "Signed in as $who",
             body: "Sync Google Account or add a Gemini key in Settings for live AI briefs.",
             action_package: "",
@@ -313,14 +376,14 @@ priv fn fallback_insights(
     }
     if pending > 0 {
         cards.push(InsightCard {
-            tag: "PLAY NEXT",
+            tag: TAG_PLAY_NEXT,
             title: "$pending pending titles ready",
             body: "Blood ranked your active in-progress shows first below.",
             action_package: "",
         })
     } else {
         cards.push(InsightCard {
-            tag: "LIBRARY",
+            tag: TAG_LIBRARY,
             title: "$apps_count TV apps indexed",
             body: "Pin your favorites with a long-press or open Ask Gemini for picks.",
             action_package: "",
@@ -340,23 +403,23 @@ priv fn has_app(apps: Vec<AppItem>, pkg_sub: str) -> str {
 
 priv fn fallback_movie_picks(apps: Vec<AppItem>, hour: u64) -> Vec<MoviePick> {
     let picks: Vec<MoviePick> = []
-    let netflix = has_app(apps, "netflix")
-    let hulu = has_app(apps, "hulu")
-    let disney = has_app(apps, "disney")
-    let max_pkg = has_app(apps, "wbd.stream")
-    let crunchy = has_app(apps, "crunchyroll")
-    let prime = has_app(apps, "amazonvideo")
-    let peacock = has_app(apps, "peacock")
-    let yt = has_app(apps, "youtube.tv")
+    let netflix = has_app(apps, PKG_HINT_NETFLIX)
+    let hulu = has_app(apps, PKG_HINT_HULU)
+    let disney = has_app(apps, PKG_HINT_DISNEY)
+    let max_pkg = has_app(apps, PKG_HINT_MAX)
+    let crunchy = has_app(apps, PKG_HINT_CRUNCHYROLL)
+    let prime = has_app(apps, PKG_HINT_PRIME)
+    let peacock = has_app(apps, PKG_HINT_PEACOCK)
+    let yt = has_app(apps, PKG_HINT_YOUTUBE)
 
     if !netflix.is_empty() {
         picks.push(MoviePick {
             title: "3 Body Problem",
             year: "2024",
             genre: "Sci-Fi Thriller",
-            media_type: "SERIES",
-            platform: "Netflix",
-            match_pct: 98,
+            media_type: MEDIA_TYPE_SERIES,
+            platform: PLATFORM_NETFLIX,
+            match_pct: MATCH_PCT_TOP_PICK,
             reason: "Mind-bending sci-fi series on your Netflix app",
             action_package: netflix.clone(),
         })
@@ -364,9 +427,9 @@ priv fn fallback_movie_picks(apps: Vec<AppItem>, hour: u64) -> Vec<MoviePick> {
             title: "Dark",
             year: "2020",
             genre: "Sci-Fi Mystery",
-            media_type: "SERIES",
-            platform: "Netflix",
-            match_pct: 96,
+            media_type: MEDIA_TYPE_SERIES,
+            platform: PLATFORM_NETFLIX,
+            match_pct: MATCH_PCT_STRONG,
             reason: "Top-rated time-travel thriller on Netflix",
             action_package: netflix.clone(),
         })
@@ -374,9 +437,9 @@ priv fn fallback_movie_picks(apps: Vec<AppItem>, hour: u64) -> Vec<MoviePick> {
             title: "Glass Onion",
             year: "2022",
             genre: "Mystery Comedy",
-            media_type: "MOVIE",
-            platform: "Netflix",
-            match_pct: 94,
+            media_type: MEDIA_TYPE_MOVIE,
+            platform: PLATFORM_NETFLIX,
+            match_pct: MATCH_PCT_SOLID,
             reason: "Sharp whodunit movie night pick on Netflix",
             action_package: move netflix,
         })
@@ -386,9 +449,9 @@ priv fn fallback_movie_picks(apps: Vec<AppItem>, hour: u64) -> Vec<MoviePick> {
             title: "Dune: Part Two",
             year: "2024",
             genre: "Sci-Fi Epic",
-            media_type: "MOVIE",
-            platform: "Max",
-            match_pct: 98,
+            media_type: MEDIA_TYPE_MOVIE,
+            platform: PLATFORM_MAX,
+            match_pct: MATCH_PCT_TOP_PICK,
             reason: "4K visual showcase matched to your evening queue",
             action_package: max_pkg.clone(),
         })
@@ -396,9 +459,9 @@ priv fn fallback_movie_picks(apps: Vec<AppItem>, hour: u64) -> Vec<MoviePick> {
             title: "The Batman",
             year: "2022",
             genre: "Neo-Noir Action",
-            media_type: "MOVIE",
-            platform: "Max",
-            match_pct: 95,
+            media_type: MEDIA_TYPE_MOVIE,
+            platform: PLATFORM_MAX,
+            match_pct: MATCH_PCT_RECOMMENDED,
             reason: "Atmospheric 4K movie streaming on Max",
             action_package: max_pkg.clone(),
         })
@@ -406,9 +469,9 @@ priv fn fallback_movie_picks(apps: Vec<AppItem>, hour: u64) -> Vec<MoviePick> {
             title: "The Last of Us",
             year: "2025",
             genre: "Drama Thriller",
-            media_type: "SERIES",
-            platform: "Max",
-            match_pct: 96,
+            media_type: MEDIA_TYPE_SERIES,
+            platform: PLATFORM_MAX,
+            match_pct: MATCH_PCT_STRONG,
             reason: "Cinematic prestige series ready on Max",
             action_package: move max_pkg,
         })
@@ -418,9 +481,9 @@ priv fn fallback_movie_picks(apps: Vec<AppItem>, hour: u64) -> Vec<MoviePick> {
             title: "Shogun",
             year: "2024",
             genre: "Historical Drama",
-            media_type: "SERIES",
-            platform: "Hulu",
-            match_pct: 96,
+            media_type: MEDIA_TYPE_SERIES,
+            platform: PLATFORM_HULU,
+            match_pct: MATCH_PCT_STRONG,
             reason: "Emmy-winning epic series on Hulu",
             action_package: hulu.clone(),
         })
@@ -428,9 +491,9 @@ priv fn fallback_movie_picks(apps: Vec<AppItem>, hour: u64) -> Vec<MoviePick> {
             title: "The Bear",
             year: "2024",
             genre: "Comedy Drama",
-            media_type: "SERIES",
-            platform: "Hulu",
-            match_pct: 94,
+            media_type: MEDIA_TYPE_SERIES,
+            platform: PLATFORM_HULU,
+            match_pct: MATCH_PCT_SOLID,
             reason: "Fast-paced 30-min episodes on Hulu",
             action_package: hulu.clone(),
         })
@@ -438,9 +501,9 @@ priv fn fallback_movie_picks(apps: Vec<AppItem>, hour: u64) -> Vec<MoviePick> {
             title: "Prey",
             year: "2022",
             genre: "Sci-Fi Action",
-            media_type: "MOVIE",
-            platform: "Hulu",
-            match_pct: 93,
+            media_type: MEDIA_TYPE_MOVIE,
+            platform: PLATFORM_HULU,
+            match_pct: MATCH_PCT_NOTABLE,
             reason: "Tight, intense sci-fi thriller movie on Hulu",
             action_package: move hulu,
         })
@@ -450,9 +513,9 @@ priv fn fallback_movie_picks(apps: Vec<AppItem>, hour: u64) -> Vec<MoviePick> {
             title: "Andor",
             year: "2025",
             genre: "Sci-Fi Espionage",
-            media_type: "SERIES",
-            platform: "Disney+",
-            match_pct: 95,
+            media_type: MEDIA_TYPE_SERIES,
+            platform: PLATFORM_DISNEY_PLUS,
+            match_pct: MATCH_PCT_RECOMMENDED,
             reason: "Critically acclaimed sci-fi series on Disney+",
             action_package: disney.clone(),
         })
@@ -460,9 +523,9 @@ priv fn fallback_movie_picks(apps: Vec<AppItem>, hour: u64) -> Vec<MoviePick> {
             title: "Inside Out 2",
             year: "2024",
             genre: "Animated Family",
-            media_type: "MOVIE",
-            platform: "Disney+",
-            match_pct: 94,
+            media_type: MEDIA_TYPE_MOVIE,
+            platform: PLATFORM_DISNEY_PLUS,
+            match_pct: MATCH_PCT_SOLID,
             reason: "Cozy 4K animated movie on Disney+",
             action_package: move disney,
         })
@@ -472,9 +535,9 @@ priv fn fallback_movie_picks(apps: Vec<AppItem>, hour: u64) -> Vec<MoviePick> {
             title: "Solo Leveling",
             year: "2025",
             genre: "Action Anime",
-            media_type: "SERIES",
-            platform: "Crunchyroll",
-            match_pct: 96,
+            media_type: MEDIA_TYPE_SERIES,
+            platform: PLATFORM_CRUNCHYROLL,
+            match_pct: MATCH_PCT_STRONG,
             reason: "High-octane action anime on Crunchyroll",
             action_package: crunchy.clone(),
         })
@@ -482,9 +545,9 @@ priv fn fallback_movie_picks(apps: Vec<AppItem>, hour: u64) -> Vec<MoviePick> {
             title: "Frieren: Beyond Journey's End",
             year: "2024",
             genre: "Fantasy Anime",
-            media_type: "SERIES",
-            platform: "Crunchyroll",
-            match_pct: 95,
+            media_type: MEDIA_TYPE_SERIES,
+            platform: PLATFORM_CRUNCHYROLL,
+            match_pct: MATCH_PCT_RECOMMENDED,
             reason: "Top-rated atmospheric fantasy on Crunchyroll",
             action_package: move crunchy,
         })
@@ -494,9 +557,9 @@ priv fn fallback_movie_picks(apps: Vec<AppItem>, hour: u64) -> Vec<MoviePick> {
             title: "Fallout",
             year: "2024",
             genre: "Sci-Fi Action",
-            media_type: "SERIES",
-            platform: "Prime Video",
-            match_pct: 95,
+            media_type: MEDIA_TYPE_SERIES,
+            platform: PLATFORM_PRIME_VIDEO,
+            match_pct: MATCH_PCT_RECOMMENDED,
             reason: "Hit 4K HDR sci-fi series on Prime Video",
             action_package: prime.clone(),
         })
@@ -504,9 +567,9 @@ priv fn fallback_movie_picks(apps: Vec<AppItem>, hour: u64) -> Vec<MoviePick> {
             title: "Interstellar",
             year: "2014",
             genre: "Sci-Fi Epic",
-            media_type: "MOVIE",
-            platform: "Prime Video",
-            match_pct: 97,
+            media_type: MEDIA_TYPE_MOVIE,
+            platform: PLATFORM_PRIME_VIDEO,
+            match_pct: MATCH_PCT_FEATURED,
             reason: "Timeless space sci-fi movie on Prime Video",
             action_package: move prime,
         })
@@ -516,22 +579,22 @@ priv fn fallback_movie_picks(apps: Vec<AppItem>, hour: u64) -> Vec<MoviePick> {
             title: "Oppenheimer",
             year: "2023",
             genre: "Biographical Thriller",
-            media_type: "MOVIE",
-            platform: "Peacock",
-            match_pct: 95,
+            media_type: MEDIA_TYPE_MOVIE,
+            platform: PLATFORM_PEACOCK,
+            match_pct: MATCH_PCT_RECOMMENDED,
             reason: "Award-winning 4K film streaming on Peacock",
             action_package: move peacock,
         })
     }
     if !yt.is_empty() {
-        let mood = if hour >= 18 { "Blade Runner 2049" } else { "Arrival" }
+        let mood = if hour >= AFTERNOON_END_HOUR { "Blade Runner 2049" } else { "Arrival" }
         picks.push(MoviePick {
             title: move mood,
             year: "2017",
             genre: "Sci-Fi Cinema",
-            media_type: "MOVIE",
-            platform: "YouTube",
-            match_pct: 93,
+            media_type: MEDIA_TYPE_MOVIE,
+            platform: PLATFORM_YOUTUBE,
+            match_pct: MATCH_PCT_NOTABLE,
             reason: "Cozy atmospheric sci-fi film on YouTube",
             action_package: move yt,
         })
@@ -573,7 +636,7 @@ pub fn compute_home_state(input: HomeInput) -> HomeState {
     HomeState {
         greeting: move greeting,
         subtitle: move subtitle,
-        engine_badge: "Blood 0.0.26 (wasm32)",
+        engine_badge: ENGINE_BADGE_VERSION,
         hero: move hero,
         insights: move insights,
         movie_picks: move movie_picks,
@@ -588,7 +651,7 @@ pub fn compute_home_state(input: HomeInput) -> HomeState {
 pub fn process_json(raw: str) -> str {
     let decoded = try { std.json.decode<HomeInput>(raw)? } catch {
         std.json.Bad { .. } => {
-            return "{\"error\":\"invalid_input_json\"}"
+            return ERROR_INVALID_INPUT_JSON
         }
     }
     let state = compute_home_state(decoded)
@@ -601,7 +664,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
         let out = process_json(raw)
         std.sys.Stdio.write_out(out)?
     }
-    0
+    EXIT_CODE_SUCCESS
 }
 
 test "greeting matches time of day" {
