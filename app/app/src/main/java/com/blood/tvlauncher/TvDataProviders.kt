@@ -1938,9 +1938,6 @@ object TvDataProviders {
         "dune: part two" to "https://play.max.com/search?q=Dune%3A%20Part%20Two",
         "the batman" to "https://play.max.com/search?q=The%20Batman",
         "the last of us" to "https://play.max.com/search?q=The%20Last%20of%20Us",
-        "shogun" to "https://www.hulu.com/search?q=Shogun",
-        "the bear" to "https://www.hulu.com/search?q=The%20Bear",
-        "prey" to "https://www.hulu.com/search?q=Prey",
         "andor" to "https://www.disneyplus.com/search?q=Andor",
         "inside out 2" to "https://www.disneyplus.com/search?q=Inside%20Out%202",
         "solo leveling" to "https://www.crunchyroll.com/search?q=Solo%20Leveling",
@@ -1956,12 +1953,26 @@ object TvDataProviders {
         if (pkg.isBlank()) return
 
         val encoded = Uri.encode(title)
+        // Hulu's Android TV app (com.hulu.livingroomplus) rejects https://www.hulu.com/search?q=... as an invalid
+        // entity URL, but natively supports Intent.ACTION_SEARCH with SearchManager.QUERY!
+        if (pkg.contains("hulu", ignoreCase = true) && title.isNotBlank()) {
+            val huluSearch = Intent(Intent.ACTION_SEARCH)
+                .setPackage(pkg)
+                .putExtra(android.app.SearchManager.QUERY, title)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (runCatching { context.startActivity(huluSearch) }.isSuccess) {
+                prefs.recordLaunch(pkg)
+                return
+            }
+            launchApp(context, prefs, pkg)
+            return
+        }
+
         val directUrl = directTitleUrls[title.lowercase(Locale.US)]
         val appSearchUrl = when {
             pkg.contains("youtube.tv", true) -> "https://www.youtube.com/results?search_query=$encoded"
             pkg.contains("netflix", true) -> "https://www.netflix.com/search?q=$encoded"
             pkg.contains("wbd.stream", true) -> "https://play.max.com/search?q=$encoded"
-            pkg.contains("hulu", true) -> "https://www.hulu.com/search?q=$encoded"
             pkg.contains("disney", true) -> "https://www.disneyplus.com/search?q=$encoded"
             pkg.contains("amazonvideo", true) -> "https://app.primevideo.com/search?phrase=$encoded"
             pkg.contains("crunchyroll", true) -> "https://www.crunchyroll.com/search?q=$encoded"
