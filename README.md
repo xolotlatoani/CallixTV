@@ -5,7 +5,7 @@
 <h1 align="center">CallixTV</h1>
 
 <p align="center">
-  <em>From Nahuatl <strong>calli</strong> (house / home)</em> — A cozy-futuristic, ad-free, personalized <strong>Android TV Home Launcher</strong> built with <strong>Kotlin</strong> (Jetpack Compose) with a core ranking &amp; personalization engine written in <strong>Blood (<code>v0.0.26</code>)</strong> and compiled to <strong><code>wasm32-wasi</code></strong>.
+  <em>From Nahuatl <strong>calli</strong> (house / home)</em> — A cozy-futuristic, ad-free, personalized <strong>Android TV Home Launcher</strong> built with <strong>Kotlin</strong> (Jetpack Compose) with a core ranking &amp; personalization engine written in <a href="https://github.com/anomalyco/blood"><strong>Blood (<code>v0.0.26</code>)</strong></a> and compiled to <strong><code>wasm32-wasi</code></strong>.
 </p>
 
 <p align="center">
@@ -57,7 +57,7 @@ Because the Blood engine compiles to portable 32-bit `wasm32-wasi` and runs insi
 
 ## Tech Stack
 
-- **Programming Languages:** **Kotlin** (Android TV UI, services, networking, OAuth, local HTTP setup server) + **Blood `v0.0.26`** (compiled to 32-bit `wasm32-wasi` for ranking & personalization)
+- **Programming Languages:** **Kotlin** (Android TV UI, services, networking, OAuth, local HTTP setup server) + **[Blood `v0.0.26`](https://github.com/anomalyco/blood)** (compiled to 32-bit `wasm32-wasi` for ranking & personalization)
 - **UI Framework:** Jetpack Compose (Material 3, D-pad 10-foot TV focus navigation, Canvas animated cozy weather hearth)
 - **WebAssembly Runtime:** Chicory (`1.7.5`, pure-JVM WASI interpreter)
 - **Networking & Media:** OkHttp, Coil, AndroidX `TvProvider`, ZXing QR Code generator, optional Google Gemini Interactions API (`v1/interactions` with live `v1beta/models` discovery & automatic fallback), Trakt.tv OAuth 2.0 PKCE, TMDB API
