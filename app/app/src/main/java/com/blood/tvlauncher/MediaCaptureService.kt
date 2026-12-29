@@ -101,11 +101,36 @@ class MediaCaptureService : NotificationListenerService() {
 
         val pkg = ctrl.packageName.orEmpty()
         if (pkg == packageName) return
+        val pkgLower = pkg.lowercase(Locale.US)
+        // Never track YouTube Kids (dedicated app or kids package) in Continue Watching / History
+        if (pkgLower.contains("tvkids") || pkgLower.contains("youtubekids") || pkgLower.contains("youtube.kids")) return
 
         val durationMs = meta.getLong(MediaMetadata.METADATA_KEY_DURATION).coerceAtLeast(0L)
         val subtitleRaw = meta.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)?.trim().orEmpty()
             .ifBlank { meta.getString(MediaMetadata.METADATA_KEY_ARTIST)?.trim().orEmpty() }
             .ifBlank { meta.getString(MediaMetadata.METADATA_KEY_ALBUM)?.trim().orEmpty() }
+
+        // Also skip YouTube Kids profile / kids nursery channels played inside YouTube TV
+        val combinedKidsCheck = "$title $subtitleRaw".lowercase(Locale.US)
+        if (pkgLower.contains("youtube") && (
+                combinedKidsCheck.contains("youtube kids") ||
+                    combinedKidsCheck.contains("cocomelon") ||
+                    combinedKidsCheck.contains("blippi") ||
+                    combinedKidsCheck.contains("ms rachel") ||
+                    combinedKidsCheck.contains("baby shark") ||
+                    combinedKidsCheck.contains("pinkfong") ||
+                    combinedKidsCheck.contains("super simple songs") ||
+                    combinedKidsCheck.contains("little baby bum") ||
+                    combinedKidsCheck.contains("nursery rhymes") ||
+                    combinedKidsCheck.contains("peppa pig") ||
+                    combinedKidsCheck.contains("paw patrol") ||
+                    combinedKidsCheck.contains("pbs kids") ||
+                    combinedKidsCheck.contains("nick jr") ||
+                    combinedKidsCheck.contains("disney junior")
+                )
+        ) {
+            return
+        }
 
         // Never track trailers, teasers, clips, or anything played right after clicking "Trailer"
         if (TvDataProviders.isTrailerTitle(title, subtitleRaw)) return

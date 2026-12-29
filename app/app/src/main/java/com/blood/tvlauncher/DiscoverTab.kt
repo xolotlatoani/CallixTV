@@ -94,6 +94,7 @@ internal fun DiscoverTabContent(
     homeState: HomeUiState,
     allApps: List<InstalledApp>,
     theme: LauncherTheme,
+    listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
     scrollToTopSignal: Long,
     watchedNormalized: Set<String> = emptySet(),
     promptDraft: String,
@@ -200,7 +201,6 @@ internal fun DiscoverTabContent(
     val movies = filteredCatalog.filter { it.mediaType.equals("MOVIE", ignoreCase = true) && !aiTitles.contains(it.title.lowercase(Locale.US)) }
     val shows = filteredCatalog.filter { !it.mediaType.equals("MOVIE", ignoreCase = true) && !aiTitles.contains(it.title.lowercase(Locale.US)) }
     var showSearchDialog by remember { mutableStateOf(false) }
-    val listState = rememberLazyListState()
     LaunchedEffect(scrollToTopSignal) {
         if (scrollToTopSignal > 0L) {
             showSearchDialog = false

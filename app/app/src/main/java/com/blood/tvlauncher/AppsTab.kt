@@ -91,6 +91,7 @@ import coil.compose.AsyncImage
 internal fun AppsTabContent(
     homeState: HomeUiState,
     theme: LauncherTheme,
+    listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
     scrollToTopSignal: Long,
     selectedCategory: String,
     pinMode: Boolean,
@@ -99,7 +100,6 @@ internal fun AppsTabContent(
     onAppClick: (InstalledApp) -> Unit
 ) {
     val cats = listOf("ALL", "STREAMING", "MUSIC", "SYSTEM")
-    val listState = rememberLazyListState()
     LaunchedEffect(scrollToTopSignal) {
         if (scrollToTopSignal > 0L) listState.animateScrollToItem(0)
     }

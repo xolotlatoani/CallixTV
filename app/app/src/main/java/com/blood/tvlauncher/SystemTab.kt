@@ -103,6 +103,7 @@ internal data class DataSourceDetail(
 @Composable
 internal fun SystemTabContent(
     theme: LauncherTheme,
+    listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
     scrollToTopSignal: Long,
     profile: ProfileInfo,
     profilesCount: Int,
@@ -219,7 +220,6 @@ internal fun SystemTabContent(
         )
     )
     var selectedDataSource by remember { mutableStateOf<DataSourceDetail?>(null) }
-    val listState = rememberLazyListState()
     LaunchedEffect(scrollToTopSignal) {
         if (scrollToTopSignal > 0L) {
             selectedDataSource = null

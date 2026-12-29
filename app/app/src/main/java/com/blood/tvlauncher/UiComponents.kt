@@ -33,6 +33,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -80,6 +81,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -96,6 +99,29 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 import java.util.Locale
+
+/**
+ * Tracks the last focused tile/button per tab so closing any modal or returning from a menu
+ * restores focus directly back to the exact item the user was on.
+ */
+internal class FocusMemory {
+    var activeTabKey: String = "HUB"
+    var suppressCapture: Boolean = false
+    private val tabRequesters = mutableMapOf<String, FocusRequester>()
+
+    fun record(requester: FocusRequester) {
+        if (!suppressCapture) {
+            tabRequesters[activeTabKey] = requester
+        }
+    }
+
+    fun restore(tabKey: String = activeTabKey) {
+        runCatching { tabRequesters[tabKey]?.requestFocus() }
+    }
+}
+
+internal val LocalFocusMemory = androidx.compose.runtime.compositionLocalOf { FocusMemory() }
+internal val LocalAppOptionsHandler = androidx.compose.runtime.compositionLocalOf<(InstalledApp) -> Unit> { {} }
 
 /**
  * Standardized CallixTV glass modal shell used across Personal Brief, Profile, Phone Setup,
@@ -383,9 +409,12 @@ internal fun CyberPill(
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
+    val focusMemory = LocalFocusMemory.current
+    val focusReq = remember { FocusRequester() }
     val scale by animateFloatAsState(if (focused) 1.07f else 1f, animationSpec = tween(150, easing = FastOutSlowInEasing), label = "pillScale")
     Box(
         modifier = Modifier
+            .focusRequester(focusReq)
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(RoundedCornerShape(20.dp))
             .background(
@@ -400,7 +429,10 @@ internal fun CyberPill(
                 color = if (focused) Color.White else if (active) accent else Color.White.copy(alpha = 0.18f),
                 shape = RoundedCornerShape(20.dp)
             )
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) focusMemory.record(focusReq)
+            }
             .focusable()
             .clickable { onClick() }
             .padding(horizontal = 15.dp, vertical = 8.dp)
@@ -425,11 +457,14 @@ internal fun MoviePickCard(
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
+    val focusMemory = LocalFocusMemory.current
+    val focusReq = remember { FocusRequester() }
     val scale by animateFloatAsState(if (focused) 1.06f else 1f, animationSpec = tween(150, easing = FastOutSlowInEasing), label = "pickScale")
     val platformColor = platformAccentColor(pick.platform, theme.secondaryGlow)
 
     Box(
         modifier = modifier
+            .focusRequester(focusReq)
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .width(276.dp)
             .height(164.dp)
@@ -440,7 +475,10 @@ internal fun MoviePickCard(
                 color = if (focused) Color.White else Color.White.copy(alpha = 0.14f),
                 shape = RoundedCornerShape(16.dp)
             )
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) focusMemory.record(focusReq)
+            }
             .focusable()
             .clickable { onClick() }
     ) {
@@ -474,6 +512,8 @@ internal fun MoviePickCard(
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             val cardRentOrBuy = pick.accessType.contains("RENT", ignoreCase = true) || pick.accessType.contains("BUY", ignoreCase = true)
+            val cardAddOn = pick.accessType.equals("ADD-ON", ignoreCase = true)
+            val cardExtraSub = pick.accessType.equals("EXTRA SUB", ignoreCase = true)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(
@@ -491,15 +531,25 @@ internal fun MoviePickCard(
                             maxLines = 1
                         )
                     }
-                    if (cardRentOrBuy) {
+                    if (cardRentOrBuy || cardAddOn || cardExtraSub) {
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(Color(0xFFD97706).copy(alpha = 0.92f))
+                                .background(
+                                    when {
+                                        cardAddOn -> Color(0xFFF59E0B).copy(alpha = 0.92f)
+                                        cardExtraSub -> Color(0xFF7C3AED).copy(alpha = 0.90f)
+                                        else -> Color(0xFFD97706).copy(alpha = 0.92f)
+                                    }
+                                )
                                 .padding(horizontal = 6.dp, vertical = 3.dp)
                         ) {
                             Text(
-                                text = "💲 RENT/BUY",
+                                text = when {
+                                    cardAddOn -> "➕ ADD-ON"
+                                    cardExtraSub -> "EXTRA SUB"
+                                    else -> "💲 RENT/BUY"
+                                },
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color.White,
@@ -885,6 +935,7 @@ internal fun WatchNextCard(
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun AppTile(
     app: InstalledApp,
@@ -894,11 +945,17 @@ internal fun AppTile(
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
+    var longPressHandled by remember { mutableStateOf(false) }
+    var lastLongPressMs by remember { mutableLongStateOf(0L) }
+    val focusMemory = LocalFocusMemory.current
+    val onAppOptions = LocalAppOptionsHandler.current
+    val focusReq = remember { FocusRequester() }
     val scale by animateFloatAsState(if (focused) 1.06f else 1f, animationSpec = tween(150, easing = FastOutSlowInEasing), label = "appScale")
     val bitmap = remember(app.packageName) { (app.banner ?: app.icon)?.toSafeBitmap() }
 
     Box(
         modifier = modifier
+            .focusRequester(focusReq)
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .height(114.dp)
             .clip(RoundedCornerShape(16.dp))
@@ -908,9 +965,48 @@ internal fun AppTile(
                 color = if (focused) Color.White else if (app.isPinned) theme.primaryGlow.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.10f),
                 shape = RoundedCornerShape(16.dp)
             )
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) focusMemory.record(focusReq)
+            }
+            .onPreviewKeyEvent { ev ->
+                val native = ev.nativeKeyEvent
+                val isSelectKey = native.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
+                    native.keyCode == android.view.KeyEvent.KEYCODE_ENTER ||
+                    native.keyCode == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER
+                when {
+                    native.action == android.view.KeyEvent.ACTION_DOWN && native.keyCode == android.view.KeyEvent.KEYCODE_MENU -> {
+                        lastLongPressMs = android.os.SystemClock.elapsedRealtime()
+                        onAppOptions(app)
+                        true
+                    }
+                    native.action == android.view.KeyEvent.ACTION_DOWN && isSelectKey && (native.isLongPress || native.repeatCount >= 1) -> {
+                        if (!longPressHandled) {
+                            longPressHandled = true
+                            lastLongPressMs = android.os.SystemClock.elapsedRealtime()
+                            onAppOptions(app)
+                        }
+                        true
+                    }
+                    native.action == android.view.KeyEvent.ACTION_UP && isSelectKey && longPressHandled -> {
+                        longPressHandled = false
+                        true
+                    }
+                    else -> false
+                }
+            }
             .focusable()
-            .clickable { onClick() }
+            .combinedClickable(
+                onClick = {
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (!longPressHandled && (now - lastLongPressMs) > 650L) onClick()
+                },
+                onLongClick = {
+                    longPressHandled = true
+                    lastLongPressMs = android.os.SystemClock.elapsedRealtime()
+                    onAppOptions(app)
+                }
+            )
             .padding(12.dp)
     ) {
         if (app.isPinned || pinMode) {

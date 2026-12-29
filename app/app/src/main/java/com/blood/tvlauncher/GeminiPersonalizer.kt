@@ -662,39 +662,7 @@ class GeminiPersonalizer(private val appContext: Context? = null) {
 
             val schema = JSONObject()
                 .put("type", "object")
-                .put(
-                    "properties",
-                    JSONObject().put(
-                        "tv_picks",
-                        JSONObject()
-                            .put("type", "array")
-                            .put("minItems", 6)
-                            .put("maxItems", 10)
-                            .put(
-                                "items",
-                                JSONObject()
-                                    .put("type", "object")
-                                    .put(
-                                        "properties",
-                                        JSONObject()
-                                            .put("title", JSONObject().put("type", "string"))
-                                            .put("year", JSONObject().put("type", "string"))
-                                            .put("genre", JSONObject().put("type", "string"))
-                                            .put("media_type", JSONObject().put("type", "string"))
-                                            .put("platform", JSONObject().put("type", "string"))
-                                            .put("match_pct", JSONObject().put("type", "integer"))
-                                            .put("reason", JSONObject().put("type", "string"))
-                                            .put("action_package", JSONObject().put("type", "string"))
-                                    )
-                                    .put(
-                                        "required",
-                                        JSONArray()
-                                            .put("title").put("year").put("genre").put("media_type")
-                                            .put("platform").put("match_pct").put("reason").put("action_package")
-                                    )
-                            )
-                    )
-                )
+                .put("properties", JSONObject().put("tv_picks", buildPicksArraySchema(6, 10)))
                 .put("required", JSONArray().put("tv_picks"))
 
             val tvSystem = getPrompt(
@@ -708,38 +676,15 @@ class GeminiPersonalizer(private val appContext: Context? = null) {
                 fallbackModelIds = fallbackModelIds,
                 thinkingLevel = thinkingLevel
             ) { activeModel ->
-                JSONObject()
-                    .put("model", activeModel)
-                    .put("system_instruction", tvSystem)
-                    .put("input", prompt)
-                    .put("store", false)
-                    .put(
-                        "response_format",
-                        JSONObject()
-                            .put("type", "text")
-                            .put("mime_type", "application/json")
-                            .put("schema", schema)
-                    )
+                buildInteractionPayload(activeModel, tvSystem, prompt, schema)
             }
             val parsed = JSONObject(extractOutputText(root))
-            val arr = parsed.optJSONArray("tv_picks") ?: JSONArray()
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val p = arr.getJSONObject(i)
-                    add(
-                        MoviePick(
-                            title = p.optString("title", ""),
-                            year = p.optString("year", ""),
-                            genre = p.optString("genre", "TV Series"),
-                            mediaType = "SERIES",
-                            platform = p.optString("platform", ""),
-                            matchPct = p.optLong("match_pct", 94L).coerceIn(75L, 99L),
-                            reason = "✦ AI • " + p.optString("reason", ""),
-                            actionPackage = p.optString("action_package", "")
-                        )
-                    )
-                }
-            }
+            parseMoviePicks(
+                arr = parsed.optJSONArray("tv_picks") ?: JSONArray(),
+                defaultGenre = "TV Series",
+                minMatch = 75L,
+                forceMediaType = "SERIES"
+            )
         }
     }
 
@@ -777,39 +722,7 @@ class GeminiPersonalizer(private val appContext: Context? = null) {
 
             val schema = JSONObject()
                 .put("type", "object")
-                .put(
-                    "properties",
-                    JSONObject().put(
-                        "movie_picks",
-                        JSONObject()
-                            .put("type", "array")
-                            .put("minItems", 4)
-                            .put("maxItems", 8)
-                            .put(
-                                "items",
-                                JSONObject()
-                                    .put("type", "object")
-                                    .put(
-                                        "properties",
-                                        JSONObject()
-                                            .put("title", JSONObject().put("type", "string"))
-                                            .put("year", JSONObject().put("type", "string"))
-                                            .put("genre", JSONObject().put("type", "string"))
-                                            .put("media_type", JSONObject().put("type", "string"))
-                                            .put("platform", JSONObject().put("type", "string"))
-                                            .put("match_pct", JSONObject().put("type", "integer"))
-                                            .put("reason", JSONObject().put("type", "string"))
-                                            .put("action_package", JSONObject().put("type", "string"))
-                                    )
-                                    .put(
-                                        "required",
-                                        JSONArray()
-                                            .put("title").put("year").put("genre").put("media_type")
-                                            .put("platform").put("match_pct").put("reason").put("action_package")
-                                    )
-                            )
-                    )
-                )
+                .put("properties", JSONObject().put("movie_picks", buildPicksArraySchema(4, 8)))
                 .put("required", JSONArray().put("movie_picks"))
 
             val bywSystem = getPrompt(
@@ -823,153 +736,86 @@ class GeminiPersonalizer(private val appContext: Context? = null) {
                 fallbackModelIds = fallbackModelIds,
                 thinkingLevel = thinkingLevel
             ) { activeModel ->
-                JSONObject()
-                    .put("model", activeModel)
-                    .put("system_instruction", bywSystem)
-                    .put("input", prompt)
-                    .put("store", false)
-                    .put(
-                        "response_format",
-                        JSONObject()
-                            .put("type", "text")
-                            .put("mime_type", "application/json")
-                            .put("schema", schema)
-                    )
+                buildInteractionPayload(activeModel, bywSystem, prompt, schema)
             }
             val parsed = JSONObject(extractOutputText(root))
-            val arr = parsed.optJSONArray("movie_picks") ?: JSONArray()
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val p = arr.getJSONObject(i)
-                    val mt = p.optString("media_type", "MOVIE").uppercase()
-                    add(
-                        MoviePick(
-                            title = p.optString("title", ""),
-                            year = p.optString("year", ""),
-                            genre = p.optString("genre", ""),
-                            mediaType = if (mt.contains("SERIES") || mt.contains("TV") || mt.contains("SHOW") || mt.contains("ANIME")) "SERIES" else "MOVIE",
-                            platform = p.optString("platform", ""),
-                            matchPct = p.optLong("match_pct", 96L).coerceIn(82L, 99L),
-                            reason = "✦ AI • " + p.optString("reason", ""),
-                            actionPackage = p.optString("action_package", "")
-                        )
-                    )
-                }
-            }
+            parseMoviePicks(
+                arr = parsed.optJSONArray("movie_picks") ?: JSONArray(),
+                minMatch = 82L
+            )
         }
     }
 
-    /**
-     * Generates fresh, rotating AI-curated Movies & TV Shows for Discover moods (Thriller, Sci-Fi, Anime, etc.)
-     * using the user's installed apps and watch history — automatically, with zero user prompting.
-     */
-    suspend fun generateDiscoverPicks(
-        apiKey: String,
-        mood: String,
-        pageSeed: Int,
-        profile: ProfileInfo,
-        weather: WeatherInfo,
-        usageHistory: List<String>,
-        apps: List<InstalledApp>,
-        alreadyWatched: List<String> = emptyList(),
-        modelId: String = "gemini-3.5-flash-lite",
-        fallbackModelIds: List<String> = emptyList()
-    ): Result<List<MoviePick>> = withContext(Dispatchers.IO) {
-        if (apiKey.isBlank()) return@withContext Result.success(emptyList())
-        runCatching {
-            val subApps = apps.filter { it.isMedia && !it.packageName.contains("youtube", true) }
-            val mediaApps = (if (subApps.isNotEmpty()) subApps else apps.filter { it.isMedia }).take(12)
-                .joinToString(", ") { "${it.label} [${it.packageName}]" }
-            val usageText = if (usageHistory.isEmpty()) "General TV viewer" else usageHistory.joinToString(", ")
-            val watchedText = if (alreadyWatched.isEmpty()) "None" else alreadyWatched.take(500).joinToString(", ")
-            val varietySeed = pageSeed * 31 + ((System.currentTimeMillis() / 1000L) % 997).toInt()
-            val prompt = """
-                User: ${profile.name} | Top 7-Day Apps: $usageText | Weather: ${weather.tempF}F ${weather.condition}
-                Installed Subscription Streaming Platforms (NEVER pick YouTube Rent/Buy!): $mediaApps
-                Already Watched Titles (DO NOT recommend ANY of these again!): $watchedText
-                Discover Mood: $mood | Freshness Seed: #$varietySeed
+    private fun buildInteractionPayload(
+        model: String,
+        systemInstruction: String,
+        input: String,
+        schema: JSONObject
+    ): JSONObject = JSONObject()
+        .put("model", model)
+        .put("system_instruction", systemInstruction)
+        .put("input", input)
+        .put("store", false)
+        .put(
+            "response_format",
+            JSONObject()
+                .put("type", "text")
+                .put("mime_type", "application/json")
+                .put("schema", schema)
+        )
 
-                Recommend 10 distinct, real, well-known titles (5 MOVIE and 5 SERIES) that fit the "$mood" mood, are INCLUDED on the user's installed subscription streaming platforms above, and are NOT in Already Watched Titles.
-                IMPORTANT: Always produce a fresh, different mix for Freshness Seed #$varietySeed — mix acclaimed hidden gems, international hits, cult classics, and recent releases so the user never sees the same static list twice.
-                For each item set `media_type` to exactly "MOVIE" or "SERIES", `action_package` to the exact package name from Installed Subscription Streaming Platforms, and `reason` to a short 1-line personalized pitch (<= 65 chars).
-            """.trimIndent()
-
-            val schema = JSONObject()
+    private fun buildPicksArraySchema(minItems: Int, maxItems: Int): JSONObject = JSONObject()
+        .put("type", "array")
+        .put("minItems", minItems)
+        .put("maxItems", maxItems)
+        .put(
+            "items",
+            JSONObject()
                 .put("type", "object")
                 .put(
                     "properties",
-                    JSONObject().put(
-                        "movie_picks",
-                        JSONObject()
-                            .put("type", "array")
-                            .put("minItems", 6)
-                            .put("maxItems", 12)
-                            .put(
-                                "items",
-                                JSONObject()
-                                    .put("type", "object")
-                                    .put(
-                                        "properties",
-                                        JSONObject()
-                                            .put("title", JSONObject().put("type", "string"))
-                                            .put("year", JSONObject().put("type", "string"))
-                                            .put("genre", JSONObject().put("type", "string"))
-                                            .put("media_type", JSONObject().put("type", "string"))
-                                            .put("platform", JSONObject().put("type", "string"))
-                                            .put("match_pct", JSONObject().put("type", "integer"))
-                                            .put("reason", JSONObject().put("type", "string"))
-                                            .put("action_package", JSONObject().put("type", "string"))
-                                    )
-                                    .put(
-                                        "required",
-                                        JSONArray()
-                                            .put("title").put("year").put("genre").put("media_type")
-                                            .put("platform").put("match_pct").put("reason").put("action_package")
-                                    )
-                            )
-                    )
+                    JSONObject()
+                        .put("title", JSONObject().put("type", "string"))
+                        .put("year", JSONObject().put("type", "string"))
+                        .put("genre", JSONObject().put("type", "string"))
+                        .put("media_type", JSONObject().put("type", "string"))
+                        .put("platform", JSONObject().put("type", "string"))
+                        .put("match_pct", JSONObject().put("type", "integer"))
+                        .put("reason", JSONObject().put("type", "string"))
+                        .put("action_package", JSONObject().put("type", "string"))
                 )
-                .put("required", JSONArray().put("movie_picks"))
+                .put(
+                    "required",
+                    JSONArray()
+                        .put("title").put("year").put("genre").put("media_type")
+                        .put("platform").put("match_pct").put("reason").put("action_package")
+                )
+        )
 
-            val root = executeInteractionWithFallback(
-                apiKey = apiKey,
-                oauthBearerToken = null,
-                primaryModelId = modelId,
-                fallbackModelIds = fallbackModelIds
-            ) { activeModel ->
-                JSONObject()
-                    .put("model", activeModel)
-                    .put("system_instruction", "You are an Android TV discovery curator. Return strictly valid JSON matching the schema.")
-                    .put("input", prompt)
-                    .put("store", false)
-                    .put(
-                        "response_format",
-                        JSONObject()
-                            .put("type", "text")
-                            .put("mime_type", "application/json")
-                            .put("schema", schema)
-                    )
-            }
-            val parsed = JSONObject(extractOutputText(root))
-            val arr = parsed.optJSONArray("movie_picks") ?: JSONArray()
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val p = arr.getJSONObject(i)
-                    val mt = p.optString("media_type", "MOVIE").uppercase()
-                    add(
-                        MoviePick(
-                            title = p.optString("title", ""),
-                            year = p.optString("year", ""),
-                            genre = p.optString("genre", mood),
-                            mediaType = if (mt.contains("SERIES") || mt.contains("TV") || mt.contains("SHOW") || mt.contains("ANIME")) "SERIES" else "MOVIE",
-                            platform = p.optString("platform", ""),
-                            matchPct = p.optLong("match_pct", 95L).coerceIn(80L, 99L),
-                            reason = "✦ AI • " + p.optString("reason", ""),
-                            actionPackage = p.optString("action_package", "")
-                        )
-                    )
-                }
-            }
+    private fun parseMoviePicks(
+        arr: JSONArray,
+        defaultGenre: String = "",
+        minMatch: Long = 75L,
+        forceMediaType: String? = null
+    ): List<MoviePick> = buildList {
+        for (i in 0 until arr.length()) {
+            val p = arr.getJSONObject(i)
+            val mt = p.optString("media_type", "MOVIE").uppercase()
+            val resolvedType = forceMediaType ?: if (
+                mt.contains("SERIES") || mt.contains("TV") || mt.contains("SHOW") || mt.contains("ANIME")
+            ) "SERIES" else "MOVIE"
+            add(
+                MoviePick(
+                    title = p.optString("title", ""),
+                    year = p.optString("year", ""),
+                    genre = p.optString("genre", defaultGenre),
+                    mediaType = resolvedType,
+                    platform = p.optString("platform", ""),
+                    matchPct = p.optLong("match_pct", 94L).coerceIn(minMatch, 99L),
+                    reason = "✦ AI • " + p.optString("reason", ""),
+                    actionPackage = p.optString("action_package", "")
+                )
+            )
         }
     }
 

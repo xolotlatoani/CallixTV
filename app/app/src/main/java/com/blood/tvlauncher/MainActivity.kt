@@ -259,6 +259,11 @@ private fun FuturisticBloodTvApp(
     val scope = rememberCoroutineScope()
 
     var activeTab by remember { mutableStateOf(NavTab.HUB) }
+    val focusMemory = remember { FocusMemory() }
+    val hubListState = rememberLazyListState()
+    val discoverListState = rememberLazyListState()
+    val appsListState = rememberLazyListState()
+    val systemListState = rememberLazyListState()
     var scrollToTopSignal by remember { mutableLongStateOf(0L) }
     var lastBackPressMs by remember { mutableLongStateOf(0L) }
     var profiles by remember { mutableStateOf(TvDataProviders.loadProfiles(context, prefs)) }
@@ -289,6 +294,7 @@ private fun FuturisticBloodTvApp(
     var isSearchingLive by remember { mutableStateOf(false) }
     var selectedPick by remember { mutableStateOf<MoviePick?>(null) }
     var selectedInsight by remember { mutableStateOf<InsightCard?>(null) }
+    var selectedAppForOptions by remember { mutableStateOf<InstalledApp?>(null) }
     var youtubeVideos by remember { mutableStateOf<List<YouTubeVideoItem>>(emptyList()) }
     var youtubeChannels by remember { mutableStateOf<List<String>>(emptyList()) }
     var watchLaterPicks by remember { mutableStateOf<List<MoviePick>>(emptyList()) }
@@ -458,7 +464,10 @@ private fun FuturisticBloodTvApp(
                 geminiError = err
             )
             // Enrich Top Picks with real HD movie/show thumbnails & synopses asynchronously (uses TMDB when set!)
-            val enriched = TvDataProviders.enrichMoviePicksWithArtwork(personalizedPicks, prefs.getTmdbApiKey())
+            val enrichedRaw = TvDataProviders.enrichMoviePicksWithArtwork(personalizedPicks, prefs.getTmdbApiKey(), apps)
+            // Drop recommendations whose live TMDB check shows an uninstalled service (e.g. FuboTV)
+            val enriched = enrichedRaw.filterNot { it.accessType.equals("EXTRA SUB", ignoreCase = true) }
+                .ifEmpty { enrichedRaw }
             homeState = homeState.copy(moviePicks = enriched)
         }
     }
@@ -889,7 +898,7 @@ private fun FuturisticBloodTvApp(
                         ).onSuccess { followUps ->
                             if (followUps.isNotEmpty()) {
                                 becauseYouWatchedTitle = anchor.title
-                                becauseYouWatchedPicks = TvDataProviders.enrichMoviePicksWithArtwork(followUps, prefs.getTmdbApiKey())
+                                becauseYouWatchedPicks = TvDataProviders.enrichMoviePicksWithArtwork(followUps, prefs.getTmdbApiKey(), loadedApps)
                             }
                         }
                     }
@@ -927,6 +936,28 @@ private fun FuturisticBloodTvApp(
         }
     }
 
+    // Track active tab & modal state so closing ANY modal or returning to a tab restores exact focus!
+    val anyModalOpen = selectedPick != null || selectedInsight != null || selectedAppForOptions != null || phoneSetupUrl != null ||
+        traktQrUrl != null || tmdbPendingAuth != null || showSettings
+    focusMemory.activeTabKey = activeTab.name
+    focusMemory.suppressCapture = anyModalOpen
+    var wasModalOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(anyModalOpen) {
+        if (wasModalOpen && !anyModalOpen) {
+            delay(70)
+            focusMemory.restore(activeTab.name)
+        }
+        wasModalOpen = anyModalOpen
+    }
+    LaunchedEffect(activeTab) {
+        delay(60)
+        if (!anyModalOpen) focusMemory.restore(activeTab.name)
+    }
+
+    androidx.compose.runtime.CompositionLocalProvider(
+        LocalFocusMemory provides focusMemory,
+        LocalAppOptionsHandler provides { app -> selectedAppForOptions = app }
+    ) {
     Box(
         modifier = Modifier.fillMaxSize()
     ) {
@@ -1002,6 +1033,7 @@ private fun FuturisticBloodTvApp(
                     theme = theme,
                     telemetry = telemetry,
                     calendarEvents = calendarEvents,
+                    listState = hubListState,
                     scrollToTopSignal = scrollToTopSignal,
                     onHeroAction = {
                         val h = homeState.hero
@@ -1045,6 +1077,7 @@ private fun FuturisticBloodTvApp(
                     homeState = homeState,
                     allApps = rawApps,
                     theme = theme,
+                    listState = discoverListState,
                     scrollToTopSignal = scrollToTopSignal,
                     watchedNormalized = remember(configVersion, activeProfile.email, traktWatchedTitles, watchAgainPicks) {
                         (prefs.getWatchedTitles(activeProfile.email) + traktWatchedTitles)
@@ -1121,6 +1154,7 @@ private fun FuturisticBloodTvApp(
                 NavTab.APPS -> AppsTabContent(
                     homeState = homeState,
                     theme = theme,
+                    listState = appsListState,
                     scrollToTopSignal = scrollToTopSignal,
                     selectedCategory = appCategory,
                     pinMode = pinMode,
@@ -1143,6 +1177,7 @@ private fun FuturisticBloodTvApp(
 
                 NavTab.SYSTEM -> SystemTabContent(
                     theme = theme,
+                    listState = systemListState,
                     scrollToTopSignal = scrollToTopSignal,
                     profile = activeProfile,
                     profilesCount = profiles.size,
@@ -2211,6 +2246,8 @@ private fun FuturisticBloodTvApp(
         val effectivePackage = providerInfo?.actionPackage?.ifBlank { pick.actionPackage } ?: pick.actionPackage
         val effectiveAccess = (providerInfo?.accessType?.ifBlank { pick.accessType } ?: pick.accessType).uppercase(Locale.US)
         val isRentOrBuy = effectiveAccess.contains("RENT") || effectiveAccess.contains("BUY")
+        val isAddOn = effectiveAccess == "ADD-ON"
+        val isExtraSub = effectiveAccess == "EXTRA SUB"
         val platformColor = platformAccentColor(effectivePlatform, theme.secondaryGlow)
         val ratingOutOf10 = reviewsBundle?.communityScore?.let {
             String.format(Locale.US, "%.1f", it)
@@ -2225,6 +2262,8 @@ private fun FuturisticBloodTvApp(
         }
         val watchLabel = when {
             isRentOrBuy -> "▶ Rent / Buy on $effectivePlatform"
+            isAddOn -> "▶ Open Add-On ($effectivePlatform)"
+            isExtraSub -> "▶ Open $effectivePlatform"
             effectivePlatform.equals("TMDB", true) || effectivePlatform.equals("Watchlist", true) || effectivePlatform.equals("Watch on TV", true) || effectivePlatform.isBlank() -> "▶ Watch on TV"
             else -> "▶ Watch on $effectivePlatform"
         }
@@ -2233,11 +2272,11 @@ private fun FuturisticBloodTvApp(
             onDismissRequest = { selectedPick = null },
             properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
         ) {
-            // Fixed height prevents Android Dialog window remeasure flash when expanding full description!
+            // Spacious cinema modal with generous breathing room
             Box(
                 modifier = Modifier
-                    .width(820.dp)
-                    .height(520.dp)
+                    .width(856.dp)
+                    .height(540.dp)
                     .clip(RoundedCornerShape(24.dp))
                     .background(Color(0xFF0A0E18))
                     .border(1.5.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(24.dp))
@@ -2285,14 +2324,14 @@ private fun FuturisticBloodTvApp(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(22.dp),
+                        .padding(26.dp),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                    // 1. Metadata & Rating Badges Row + Top-Right Compact Close Button (eliminates orphan Close row at bottom!)
+                    // 1. Metadata & Rating Badges Row + Top-Right Compact Close Button
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -2305,6 +2344,8 @@ private fun FuturisticBloodTvApp(
                         ) {
                             HudChip(effectivePlatform.uppercase(), platformColor)
                             when {
+                                isAddOn -> HudChip("➕ ADD-ON REQUIRED", Color(0xFFF59E0B))
+                                isExtraSub -> HudChip("EXTRA SUBSCRIPTION", Color(0xFFA855F7))
                                 isRentOrBuy -> HudChip("💲 $effectiveAccess", Color(0xFFFBBF24))
                                 effectiveAccess == "INCLUDED" -> HudChip("✓ INCLUDED", Color(0xFF4ADE80))
                                 effectiveAccess == "FREE" -> HudChip("✓ FREE", Color(0xFF38BDF8))
@@ -2486,20 +2527,30 @@ private fun FuturisticBloodTvApp(
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
-                                providerInfo?.let { prov ->
-                                    val availColor = if (isRentOrBuy) Color(0xFFFBBF24) else Color(0xFF4ADE80)
+                                // Only show an availability warning banner when an extra Add-On, separate sub, or Rent/Buy is required!
+                                providerInfo?.takeIf { isAddOn || isExtraSub || isRentOrBuy }?.let { prov ->
+                                    val availColor = when {
+                                        isAddOn -> Color(0xFFF59E0B)
+                                        isExtraSub -> Color(0xFFA855F7)
+                                        else -> Color(0xFFFBBF24)
+                                    }
+                                    val availTag = when {
+                                        isAddOn -> "ADD-ON CHANNEL"
+                                        isExtraSub -> "EXTRA SUB"
+                                        else -> "RENT / BUY"
+                                    }
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth(0.98f)
                                             .clip(RoundedCornerShape(10.dp))
                                             .background(availColor.copy(alpha = 0.14f))
-                                            .border(1.dp, availColor.copy(alpha = 0.38f), RoundedCornerShape(10.dp))
-                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                            .border(1.dp, availColor.copy(alpha = 0.42f), RoundedCornerShape(10.dp))
+                                            .padding(horizontal = 12.dp, vertical = 7.dp),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         verticalAlignment = Alignment.Top
                                     ) {
                                         Text(
-                                            if (isRentOrBuy) "RENT / BUY" else "INCLUDED",
+                                            availTag,
                                             color = availColor,
                                             fontSize = 9.sp,
                                             fontWeight = FontWeight.ExtraBold,
@@ -2511,53 +2562,71 @@ private fun FuturisticBloodTvApp(
                                         Text(prov.detailLine, color = TextBright, fontSize = 12.sp, lineHeight = 16.sp)
                                     }
                                 }
+                                // Clean, compact advisory line (zero heavy double-box clutter)
                                 if (ratingAdvisory.isNotBlank() && !ratingAdvisory.contains("not listed", ignoreCase = true)) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth(0.98f)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(ratingColor.copy(alpha = 0.14f))
-                                            .border(1.dp, ratingColor.copy(alpha = 0.38f), RoundedCornerShape(10.dp))
-                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                            .padding(vertical = 2.dp),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.Top
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text("RATING", color = ratingColor, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp, maxLines = 1, softWrap = false, modifier = Modifier.padding(top = 2.dp))
-                                        Text(ratingAdvisory, color = TextBright, fontSize = 12.sp, lineHeight = 16.sp)
+                                        Box(
+                                            modifier = Modifier
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(ratingColor)
+                                        )
+                                        Text(
+                                            text = ratingAdvisory,
+                                            color = Color(0xFFCBD5E1),
+                                            fontSize = 12.sp,
+                                            lineHeight = 17.sp
+                                        )
                                     }
                                 }
+                                // Spacious full TMDB overview first, followed by sleek left-accent AI match callout
+                                Text(
+                                    text = descText,
+                                    color = TextBright,
+                                    fontSize = 14.sp,
+                                    lineHeight = 21.sp,
+                                    modifier = Modifier.fillMaxWidth(0.98f)
+                                )
                                 val effectiveMatchReason = when {
                                     pick.reason.isNotBlank() && !isDuplicateOfOverview -> pick.reason.trim()
                                     onDemandAiReason.isNotBlank() -> onDemandAiReason
                                     else -> ""
                                 }
                                 if (effectiveMatchReason.isNotBlank() || isAiReasonLoading) {
-                                    Column(
+                                    Row(
                                         modifier = Modifier
                                             .fillMaxWidth(0.98f)
                                             .clip(RoundedCornerShape(10.dp))
-                                            .background(theme.primaryGlow.copy(alpha = 0.16f))
-                                            .border(1.dp, theme.primaryGlow.copy(alpha = 0.38f), RoundedCornerShape(10.dp))
-                                            .padding(horizontal = 12.dp, vertical = 7.dp),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            .background(theme.primaryGlow.copy(alpha = 0.12f))
+                                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.Top
                                     ) {
-                                        Text("WHY IT MATCHED YOU", color = theme.primaryGlow, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
-                                        Text(
-                                            text = if (effectiveMatchReason.isNotBlank()) effectiveMatchReason else "✦ Personalizing why this matches your taste...",
-                                            color = if (effectiveMatchReason.isNotBlank()) TextBright else Color(0xFFCBD5E1),
-                                            fontSize = 12.sp,
-                                            lineHeight = 17.sp,
-                                            fontWeight = FontWeight.SemiBold
+                                        Box(
+                                            modifier = Modifier
+                                                .width(3.dp)
+                                                .height(34.dp)
+                                                .clip(RoundedCornerShape(2.dp))
+                                                .background(theme.primaryGlow)
                                         )
+                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text("WHY IT MATCHED YOU", color = theme.primaryGlow, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
+                                            Text(
+                                                text = if (effectiveMatchReason.isNotBlank()) effectiveMatchReason else "✦ Personalizing why this matches your taste...",
+                                                color = if (effectiveMatchReason.isNotBlank()) Color(0xFFE2E8F0) else TextMuted,
+                                                fontSize = 12.5.sp,
+                                                lineHeight = 18.sp,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        }
                                     }
                                 }
-                                Text(
-                                    text = descText,
-                                    color = Color(0xFFE2E8F0),
-                                    fontSize = 13.sp,
-                                    lineHeight = 19.sp,
-                                    modifier = Modifier.fillMaxWidth(0.98f)
-                                )
                             }
                         }
                     }
@@ -2923,6 +2992,98 @@ private fun FuturisticBloodTvApp(
         }
     }
 
+    // Standardized CallixModal: Long-Press App Options (Open, Pin, Clear Cache/Data, Uninstall)
+    selectedAppForOptions?.let { app ->
+        val modalOpenedAtMs = remember(app.packageName) { android.os.SystemClock.elapsedRealtime() }
+        fun isAccidentalRelease(): Boolean = (android.os.SystemClock.elapsedRealtime() - modalOpenedAtMs) < 550L
+        CallixModal(
+            badge = "APP OPTIONS  •  ${app.category}",
+            title = app.label,
+            accent = theme.primaryGlow,
+            onDismiss = { selectedAppForOptions = null },
+            actions = {
+                CyberPill(
+                    label = "Close",
+                    active = false,
+                    accent = Color.White.copy(alpha = 0.3f),
+                    onClick = { if (!isAccidentalRelease()) selectedAppForOptions = null }
+                )
+            }
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = app.packageName,
+                    color = TextMuted,
+                    fontSize = 12.sp
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CyberPill(
+                        label = "▶ Open App",
+                        active = true,
+                        accent = theme.primaryGlow,
+                        onClick = {
+                            if (isAccidentalRelease()) return@CyberPill
+                            selectedAppForOptions = null
+                            TvDataProviders.launchApp(context, prefs, app.packageName)
+                            val updated = TvDataProviders.loadInstalledApps(context, prefs)
+                            rawApps = updated
+                            recomputeWithBlood(apps = updated)
+                        }
+                    )
+                    CyberPill(
+                        label = if (app.isPinned) "★ Unpin Favorite" else "☆ Pin to Favorites",
+                        active = app.isPinned,
+                        accent = theme.secondaryGlow,
+                        onClick = {
+                            if (isAccidentalRelease()) return@CyberPill
+                            prefs.togglePinned(app.packageName)
+                            val updated = TvDataProviders.loadInstalledApps(context, prefs)
+                            rawApps = updated
+                            recomputeWithBlood(apps = updated)
+                            selectedAppForOptions = updated.firstOrNull { it.packageName == app.packageName }
+                        }
+                    )
+                    CyberPill(
+                        label = "🧹 Clear Cache / Data",
+                        active = false,
+                        accent = Color(0xFFFBBF24),
+                        onClick = {
+                            if (isAccidentalRelease()) return@CyberPill
+                            selectedAppForOptions = null
+                            runCatching {
+                                context.startActivity(
+                                    Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                        data = android.net.Uri.parse("package:${app.packageName}")
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                )
+                            }
+                        }
+                    )
+                    CyberPill(
+                        label = "🗑️ Uninstall",
+                        active = false,
+                        accent = Color(0xFFF87171),
+                        onClick = {
+                            if (isAccidentalRelease()) return@CyberPill
+                            selectedAppForOptions = null
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_DELETE, android.net.Uri.parse("package:${app.packageName}")).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                )
+                            }
+                        }
+                    )
+                }
+            }
+        }
+    }
+
     if (showSettings) {
         AlertDialog(
             onDismissRequest = { showSettings = false },
@@ -2979,5 +3140,6 @@ private fun FuturisticBloodTvApp(
                 }
             }
         )
+    }
     }
 }

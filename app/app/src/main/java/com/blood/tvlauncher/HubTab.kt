@@ -298,6 +298,7 @@ internal fun HubTabContent(
     theme: LauncherTheme,
     telemetry: SystemTelemetry,
     calendarEvents: List<CalendarEvent>,
+    listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
     scrollToTopSignal: Long,
     onHeroAction: () -> Unit,
     onOpenDiscover: () -> Unit,
@@ -308,7 +309,6 @@ internal fun HubTabContent(
     onLaunchYouTubeVideo: (YouTubeVideoItem) -> Unit,
     onInsightClick: (InsightCard) -> Unit
 ) {
-    val listState = rememberLazyListState()
     LaunchedEffect(scrollToTopSignal) {
         if (scrollToTopSignal > 0L) listState.animateScrollToItem(0)
     }

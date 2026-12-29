@@ -707,6 +707,8 @@ object TvDataProviders {
         val byKey = linkedMapOf<String, WatchNextItem>()
         for (item in items) {
             if (isTrailerTitle(item.title, item.subtitle)) continue
+            val pkgLower = item.appPackage.lowercase(Locale.US)
+            if (pkgLower.contains("tvkids") || pkgLower.contains("youtubekids") || pkgLower.contains("youtube.kids")) continue
             // Enforce >= 10% watched for auto-captured titles (manual "+ Play Next" items use id "saved_...")
             if (!item.id.startsWith("saved_") && item.progressPct < 10L) continue
             val key = normalizeWatchTitle(item.title)
@@ -797,19 +799,35 @@ object TvDataProviders {
         }
     }
 
-    suspend fun enrichMoviePicksWithArtwork(picks: List<MoviePick>, tmdbApiKey: String = ""): List<MoviePick> = withContext(Dispatchers.IO) {
+    suspend fun enrichMoviePicksWithArtwork(
+        picks: List<MoviePick>,
+        tmdbApiKey: String = "",
+        installedApps: List<InstalledApp> = emptyList()
+    ): List<MoviePick> = withContext(Dispatchers.IO) {
         coroutineScope {
             picks.map { pick ->
                 async {
-                    if (pick.posterUrl.isNotBlank() && pick.overview.isNotBlank()) {
-                        pick
-                    } else {
-                        val (poster, overview) = fetchMediaArtworkAndInfo(pick.title, tmdbApiKey)
-                        pick.copy(
-                            posterUrl = pick.posterUrl.ifBlank { poster },
-                            overview = pick.overview.ifBlank { overview }
-                        )
+                    val artDef = async {
+                        if (pick.posterUrl.isNotBlank() && pick.overview.isNotBlank()) {
+                            pick.posterUrl to pick.overview
+                        } else {
+                            fetchMediaArtworkAndInfo(pick.title, tmdbApiKey)
+                        }
                     }
+                    val provDef = async {
+                        if (tmdbApiKey.isNotBlank() && installedApps.isNotEmpty() && pick.accessType.isBlank()) {
+                            fetchWatchProviderDetails(pick.title, pick.mediaType, tmdbApiKey, installedApps)
+                        } else null
+                    }
+                    val (poster, overview) = artDef.await()
+                    val prov = provDef.await()
+                    pick.copy(
+                        posterUrl = pick.posterUrl.ifBlank { poster },
+                        overview = pick.overview.ifBlank { overview },
+                        platform = prov?.platform?.ifBlank { pick.platform } ?: pick.platform,
+                        actionPackage = prov?.actionPackage?.ifBlank { pick.actionPackage } ?: pick.actionPackage,
+                        accessType = prov?.accessType?.ifBlank { pick.accessType } ?: pick.accessType
+                    )
                 }
             }.awaitAll()
         }
@@ -1379,13 +1397,20 @@ object TvDataProviders {
 
     private val subscriptionProviderRules = listOf(
         ProviderRule(8, "netflix", "Netflix"),
-        ProviderRule(1899, "wbd.stream", "Max"),
+        ProviderRule(1899, "wbd.stream", "HBO Max"),
         ProviderRule(15, "hulu", "Hulu"),
         ProviderRule(337, "disney", "Disney+"),
         ProviderRule(9, "amazonvideo", "Prime Video"),
         ProviderRule(386, "peacock", "Peacock"),
+        ProviderRule(387, "peacock", "Peacock"),
         ProviderRule(531, "paramount", "Paramount+"),
         ProviderRule(531, "cbs", "Paramount+"),
+        ProviderRule(2303, "paramount", "Paramount+"),
+        ProviderRule(2303, "cbs", "Paramount+"),
+        ProviderRule(2616, "paramount", "Paramount+"),
+        ProviderRule(2616, "cbs", "Paramount+"),
+        ProviderRule(1770, "paramount", "Paramount+"),
+        ProviderRule(1770, "cbs", "Paramount+"),
         ProviderRule(283, "crunchyroll", "Crunchyroll"),
         ProviderRule(350, "apple", "Apple TV+"),
         ProviderRule(73, "tubi", "Tubi"),
@@ -1414,11 +1439,12 @@ object TvDataProviders {
         ytPkg: String
     ): WatchProviderInfo {
         if (usObj == null) {
-            return if (fallbackSubApp != null) {
-                WatchProviderInfo(fallbackSubApp.label, fallbackSubApp.packageName, "INCLUDED", "Available on ${fallbackSubApp.label}")
-            } else {
-                WatchProviderInfo("YouTube", ytPkg, "RENT / BUY", "Rent or Buy required (YouTube / Google TV)")
-            }
+            return WatchProviderInfo(
+                platform = "Check Streaming",
+                actionPackage = "",
+                accessType = "RENT / BUY",
+                detailLine = "Not listed on your installed base subscription apps — may require Rent/Buy or another service"
+            )
         }
 
         fun extractNames(key: String): List<Pair<Int, String>> {
@@ -1465,16 +1491,50 @@ object TvDataProviders {
             )
         }
 
-        // 3. THIRD PRIORITY: Subscription on another streaming service (not yet installed)
+        fun isAddOnChannelName(name: String): Boolean {
+            val lower = name.lowercase(Locale.US)
+            return lower.contains("channel") ||
+                lower.contains("add-on") ||
+                lower.contains("addon") ||
+                (lower.contains("amazon") && !lower.startsWith("amazon prime") && !lower.equals("amazon video")) ||
+                (lower.contains("hulu") && !lower.equals("hulu")) ||
+                (lower.contains("apple tv") && !lower.equals("apple tv+") && !lower.equals("apple tv"))
+        }
+
+        fun extractAddOnHost(name: String): String {
+            val lower = name.lowercase(Locale.US)
+            return when {
+                lower.contains("amazon") || lower.contains("prime") -> "Prime Video"
+                lower.contains("hulu") -> "Hulu"
+                lower.contains("apple tv") -> "Apple TV+"
+                lower.contains("roku") -> "The Roku Channel"
+                lower.contains("youtube") -> "YouTube"
+                else -> "another app"
+            }
+        }
+
+        // 3. THIRD PRIORITY: Paid Add-On Channel inside an app (e.g. "HBO Max Amazon Channel", "Starz Hulu Channel")
+        //    OR a separate subscription service not currently installed
         if (flatrate.isNotEmpty()) {
             val firstSub = flatrate.first().second
             val allSubs = flatrate.map { it.second }.distinct().take(3).joinToString(", ")
-            val pkg = matchPlatformPackage(firstSub, installedApps, fallbackSubApp?.packageName ?: ytPkg)
+            val isAddOn = isAddOnChannelName(firstSub) || flatrate.all { isAddOnChannelName(it.second) }
+            if (isAddOn) {
+                val host = extractAddOnHost(firstSub)
+                val hostPkg = matchPlatformPackage(host, installedApps, "")
+                return WatchProviderInfo(
+                    platform = firstSub,
+                    actionPackage = hostPkg,
+                    accessType = "ADD-ON",
+                    detailLine = "Requires extra paid add-on inside $host ($firstSub) — not included in base subscription"
+                )
+            }
+            val exactPkg = matchPlatformPackage(firstSub, installedApps, "")
             return WatchProviderInfo(
                 platform = firstSub,
-                actionPackage = pkg,
-                accessType = "SUBSCRIPTION",
-                detailLine = "Streams with subscription on $allSubs"
+                actionPackage = exactPkg,
+                accessType = "EXTRA SUB",
+                detailLine = "Requires separate subscription ($allSubs) — not included in your installed base apps"
             )
         }
 
@@ -1487,11 +1547,16 @@ object TvDataProviders {
             hasBuy -> "BUY"
             else -> "RENT / BUY"
         }
-        val rbNames = (rentList + buyList).map { it.second }.distinct().take(3)
-        val primaryName = rbNames.firstOrNull { it.contains("YouTube", true) || it.contains("Google", true) }
+        val rbNames = (rentList + buyList).map { it.second }.distinct()
+        // Pick a Rent/Buy provider whose app is actually installed (Prime Video, YouTube, Google Play Movies, Vudu, Apple TV)
+        val installedRbMatch = rbNames.firstOrNull { name ->
+            matchPlatformPackage(name, installedApps, "").isNotBlank()
+        }
+        val primaryName = installedRbMatch
+            ?: rbNames.firstOrNull { it.contains("YouTube", true) || it.contains("Google", true) }
             ?: rbNames.firstOrNull()
             ?: "YouTube"
-        val rbPkg = matchPlatformPackage(primaryName, installedApps, ytPkg.ifBlank { fallbackSubApp?.packageName.orEmpty() })
+        val rbPkg = matchPlatformPackage(primaryName, installedApps, ytPkg)
         val detail = if (rbNames.isNotEmpty()) {
             "$rbType required (not included on your installed subscription apps) • Available on ${rbNames.joinToString(", ")}"
         } else {
@@ -1603,8 +1668,9 @@ object TvDataProviders {
     private fun accessPriority(accessType: String): Int = when (accessType.uppercase(Locale.US)) {
         "INCLUDED" -> 0
         "FREE" -> 1
-        "SUBSCRIPTION", "" -> 2
-        else -> 3 // RENT / BUY always last!
+        "ADD-ON" -> 2
+        "EXTRA SUB", "SUBSCRIPTION", "" -> 3
+        else -> 4 // RENT / BUY always last!
     }
 
     /**
@@ -1699,13 +1765,13 @@ object TvDataProviders {
                                 year = year,
                                 genre = if (mood == "All") (if (mediaType == "MOVIE") "Trending Movie" else "Trending Series") else mood,
                                 mediaType = mediaType,
-                                platform = prov?.platform ?: (fallbackSubApp?.label ?: "Watch on TV"),
+                                platform = prov?.platform ?: "Streaming",
                                 matchPct = (vote * 10.0).toLong().coerceIn(75L, 99L),
                                 reason = cleanSnippet(overview, 82).ifBlank { prov?.detailLine ?: "$mood pick" },
-                                actionPackage = prov?.actionPackage?.ifBlank { fallbackPkg } ?: fallbackPkg,
+                                actionPackage = prov?.actionPackage.orEmpty(),
                                 posterUrl = poster,
                                 overview = overview,
-                                accessType = prov?.accessType ?: "INCLUDED"
+                                accessType = prov?.accessType.orEmpty()
                             )
                         }
                     }.awaitAll().filterNotNull()
@@ -1713,7 +1779,17 @@ object TvDataProviders {
 
                 val mDef = async { fetchKind("movie", "MOVIE", movieGenreId) }
                 val tDef = async { fetchKind("tv", "SERIES", tvGenreId) }
-                (mDef.await() + tDef.await())
+                val combined = (mDef.await() + tDef.await())
+                // Keep titles available on the user's INSTALLED apps (included, free, add-on, or rent/buy inside an installed app);
+                // strictly drop uninstalled subscription services (like FuboTV)!
+                val installedOnly = if (installedSubs.isNotEmpty()) {
+                    combined.filter { p ->
+                        val at = p.accessType.uppercase(Locale.US)
+                        at == "INCLUDED" || at == "FREE" || at == "ADD-ON" ||
+                            ((at.contains("RENT") || at.contains("BUY")) && p.actionPackage.isNotBlank())
+                    }
+                } else combined
+                (if (installedOnly.isNotEmpty()) installedOnly else combined)
                     .shuffled(java.util.Random(pageSeed.toLong()))
                     .sortedBy { accessPriority(it.accessType) }
             }
@@ -1837,10 +1913,16 @@ object TvDataProviders {
             n.contains("hbo") || n.contains("max") -> "wbd.stream"
             n.contains("hulu") || n.contains("fx") -> "hulu"
             n.contains("disney") -> "disney"
+            n.contains("paramount") || n.contains("cbs") -> "cbs.ott"
+            n.contains("apple") -> "apple"
             n.contains("crunchy") -> "crunchyroll"
             n.contains("amazon") || n.contains("prime") -> "amazonvideo"
             n.contains("peacock") || n.contains("nbc") -> "peacock"
-            n.contains("youtube") -> "youtube.tv"
+            n.contains("tubi") -> "tubi"
+            n.contains("pluto") -> "pluto"
+            n.contains("plex") -> "plex"
+            n.contains("youtube") || n.contains("google play") || n.contains("google tv") -> "youtube.tv"
+            n.contains("vudu") || n.contains("fandango") -> "vudu"
             else -> ""
         }
         if (hint.isNotBlank()) {
