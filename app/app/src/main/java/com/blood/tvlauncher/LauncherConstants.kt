@@ -216,6 +216,11 @@ object UiConstants {
     const val WATCH_AGAIN_LOCAL_SEED_LIMIT = 16
     const val WATCH_AGAIN_MAX_DISPLAY_ITEMS = 24
     const val SUBTITLE_CHANNEL_MAX_CHARS = 28
+    const val MORE_LIKE_THIS_LIMIT = 10
+    const val MORE_LIKE_THIS_MIN_TMDB_RESULTS = 6
+    const val MORE_LIKE_THIS_CARD_WIDTH_DP = 152
+    const val MORE_LIKE_THIS_CARD_HEIGHT_DP = 88
+    const val MODAL_STACK_MAX_DEPTH = 20
 
     const val TIME_FORMAT_CLOCK = "h:mm a"
     const val TIME_FORMAT_DATE = "EEE, MMM d"

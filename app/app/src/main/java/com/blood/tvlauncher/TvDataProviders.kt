@@ -1696,6 +1696,140 @@ object TvDataProviders {
         }.getOrNull()
     }
 
+    /**
+     * Fetches "More Like This" recommendations for a selected movie or TV series using TMDB's
+     * `/recommendations` (with `/similar` fallback), enriched with live streaming availability
+     * filtered to installed apps (allowing INCLUDED/FREE/ADD-ON/RENT-OR-BUY on installed apps).
+     */
+    suspend fun fetchMoreLikeThis(
+        title: String,
+        mediaType: String,
+        tmdbApiKey: String,
+        installedApps: List<InstalledApp>,
+        excludeNormalized: Set<String> = emptySet(),
+        localCatalogFallback: List<MoviePick> = emptyList()
+    ): List<MoviePick> = withContext(Dispatchers.IO) {
+        val selfNorm = normalizeWatchTitle(title)
+        val excluded = excludeNormalized + selfNorm
+        val isMovie = MediaKind.isMovie(mediaType)
+        val kind = if (isMovie) "movie" else "tv"
+        val resolvedMediaType = if (isMovie) MediaKind.MOVIE.apiValue else MediaKind.SERIES.apiValue
+        val ytPkg = installedApps.firstOrNull { it.packageName.contains("youtube.tv", true) }?.packageName.orEmpty()
+        val fallbackSub = installedSubscriptionProviders(installedApps).firstOrNull()?.second
+        val fallbackPkg = fallbackSub?.packageName
+            ?: installedApps.firstOrNull { it.isMedia && !it.packageName.contains("youtube", true) }?.packageName
+            ?: ytPkg
+
+        if (tmdbApiKey.isNotBlank() && title.isNotBlank()) {
+            val tmdbPicks = runCatching {
+                val encoded = Uri.encode(title.trim())
+                val searchReq = buildTmdbRequest("/search/$kind?query=$encoded&page=1", tmdbApiKey).build()
+                val tmdbId = httpClient.newCall(searchReq).execute().use { res ->
+                    if (!res.isSuccessful) return@use -1
+                    val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("results") ?: return@use -1
+                    if (arr.length() == 0) -1 else arr.getJSONObject(0).optInt("id", -1)
+                }
+                if (tmdbId <= 0) return@runCatching emptyList<MoviePick>()
+
+                fun parseTmdbArray(endpoint: String): List<Triple<Int, MoviePick, Double>> {
+                    val req = buildTmdbRequest(endpoint, tmdbApiKey).build()
+                    return httpClient.newCall(req).execute().use { res ->
+                        if (!res.isSuccessful) return@use emptyList()
+                        val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("results") ?: return@use emptyList()
+                        buildList {
+                            for (i in 0 until arr.length()) {
+                                val obj = arr.getJSONObject(i)
+                                val id = obj.optInt("id", -1)
+                                val itemTitle = if (isMovie) {
+                                    obj.optString("title", "").ifBlank { obj.optString("original_title", "") }
+                                } else {
+                                    obj.optString("name", "").ifBlank { obj.optString("original_name", "") }
+                                }.trim()
+                                if (itemTitle.isBlank()) continue
+                                val norm = normalizeWatchTitle(itemTitle)
+                                if (norm.isBlank() || excluded.contains(norm)) continue
+                                val rawDate = if (isMovie) obj.optString("release_date", "") else obj.optString("first_air_date", "")
+                                val year = rawDate.take(4).ifBlank { if (isMovie) "Movie" else "Series" }
+                                val backdrop = obj.optString("backdrop_path", "").trim()
+                                val poster = obj.optString("poster_path", "").trim()
+                                val imgUrl = when {
+                                    backdrop.isNotBlank() && backdrop != "null" -> "${NetworkConfig.TMDB_IMAGE_BASE_URL}/w780$backdrop"
+                                    poster.isNotBlank() && poster != "null" -> "${NetworkConfig.TMDB_IMAGE_BASE_URL}/w500$poster"
+                                    else -> ""
+                                }
+                                val voteAvg = obj.optDouble("vote_average", 7.4)
+                                val matchPct = (voteAvg * 10.0).toLong().coerceIn(
+                                    WatchThresholds.MIN_DISPLAY_MATCH_PCT,
+                                    WatchThresholds.MAX_DISPLAY_MATCH_PCT
+                                )
+                                val overview = obj.optString("overview", "").trim()
+                                add(
+                                    Triple(
+                                        id,
+                                        MoviePick(
+                                            title = itemTitle,
+                                            year = year,
+                                            genre = if (isMovie) MediaKind.MOVIE.displayLabel else MediaKind.SERIES.displayLabel,
+                                            mediaType = resolvedMediaType,
+                                            platform = fallbackSub?.label ?: "Watch on TV",
+                                            matchPct = matchPct,
+                                            reason = "Similar to $title",
+                                            actionPackage = fallbackPkg,
+                                            posterUrl = imgUrl,
+                                            overview = overview
+                                        ),
+                                        voteAvg
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+
+                val recs = parseTmdbArray("/$kind/$tmdbId/recommendations?page=1")
+                val combined = if (recs.size < UiConstants.MORE_LIKE_THIS_MIN_TMDB_RESULTS) {
+                    (recs + parseTmdbArray("/$kind/$tmdbId/similar?page=1"))
+                        .distinctBy { normalizeWatchTitle(it.second.title) }
+                } else {
+                    recs
+                }.take(UiConstants.MORE_LIKE_THIS_LIMIT + 4)
+
+                // Resolve live streaming availability in parallel & drop uninstalled EXTRA SUB services
+                coroutineScope {
+                    combined.map { (id, basePick, _) ->
+                        async {
+                            val prov = if (id > 0) {
+                                fetchTmdbWatchProviderById(id, resolvedMediaType, tmdbApiKey, installedApps, fallbackSub, ytPkg)
+                            } else null
+                            if (prov != null) {
+                                basePick.copy(
+                                    platform = prov.platform.ifBlank { basePick.platform },
+                                    actionPackage = prov.actionPackage.ifBlank { basePick.actionPackage },
+                                    accessType = prov.accessType
+                                )
+                            } else {
+                                basePick
+                            }
+                        }
+                    }.awaitAll()
+                }.filterNot { ContentAccessType.fromRaw(it.accessType) == ContentAccessType.EXTRA_SUB }
+                    .sortedBy { accessPriority(it.accessType) }
+                    .take(UiConstants.MORE_LIKE_THIS_LIMIT)
+            }.getOrDefault(emptyList())
+
+            if (tmdbPicks.isNotEmpty()) return@withContext tmdbPicks
+        }
+
+        // Local catalog fallback when offline or TMDB key is not configured
+        localCatalogFallback
+            .filter { p ->
+                val norm = normalizeWatchTitle(p.title)
+                norm.isNotBlank() && !excluded.contains(norm) && MediaKind.isMovie(p.mediaType) == isMovie
+            }
+            .distinctBy { normalizeWatchTitle(it.title) }
+            .take(UiConstants.MORE_LIKE_THIS_LIMIT)
+    }
+
     private fun accessPriority(accessType: String): Int = when (accessType.uppercase(Locale.US)) {
         "INCLUDED" -> 0
         "FREE" -> 1

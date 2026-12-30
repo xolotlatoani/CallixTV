@@ -80,6 +80,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -292,7 +293,21 @@ private fun FuturisticBloodTvApp(
     var discoverPageSeed by remember { mutableIntStateOf(0) }
     var liveSearchResults by remember { mutableStateOf<List<MoviePick>>(emptyList()) }
     var isSearchingLive by remember { mutableStateOf(false) }
-    var selectedPick by remember { mutableStateOf<MoviePick?>(null) }
+    var titleModalStack by remember { mutableStateOf<List<MoviePick>>(emptyList()) }
+    val selectedPick = titleModalStack.lastOrNull()
+    val previousModalPick = titleModalStack.dropLast(1).lastOrNull()
+    fun openTitleModal(pick: MoviePick) {
+        titleModalStack = listOf(pick)
+    }
+    fun pushTitleModal(pick: MoviePick) {
+        titleModalStack = (titleModalStack + pick).takeLast(UiConstants.MODAL_STACK_MAX_DEPTH)
+    }
+    fun popTitleModal() {
+        titleModalStack = if (titleModalStack.size > 1) titleModalStack.dropLast(1) else emptyList()
+    }
+    fun closeAllTitleModals() {
+        titleModalStack = emptyList()
+    }
     var selectedInsight by remember { mutableStateOf<InsightCard?>(null) }
     var selectedAppForOptions by remember { mutableStateOf<InstalledApp?>(null) }
     var youtubeVideos by remember { mutableStateOf<List<YouTubeVideoItem>>(emptyList()) }
@@ -357,7 +372,7 @@ private fun FuturisticBloodTvApp(
         extraShowHistory = emptyList()
         liveSearchResults = emptyList()
         rawWatchNext = emptyList()
-        selectedPick = null
+        closeAllTitleModals()
         selectedInsight = null
         configVersion++
     }
@@ -447,7 +462,17 @@ private fun FuturisticBloodTvApp(
                 .filter { it.isNotBlank() }
                 .toSet()
             val personalizedPicks = TvDataProviders.personalizeMoviePicksUpfront(
-                picks = computed.moviePicks.filterNot { watchedSet.contains(TvDataProviders.normalizeWatchTitle(it.title)) },
+                picks = computed.moviePicks
+                    .filter { it.title.isNotBlank() }
+                    .filterNot { watchedSet.contains(TvDataProviders.normalizeWatchTitle(it.title)) }
+                    .map { pick ->
+                        val safeMatch = if (pick.matchPct > 0L) {
+                            pick.matchPct.coerceIn(WatchThresholds.MIN_DISPLAY_MATCH_PCT, WatchThresholds.MAX_DISPLAY_MATCH_PCT)
+                        } else {
+                            WatchThresholds.DEFAULT_MATCH_PCT
+                        }
+                        if (safeMatch == pick.matchPct) pick else pick.copy(matchPct = safeMatch)
+                    },
                 usageHistory = usageHistory,
                 weather = wx,
                 hour = now.get(Calendar.HOUR_OF_DAY)
@@ -651,7 +676,7 @@ private fun FuturisticBloodTvApp(
             phoneSetupUrl = null
             traktQrUrl = null
             tmdbPendingAuth = null
-            selectedPick = null
+            closeAllTitleModals()
             selectedInsight = null
             showSettings = false
             activeTab = tab
@@ -665,11 +690,16 @@ private fun FuturisticBloodTvApp(
         val hadOverlay = phoneSetupUrl != null || tmdbPendingAuth != null || traktQrUrl != null ||
             selectedPick != null || selectedInsight != null || showSettings
         if (hadOverlay) {
+            if (titleModalStack.size > 1) {
+                popTitleModal()
+                lastBackPressMs = now
+                return@BackHandler
+            }
             if (phoneSetupUrl != null || traktQrUrl != null) phoneSetupServer.stop()
             phoneSetupUrl = null
             tmdbPendingAuth = null
             traktQrUrl = null
-            selectedPick = null
+            closeAllTitleModals()
             selectedInsight = null
             showSettings = false
             lastBackPressMs = now
@@ -1049,7 +1079,7 @@ private fun FuturisticBloodTvApp(
                     },
                     onOpenDiscover = { activeTab = NavTab.DISCOVER },
                     onRefreshGemini = { runGeminiPersonalization(interactiveOAuth = false) },
-                    onLaunchPick = { pick -> selectedPick = pick },
+                    onLaunchPick = { pick -> openTitleModal(pick) },
                     onLaunchWatchNext = { item -> TvDataProviders.launchWatchNext(context, prefs, item) },
                     onLaunchApp = { app ->
                         TvDataProviders.launchApp(context, prefs, app.packageName)
@@ -1142,7 +1172,7 @@ private fun FuturisticBloodTvApp(
                         discoverPlatform = "All"
                         liveSearchResults = emptyList()
                     },
-                    onLaunchPick = { pick -> selectedPick = pick },
+                    onLaunchPick = { pick -> openTitleModal(pick) },
                     onLaunchApp = { app ->
                         TvDataProviders.launchApp(context, prefs, app.packageName)
                         val updated = TvDataProviders.loadInstalledApps(context, prefs)
@@ -2138,6 +2168,9 @@ private fun FuturisticBloodTvApp(
         var providerInfo by remember(pick.title) { mutableStateOf<WatchProviderInfo?>(null) }
         var reviewsBundle by remember(pick.title) { mutableStateOf<MediaReviewsBundle?>(null) }
         var showReviewsView by remember(pick.title) { mutableStateOf(false) }
+        var moreLikeThisPicks by remember(pick.title, pick.mediaType) { mutableStateOf<List<MoviePick>>(emptyList()) }
+        var isLoadingMoreLikeThis by remember(pick.title, pick.mediaType) { mutableStateOf(false) }
+        var showMoreLikeThisView by remember(pick.title, pick.mediaType) { mutableStateOf(false) }
         var isModalDetailsLoading by remember(pick.title) { mutableStateOf(true) }
         var isWatched by remember(pick.title, traktWatchedTitles) {
             val norm = TvDataProviders.normalizeWatchTitle(pick.title)
@@ -2215,6 +2248,20 @@ private fun FuturisticBloodTvApp(
                 providerInfo = prov
                 reviewsBundle = rev
                 isModalDetailsLoading = false
+                // Fetch "More Like This" similar movies/shows in parallel without blocking modal reveal
+                launch {
+                    isLoadingMoreLikeThis = true
+                    val stackExcluded = titleModalStack.map { TvDataProviders.normalizeWatchTitle(it.title) }.toSet()
+                    moreLikeThisPicks = TvDataProviders.fetchMoreLikeThis(
+                        title = pick.title,
+                        mediaType = pick.mediaType,
+                        tmdbApiKey = tmdbKey,
+                        installedApps = rawApps,
+                        excludeNormalized = stackExcluded,
+                        localCatalogFallback = homeState.moviePicks
+                    )
+                    isLoadingMoreLikeThis = false
+                }
                 // On-demand personalized AI "Why It Matched You" when clicking a non-AI title (non-blocking!)
                 val gKey = prefs.getGeminiApiKey(activeProfile.email)
                 val alreadyHasUniqueAiReason = pick.reason.trim().startsWith(UiConstants.AI_REASON_BADGE_PREFIX)
@@ -2269,13 +2316,63 @@ private fun FuturisticBloodTvApp(
         }
 
         val watchButtonFocusRequester = remember(pick.title) { androidx.compose.ui.focus.FocusRequester() }
+        val reviewsFocusRequester = remember(pick.title) { androidx.compose.ui.focus.FocusRequester() }
+        val moreLikeThisFirstFocus = remember(pick.title, pick.mediaType) { androidx.compose.ui.focus.FocusRequester() }
+        val reviewsPillFocusRequester = remember(pick.title) { androidx.compose.ui.focus.FocusRequester() }
+        val moreLikeThisPillFocusRequester = remember(pick.title, pick.mediaType) { androidx.compose.ui.focus.FocusRequester() }
+        val ratePillFocusRequester = remember(pick.title) { androidx.compose.ui.focus.FocusRequester() }
+        val watchedPillFocusRequester = remember(pick.title) { androidx.compose.ui.focus.FocusRequester() }
         LaunchedEffect(pick.title) {
             delay(UiConstants.MODAL_INITIAL_FOCUS_DELAY_MS)
             runCatching { watchButtonFocusRequester.requestFocus() }
         }
+        LaunchedEffect(showReviewsView) {
+            if (showReviewsView) {
+                delay(UiConstants.MODAL_INITIAL_FOCUS_DELAY_MS)
+                runCatching { reviewsFocusRequester.requestFocus() }
+            }
+        }
+        LaunchedEffect(showMoreLikeThisView, moreLikeThisPicks.size) {
+            if (showMoreLikeThisView && moreLikeThisPicks.isNotEmpty()) {
+                delay(UiConstants.MODAL_INITIAL_FOCUS_DELAY_MS)
+                runCatching { moreLikeThisFirstFocus.requestFocus() }
+            }
+        }
 
         androidx.compose.ui.window.Dialog(
-            onDismissRequest = { selectedPick = null },
+            onDismissRequest = {
+                when {
+                    showReviewsView -> {
+                        showReviewsView = false
+                        scope.launch {
+                            delay(UiConstants.MODAL_INITIAL_FOCUS_DELAY_MS)
+                            runCatching { reviewsPillFocusRequester.requestFocus() }
+                        }
+                    }
+                    showMoreLikeThisView -> {
+                        showMoreLikeThisView = false
+                        scope.launch {
+                            delay(UiConstants.MODAL_INITIAL_FOCUS_DELAY_MS)
+                            runCatching { moreLikeThisPillFocusRequester.requestFocus() }
+                        }
+                    }
+                    showRatingPicker -> {
+                        showRatingPicker = false
+                        scope.launch {
+                            delay(UiConstants.MODAL_INITIAL_FOCUS_DELAY_MS)
+                            runCatching { ratePillFocusRequester.requestFocus() }
+                        }
+                    }
+                    showSeasonsPicker -> {
+                        showSeasonsPicker = false
+                        scope.launch {
+                            delay(UiConstants.MODAL_INITIAL_FOCUS_DELAY_MS)
+                            runCatching { watchedPillFocusRequester.requestFocus() }
+                        }
+                    }
+                    else -> popTitleModal()
+                }
+            },
             properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
         ) {
             // Spacious cinema modal with generous breathing room
@@ -2330,73 +2427,88 @@ private fun FuturisticBloodTvApp(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(26.dp),
+                        .padding(horizontal = 24.dp, vertical = 20.dp),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                    // 1. Metadata & Rating Badges Row + Top-Right Compact Close Button
+                    // 1. Clean Cinema Header: Title on left, Back/Close on right
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.Top
                     ) {
-                        FlowRow(
+                        Column(
                             modifier = Modifier.weight(1f),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            HudChip(effectivePlatform.uppercase(), platformColor)
-                            when (effectiveAccessType) {
-                                ContentAccessType.ADD_ON -> HudChip(ContentAccessType.ADD_ON.badgeLabel, Color(0xFFF59E0B))
-                                ContentAccessType.EXTRA_SUB -> HudChip(ContentAccessType.EXTRA_SUB.badgeLabel, Color(0xFFA855F7))
-                                ContentAccessType.RENT_OR_BUY -> HudChip(ContentAccessType.RENT_OR_BUY.badgeLabel, Color(0xFFFBBF24))
-                                ContentAccessType.INCLUDED -> HudChip(ContentAccessType.INCLUDED.badgeLabel, Color(0xFF4ADE80))
-                                ContentAccessType.FREE -> HudChip(ContentAccessType.FREE.badgeLabel, Color(0xFF38BDF8))
-                                ContentAccessType.UNKNOWN -> Unit
-                            }
-                            HudChip("★ $ratingOutOf10 / 10$ratingSourceSuffix", Color(0xFFFACC15))
-                            HudChip("${pick.matchPct}% MATCH", Color(0xFF4ADE80))
-                            if (contentRating.isNotBlank()) {
-                                HudChip(contentRating, ratingColor)
+                            Text(
+                                text = pick.title,
+                                color = TextBright,
+                                fontSize = 26.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            // Compact single-ribbon metadata + inline status badges (keeps 100% of info, zero clutter!)
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "${pick.year}  •  ${pick.genre}  •  ${if (MediaKind.isMovie(pick.mediaType)) MediaKind.MOVIE.displayLabel else MediaKind.SERIES.displayLabel}",
+                                    color = Color(0xFFCBD5E1),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.padding(top = 2.dp, end = 4.dp)
+                                )
+                                HudChip(effectivePlatform.uppercase(), platformColor)
+                                when (effectiveAccessType) {
+                                    ContentAccessType.ADD_ON -> HudChip(ContentAccessType.ADD_ON.badgeLabel, Color(0xFFF59E0B))
+                                    ContentAccessType.EXTRA_SUB -> HudChip(ContentAccessType.EXTRA_SUB.badgeLabel, Color(0xFFA855F7))
+                                    ContentAccessType.RENT_OR_BUY -> HudChip(ContentAccessType.RENT_OR_BUY.badgeLabel, Color(0xFFFBBF24))
+                                    ContentAccessType.INCLUDED -> HudChip(ContentAccessType.INCLUDED.badgeLabel, Color(0xFF4ADE80))
+                                    ContentAccessType.FREE -> HudChip(ContentAccessType.FREE.badgeLabel, Color(0xFF38BDF8))
+                                    ContentAccessType.UNKNOWN -> Unit
+                                }
+                                HudChip("★ $ratingOutOf10/10$ratingSourceSuffix", Color(0xFFFACC15))
+                                HudChip("${pick.matchPct}% MATCH", Color(0xFF4ADE80))
+                                if (contentRating.isNotBlank()) {
+                                    HudChip(contentRating, ratingColor)
+                                }
                             }
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        CyberPill(
-                            label = "✕ Close",
-                            active = false,
-                            accent = Color.White.copy(alpha = 0.35f),
-                            onClick = { selectedPick = null }
-                        )
-                    }
-
-                    // 2. Title & Basic Info
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(
-                            text = pick.title,
-                            color = TextBright,
-                            fontSize = 28.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "${pick.year}  •  ${pick.genre}  •  ${if (pick.mediaType.equals("MOVIE", true)) "Movie" else "TV Series"}",
-                            color = Color(0xFFCBD5E1),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium
-                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (previousModalPick != null) {
+                                CyberPill(
+                                    label = "← Back (${titleModalStack.size - 1})",
+                                    active = false,
+                                    accent = theme.secondaryGlow,
+                                    onClick = { popTitleModal() }
+                                )
+                            }
+                            CyberPill(
+                                label = "✕ Close",
+                                active = false,
+                                accent = Color.White.copy(alpha = 0.35f),
+                                onClick = { closeAllTitleModals() }
+                            )
+                        }
                     }
 
                     // 3-5. Smooth Zero-Jump Transition: show bouncing loader until all metadata settles, then crossfade cleanly!
                     AnimatedContent(
-                        targetState = Pair(isModalDetailsLoading, showReviewsView),
+                        targetState = Triple(isModalDetailsLoading, showReviewsView, showMoreLikeThisView),
                         transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(150)) },
                         modifier = Modifier.weight(1f),
                         label = "modalDetailsTransition"
-                    ) { (loading, viewingReviews) ->
+                    ) { (loading, viewingReviews, viewingMoreLikeThis) ->
                         if (loading) {
                             Box(
                                 modifier = Modifier.fillMaxSize(),
@@ -2407,6 +2519,137 @@ private fun FuturisticBloodTvApp(
                                     accent = theme.primaryGlow
                                 )
                             }
+                        } else if (viewingMoreLikeThis) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.98f)
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color.Black.copy(alpha = 0.34f))
+                                    .border(1.dp, theme.primaryGlow.copy(alpha = 0.32f), RoundedCornerShape(12.dp))
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "MORE LIKE \"${pick.title.uppercase(Locale.US)}\"",
+                                        color = theme.primaryGlow,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        letterSpacing = 1.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = if (previousModalPick != null) "Back returns to ${previousModalPick.title}" else "Select any title to explore",
+                                        color = TextMuted,
+                                        fontSize = 10.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (isLoadingMoreLikeThis && moreLikeThisPicks.isEmpty()) {
+                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        CallixBouncingLoader(label = "Finding similar titles...", accent = theme.primaryGlow)
+                                    }
+                                } else if (moreLikeThisPicks.isEmpty()) {
+                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        Text("No similar titles found right now.", color = TextMuted, fontSize = 13.sp)
+                                    }
+                                } else {
+                                    LazyRow(
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        contentPadding = PaddingValues(vertical = 4.dp)
+                                    ) {
+                                        items(moreLikeThisPicks.size) { idx ->
+                                            val related = moreLikeThisPicks[idx]
+                                            var relFocused by remember { mutableStateOf(false) }
+                                            val relScale by animateFloatAsState(
+                                                targetValue = if (relFocused) 1.05f else 1f,
+                                                animationSpec = tween(150),
+                                                label = "relatedCardScale"
+                                            )
+                                            Column(
+                                                modifier = Modifier
+                                                    .width(176.dp)
+                                                    .scale(relScale)
+                                                    .then(if (idx == 0) Modifier.focusRequester(moreLikeThisFirstFocus) else Modifier)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(Color(0xFF101626).copy(alpha = 0.92f))
+                                                    .border(
+                                                        width = if (relFocused) 2.dp else 1.dp,
+                                                        color = if (relFocused) Color.White else Color.White.copy(alpha = 0.14f),
+                                                        shape = RoundedCornerShape(12.dp)
+                                                    )
+                                                    .onFocusChanged { relFocused = it.isFocused }
+                                                    .clickable { pushTitleModal(related) }
+                                                    .focusable()
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(102.dp)
+                                                        .background(Color(0xFF162036))
+                                                ) {
+                                                    if (related.posterUrl.isNotBlank()) {
+                                                        CallixCrossfadeImage(
+                                                            url = related.posterUrl,
+                                                            contentDescription = related.title,
+                                                            contentScale = ContentScale.Crop,
+                                                            modifier = Modifier.fillMaxSize()
+                                                        )
+                                                    }
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxSize()
+                                                            .background(
+                                                                Brush.verticalGradient(
+                                                                    listOf(Color.Transparent, Color(0xCC090D16))
+                                                                )
+                                                            )
+                                                    )
+                                                    Text(
+                                                        text = related.platform.uppercase(Locale.US),
+                                                        color = Color.White,
+                                                        fontSize = 9.sp,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        modifier = Modifier
+                                                            .align(Alignment.TopStart)
+                                                            .padding(6.dp)
+                                                            .clip(RoundedCornerShape(6.dp))
+                                                            .background(platformAccentColor(related.platform, theme.secondaryGlow).copy(alpha = 0.85f))
+                                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                                Column(
+                                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                ) {
+                                                    Text(
+                                                        text = related.title,
+                                                        color = TextBright,
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = "${related.year}  •  ★ ${String.format(Locale.US, "%.1f", related.matchPct / 10.0)}",
+                                                        color = TextMuted,
+                                                        fontSize = 10.sp,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         } else if (viewingReviews) {
                             val revList = reviewsBundle?.reviews.orEmpty()
                             val revScroll = rememberScrollState()
@@ -2415,6 +2658,7 @@ private fun FuturisticBloodTvApp(
                                 modifier = Modifier
                                     .fillMaxWidth(0.96f)
                                     .fillMaxSize()
+                                    .focusRequester(reviewsFocusRequester)
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(Color.Black.copy(alpha = 0.32f))
                                     .border(if (revFocused) 1.5.dp else 1.dp, if (revFocused) theme.secondaryGlow else Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
@@ -2549,24 +2793,26 @@ private fun FuturisticBloodTvApp(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth(0.98f)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(availColor.copy(alpha = 0.14f))
-                                            .border(1.dp, availColor.copy(alpha = 0.42f), RoundedCornerShape(10.dp))
-                                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(availColor.copy(alpha = 0.10f))
+                                            .padding(horizontal = 10.dp, vertical = 5.dp),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         verticalAlignment = Alignment.Top
                                     ) {
-                                        Text(
-                                            availTag,
-                                            color = availColor,
-                                            fontSize = 9.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            letterSpacing = 1.sp,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            modifier = Modifier.padding(top = 2.dp)
+                                        Box(
+                                            modifier = Modifier
+                                                .padding(top = 2.dp)
+                                                .width(3.dp)
+                                                .height(14.dp)
+                                                .clip(RoundedCornerShape(2.dp))
+                                                .background(availColor)
                                         )
-                                        Text(prov.detailLine, color = TextBright, fontSize = 12.sp, lineHeight = 16.sp)
+                                        Text(
+                                            text = "$availTag  •  ${prov.detailLine}",
+                                            color = Color(0xFFE2E8F0),
+                                            fontSize = 11.5.sp,
+                                            lineHeight = 15.sp
+                                        )
                                     }
                                 }
                                 // Clean, compact advisory line (zero heavy double-box clutter)
@@ -2637,6 +2883,107 @@ private fun FuturisticBloodTvApp(
                             }
                         }
                     }
+                    }
+
+                    // 5a. Compact "More Like This" horizontal strip right at the bottom of the Details view
+                    if (!isModalDetailsLoading && !showReviewsView && !showMoreLikeThisView && !showRatingPicker && !showSeasonsPicker && moreLikeThisPicks.isNotEmpty()) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "MORE LIKE THIS",
+                                    color = theme.secondaryGlow,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 1.sp
+                                )
+                                var expandSimFocused by remember { mutableStateOf(false) }
+                                Text(
+                                    text = "See All (${moreLikeThisPicks.size}) →",
+                                    color = if (expandSimFocused) Color.White else theme.secondaryGlow,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .focusRequester(moreLikeThisPillFocusRequester)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(if (expandSimFocused) theme.secondaryGlow.copy(alpha = 0.30f) else Color.Transparent)
+                                        .onFocusChanged { expandSimFocused = it.isFocused }
+                                        .clickable {
+                                            showMoreLikeThisView = true
+                                            showReviewsView = false
+                                            showRatingPicker = false
+                                            showSeasonsPicker = false
+                                        }
+                                        .focusable()
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(moreLikeThisPicks) { related ->
+                                    var stripFocused by remember { mutableStateOf(false) }
+                                    Row(
+                                        modifier = Modifier
+                                            .width(UiConstants.MORE_LIKE_THIS_CARD_WIDTH_DP.dp)
+                                            .height(48.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (stripFocused) theme.primaryGlow.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.08f))
+                                            .border(
+                                                width = if (stripFocused) 1.5.dp else 1.dp,
+                                                color = if (stripFocused) Color.White else Color.White.copy(alpha = 0.14f),
+                                                shape = RoundedCornerShape(10.dp)
+                                            )
+                                            .onFocusChanged { stripFocused = it.isFocused }
+                                            .clickable { pushTitleModal(related) }
+                                            .focusable()
+                                            .padding(4.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(width = 50.dp, height = 40.dp)
+                                                .clip(RoundedCornerShape(7.dp))
+                                                .background(Color(0xFF162036))
+                                        ) {
+                                            if (related.posterUrl.isNotBlank()) {
+                                                CallixCrossfadeImage(
+                                                    url = related.posterUrl,
+                                                    contentDescription = related.title,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            }
+                                        }
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(1.dp)
+                                        ) {
+                                            Text(
+                                                text = related.title,
+                                                color = TextBright,
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "${related.year} • ${related.platform}",
+                                                color = TextMuted,
+                                                fontSize = 9.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     // 5b. Inline Trakt 1-10 Star Rating Picker (when opened via "★ Rate" pill)
@@ -2828,68 +3175,101 @@ private fun FuturisticBloodTvApp(
                         }
                     }
 
-                    // 6. Action Buttons Row (FlowRow so buttons NEVER squish vertically!)
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    // 6. Action Buttons Row (Single sleek horizontal row — zero two-line wrap!)
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        CyberPill(
-                            label = watchLabel,
-                            active = true,
-                            accent = theme.primaryGlow,
-                            focusRequester = watchButtonFocusRequester,
-                            onClick = {
-                                // Don't prematurely add to Continue Watching on click — MediaCaptureService adds it once >= 10% is watched!
-                                selectedPick = null
-                                if (effectivePackage.isNotBlank()) {
-                                    TvDataProviders.launchTitleOrSearch(context, prefs, pick.copy(actionPackage = effectivePackage, platform = effectivePlatform))
+                        item {
+                            CyberPill(
+                                label = watchLabel,
+                                active = true,
+                                accent = theme.primaryGlow,
+                                focusRequester = watchButtonFocusRequester,
+                                onClick = {
+                                    // Don't prematurely add to Continue Watching on click — MediaCaptureService adds it once >= 10% is watched!
+                                    closeAllTitleModals()
+                                    if (effectivePackage.isNotBlank()) {
+                                        TvDataProviders.launchTitleOrSearch(context, prefs, pick.copy(actionPackage = effectivePackage, platform = effectivePlatform))
+                                    }
                                 }
+                            )
+                        }
+                        if (showMoreLikeThisView) {
+                            item {
+                                CyberPill(
+                                    label = "← Details",
+                                    active = true,
+                                    accent = theme.secondaryGlow,
+                                    onClick = { showMoreLikeThisView = false }
+                                )
                             }
-                        )
-                        CyberPill(
-                            label = "🎬 Trailer",
-                            active = false,
-                            accent = Color(0xFFFF0033),
-                            onClick = {
-                                val url = trailerUrl.ifBlank {
-                                    "${NetworkConfig.YOUTUBE_TRAILER_SEARCH_BASE_URL}${android.net.Uri.encode("${pick.title} ${pick.year} official trailer")}"
+                        }
+                        item {
+                            CyberPill(
+                                label = "🎬 Trailer",
+                                active = false,
+                                accent = Color(0xFFFF0033),
+                                onClick = {
+                                    val url = trailerUrl.ifBlank {
+                                        "${NetworkConfig.YOUTUBE_TRAILER_SEARCH_BASE_URL}${android.net.Uri.encode("${pick.title} ${pick.year} official trailer")}"
+                                    }
+                                    val mainEmail = profiles.firstOrNull { it.isGoogleAccount }?.email ?: activeProfile.email
+                                    TvDataProviders.launchTrailer(context, url, pick.title, mainEmail)
                                 }
-                                val mainEmail = profiles.firstOrNull { it.isGoogleAccount }?.email ?: activeProfile.email
-                                TvDataProviders.launchTrailer(context, url, pick.title, mainEmail)
-                            }
-                        )
+                            )
+                        }
                         val reviewCount = reviewsBundle?.reviews?.size ?: 0
                         val totalReviews = reviewsBundle?.totalReviewCount ?: reviewCount
                         if (reviewCount > 0) {
                             val revBadgeText = if (totalReviews > reviewCount) "$reviewCount/$totalReviews" else "$reviewCount"
-                            CyberPill(
-                                label = if (showReviewsView) "← Details" else "💬 Reviews ($revBadgeText)",
-                                active = showReviewsView,
-                                accent = Color(0xFFFACC15),
-                                onClick = {
-                                    showReviewsView = !showReviewsView
-                                    if (showReviewsView) showRatingPicker = false
-                                }
-                            )
+                            item {
+                                CyberPill(
+                                    label = if (showReviewsView) "← Details" else "💬 Reviews ($revBadgeText)",
+                                    active = showReviewsView,
+                                    accent = Color(0xFFFACC15),
+                                    focusRequester = reviewsPillFocusRequester,
+                                    onClick = {
+                                        showReviewsView = !showReviewsView
+                                        if (showReviewsView) {
+                                            showMoreLikeThisView = false
+                                            showRatingPicker = false
+                                            showSeasonsPicker = false
+                                        }
+                                    }
+                                )
+                            }
                         }
                         if (prefs.getTraktAccessToken(activeProfile.email).isNotBlank()) {
-                            CyberPill(
-                                label = userTraktRating?.let { "★ $it/10" } ?: "★ Rate",
-                                active = showRatingPicker || userTraktRating != null,
-                                accent = Color(0xFFFACC15),
-                                onClick = { showRatingPicker = !showRatingPicker }
-                            )
+                            item {
+                                CyberPill(
+                                    label = userTraktRating?.let { "★ $it/10" } ?: "★ Rate",
+                                    active = showRatingPicker || userTraktRating != null,
+                                    accent = Color(0xFFFACC15),
+                                    focusRequester = ratePillFocusRequester,
+                                    onClick = {
+                                        showRatingPicker = !showRatingPicker
+                                        if (showRatingPicker) {
+                                            showReviewsView = false
+                                            showMoreLikeThisView = false
+                                            showSeasonsPicker = false
+                                        }
+                                    }
+                                )
+                            }
                         }
-                        CyberPill(
-                            label = when {
-                                isWatched -> "✓ Watched"
-                                isTvShow && watchedSeasonsSet.isNotEmpty() -> "✓ ${watchedSeasonsSet.size}S Watched"
-                                isTvShow -> "Mark Watched ▾"
-                                else -> "Mark Watched"
-                            },
-                            active = isWatched || showSeasonsPicker || watchedSeasonsSet.isNotEmpty(),
-                            accent = Color(0xFF4ADE80),
+                        item {
+                            CyberPill(
+                                label = when {
+                                    isWatched -> "✓ Watched"
+                                    isTvShow && watchedSeasonsSet.isNotEmpty() -> "✓ ${watchedSeasonsSet.size}S Watched"
+                                    isTvShow -> "Watched ▾"
+                                    else -> "Watched"
+                                },
+                                active = isWatched || showSeasonsPicker || watchedSeasonsSet.isNotEmpty(),
+                                accent = Color(0xFF4ADE80),
+                                focusRequester = watchedPillFocusRequester,
                             onClick = {
                                 if (isTvShow) {
                                     val opening = !showSeasonsPicker
@@ -2956,11 +3336,13 @@ private fun FuturisticBloodTvApp(
                                 }
                             }
                         )
-                        CyberPill(
-                            label = if (inWatchlist) "✓ In Watchlist" else "+ Watch Later",
-                            active = inWatchlist,
-                            accent = Color(0xFFED1C24),
-                            onClick = {
+                        }
+                        item {
+                            CyberPill(
+                                label = if (inWatchlist) "✓ Watchlist" else "+ Watch Later",
+                                active = inWatchlist,
+                                accent = Color(0xFFED1C24),
+                                onClick = {
                                 val enrichedPick = pick.copy(
                                     platform = effectivePlatform,
                                     actionPackage = effectivePackage,
@@ -2994,6 +3376,7 @@ private fun FuturisticBloodTvApp(
                                 }
                             }
                         )
+                        }
                     }
                 }
             }

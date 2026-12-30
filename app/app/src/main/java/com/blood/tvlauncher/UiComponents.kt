@@ -526,25 +526,36 @@ internal fun MoviePickCard(
                 .padding(14.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            val cardRentOrBuy = pick.accessType.contains("RENT", ignoreCase = true) || pick.accessType.contains("BUY", ignoreCase = true)
             val cardAccess = ContentAccessType.fromRaw(pick.accessType)
+            val cardRentOrBuy = cardAccess.isRentOrBuy
             val cardAddOn = cardAccess == ContentAccessType.ADD_ON
             val cardExtraSub = cardAccess == ContentAccessType.EXTRA_SUB
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f, fill = false),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Box(
                         modifier = Modifier
+                            .weight(1f, fill = false)
                             .clip(RoundedCornerShape(6.dp))
                             .background(platformColor.copy(alpha = 0.85f))
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                            .padding(horizontal = 7.dp, vertical = 3.dp)
                     ) {
                         Text(
                             text = pick.platform.uppercase(),
-                            fontSize = 10.sp,
+                            fontSize = 9.5.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = Color.White,
-                            letterSpacing = 0.7.sp,
-                            maxLines = 1
+                            letterSpacing = 0.5.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     if (cardRentOrBuy || cardAddOn || cardExtraSub) {
@@ -558,7 +569,7 @@ internal fun MoviePickCard(
                                         else -> Color(0xFFD97706).copy(alpha = 0.92f)
                                     }
                                 )
-                                .padding(horizontal = 6.dp, vertical = 3.dp)
+                                .padding(horizontal = 7.dp, vertical = 3.dp)
                         ) {
                             Text(
                                 text = when {
@@ -566,14 +577,17 @@ internal fun MoviePickCard(
                                     cardExtraSub -> "EXTRA SUB"
                                     else -> "💲 RENT/BUY"
                                 },
-                                fontSize = 9.sp,
+                                fontSize = 9.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color.White,
-                                maxLines = 1
+                                letterSpacing = 0.5.sp,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
                 }
+                Spacer(modifier = Modifier.width(6.dp))
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
@@ -582,9 +596,12 @@ internal fun MoviePickCard(
                 ) {
                     Text(
                         text = "${pick.matchPct}% MATCH",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF4ADE80)
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color(0xFF4ADE80),
+                        letterSpacing = 0.5.sp,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
