@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/xolotlatoani/CallixTV/releases/tag/v0.3.0"><strong>⬇ Download v0.3.0 Universal APK (Pre-Release)</strong></a>
+  <a href="https://github.com/xolotlatoani/CallixTV/releases/tag/v0.4.0"><strong>⬇ Download v0.4.0 Universal APK (Pre-Release)</strong></a>
   &nbsp;•&nbsp;
   <a href="#installing-callixtv-on-your-android-tv">Install Guide</a>
   &nbsp;•&nbsp;
@@ -26,20 +26,30 @@ Because the Blood engine compiles to portable 32-bit `wasm32-wasi` and runs insi
   <tr>
     <td align="center" width="50%">
       <strong>For You — Multi-User Profile Switcher, Rotating AI Hero Carousel &amp; Ambient Backdrop</strong><br/>
-      <img src="https://raw.githubusercontent.com/xolotlatoani/CallixTV/main/docs/screenshots/home-hero.png?v=3" alt="CallixTV Home Hero Carousel" width="100%" />
+      <img src="https://raw.githubusercontent.com/xolotlatoani/CallixTV/main/docs/screenshots/home-hero.png?v=4" alt="CallixTV Home Hero Carousel" width="100%" />
     </td>
     <td align="center" width="50%">
-      <strong>Discover — Canonical Mood &amp; Platform Filters, ✦ AI Recommended Movies &amp; Live Catalog</strong><br/>
-      <img src="https://raw.githubusercontent.com/xolotlatoani/CallixTV/main/docs/screenshots/discover.png?v=3" alt="CallixTV Discover AI Recommendations" width="100%" />
+      <strong>Discover — Canonical Mood &amp; Platform Filters, ✦ AI Recommended Movies &amp; Uniform Badges</strong><br/>
+      <img src="https://raw.githubusercontent.com/xolotlatoani/CallixTV/main/docs/screenshots/discover.png?v=4" alt="CallixTV Discover AI Recommendations" width="100%" />
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <strong>Cinematic Title Modal — Subscription Status, Per-Title Advisories, Reviews, 1–10 Trakt Rating &amp; Watch Later</strong><br/>
-      <img src="https://raw.githubusercontent.com/xolotlatoani/CallixTV/main/docs/screenshots/title-modal.png?v=3" alt="CallixTV Full-Bleed Cinematic Title Modal" width="100%" />
+      <strong>Cinematic Title Modal — Add-On Detection, Per-Title Advisories, More Like This &amp; Back-Stack</strong><br/>
+      <img src="https://raw.githubusercontent.com/xolotlatoani/CallixTV/main/docs/screenshots/title-modal.png?v=4" alt="CallixTV Full-Bleed Cinematic Title Modal" width="100%" />
     </td>
     <td align="center" width="50%">
-      <strong>Account Modal — Scrollable ✦ Gemini Viewer Profile &amp; Connected Integrations (Google, Gemini, TMDB, YouTube, Trakt)</strong><br/>
+      <strong>Live Sports — Real-Time Scores &amp; Upcoming Matches Filtered Strictly to Your Installed Apps</strong><br/>
+      <img src="https://raw.githubusercontent.com/xolotlatoani/CallixTV/main/docs/screenshots/live-sports.png?v=1" alt="CallixTV Live Sports Tab" width="100%" />
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <strong>Live Streams &amp; IPTV — Native Media3 HLS Player, Phone M3U8 Casting &amp; Per-Country Filters</strong><br/>
+      <img src="https://raw.githubusercontent.com/xolotlatoani/CallixTV/main/docs/screenshots/live-iptv.png?v=1" alt="CallixTV Live Streams and IPTV Tab" width="100%" />
+    </td>
+    <td align="center" width="50%">
+      <strong>Account Modal — Scrollable ✦ Gemini Viewer Profile &amp; Connected Integrations</strong><br/>
       <img src="https://raw.githubusercontent.com/xolotlatoani/CallixTV/main/docs/screenshots/ai-profile.png?v=3" alt="CallixTV Gemini Viewer Profile Modal" width="100%" />
     </td>
   </tr>
@@ -49,7 +59,7 @@ Because the Blood engine compiles to portable 32-bit `wasm32-wasi` and runs insi
       <img src="https://raw.githubusercontent.com/xolotlatoani/CallixTV/main/docs/screenshots/system-ai.png?v=3" alt="CallixTV System AI Model and Reasoning Effort Settings" width="100%" />
     </td>
     <td align="center" width="50%">
-      <strong>Apps — Clean Ad-Free Grid &amp; Pin Favorites</strong><br/>
+      <strong>Apps — Clean Ad-Free Grid, Long-Press App Options &amp; Pin Favorites</strong><br/>
       <img src="https://raw.githubusercontent.com/xolotlatoani/CallixTV/main/docs/screenshots/apps.png?v=2" alt="CallixTV Apps Grid" width="100%" />
     </td>
   </tr>
