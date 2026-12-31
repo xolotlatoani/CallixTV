@@ -111,6 +111,7 @@ internal val TextMuted = Color(0xFF9AA4B2)
 internal enum class NavTab(val label: String) {
     HUB("For You"),
     DISCOVER("Discover"),
+    SPORTS("Live Sports"),
     APPS("Apps"),
     SYSTEM("System")
 }
@@ -263,8 +264,13 @@ private fun FuturisticBloodTvApp(
     val focusMemory = remember { FocusMemory() }
     val hubListState = rememberLazyListState()
     val discoverListState = rememberLazyListState()
+    val sportsListState = rememberLazyListState()
     val appsListState = rememberLazyListState()
     val systemListState = rememberLazyListState()
+    var sportsEvents by remember { mutableStateOf<List<SportsEvent>>(emptyList()) }
+    var isSportsLoading by remember { mutableStateOf(false) }
+    var selectedSportCategory by remember { mutableStateOf(SportCategory.ALL) }
+    var selectedSportTimeFilter by remember { mutableStateOf(SportsTimeFilter.ALL) }
     var scrollToTopSignal by remember { mutableLongStateOf(0L) }
     var lastBackPressMs by remember { mutableLongStateOf(0L) }
     var profiles by remember { mutableStateOf(TvDataProviders.loadProfiles(context, prefs)) }
@@ -966,6 +972,15 @@ private fun FuturisticBloodTvApp(
         }
     }
 
+    // Auto-populate Live Sports when opening the Sports tab (strictly filtered to installed TV apps!)
+    LaunchedEffect(activeTab, rawApps.size) {
+        if (activeTab == NavTab.SPORTS && sportsEvents.isEmpty() && rawApps.isNotEmpty() && !isSportsLoading) {
+            isSportsLoading = true
+            sportsEvents = SportsDataProvider.fetchInstalledAppSports(rawApps)
+            isSportsLoading = false
+        }
+    }
+
     // Track active tab & modal state so closing ANY modal or returning to a tab restores exact focus!
     val anyModalOpen = selectedPick != null || selectedInsight != null || selectedAppForOptions != null || phoneSetupUrl != null ||
         traktQrUrl != null || tmdbPendingAuth != null || showSettings
@@ -1178,6 +1193,33 @@ private fun FuturisticBloodTvApp(
                         val updated = TvDataProviders.loadInstalledApps(context, prefs)
                         rawApps = updated
                         recomputeWithBlood(apps = updated)
+                    }
+                )
+
+                NavTab.SPORTS -> SportsTabContent(
+                    events = sportsEvents,
+                    isLoading = isSportsLoading,
+                    selectedCategory = selectedSportCategory,
+                    selectedTimeFilter = selectedSportTimeFilter,
+                    theme = theme,
+                    listState = sportsListState,
+                    scrollToTopSignal = scrollToTopSignal,
+                    onSelectCategory = { selectedSportCategory = it },
+                    onSelectTimeFilter = { selectedSportTimeFilter = it },
+                    onRefresh = {
+                        scope.launch {
+                            isSportsLoading = true
+                            sportsEvents = SportsDataProvider.fetchInstalledAppSports(rawApps)
+                            isSportsLoading = false
+                        }
+                    },
+                    onLaunchEvent = { ev ->
+                        if (ev.matchedAppPackage.isNotBlank()) {
+                            TvDataProviders.launchApp(context, prefs, ev.matchedAppPackage)
+                            val updated = TvDataProviders.loadInstalledApps(context, prefs)
+                            rawApps = updated
+                            recomputeWithBlood(apps = updated)
+                        }
                     }
                 )
 

@@ -60,6 +60,7 @@ enum class ContentAccessType(val code: String, val badgeLabel: String) {
 enum class StreamingPackage(val packageName: String, val displayName: String) {
     NETFLIX("com.netflix.ninja", "Netflix"),
     YOUTUBE("com.google.android.youtube.tv", "YouTube"),
+    YOUTUBE_TV("com.google.android.youtube.tvunplugged", "YouTube TV"),
     PRIME_VIDEO("com.amazon.amazonvideo.livingroom", "Prime Video"),
     VUDU("air.com.vudu.air.DownloaderTablet", "Vudu"),
     HULU("com.hulu.livingroomplus", "Hulu"),
@@ -179,6 +180,7 @@ object NetworkConfig {
     const val TMDB_AUTH_BASE_URL = "https://www.themoviedb.org/authenticate"
     const val PLAY_STORE_MARKET_URI_PREFIX = "market://details?id="
     const val YOUTUBE_TRAILER_SEARCH_BASE_URL = "https://www.youtube.com/results?search_query="
+    const val ESPN_SCOREBOARD_BASE_URL = "https://site.api.espn.com/apis/site/v2/sports"
 }
 
 object EngineConfig {
