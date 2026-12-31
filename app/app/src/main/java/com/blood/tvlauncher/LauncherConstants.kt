@@ -187,6 +187,10 @@ object NetworkConfig {
     const val IPTV_DEFAULT_NEWS_M3U_URL = "https://iptv-org.github.io/iptv/categories/news.m3u"
     const val IPTV_DEFAULT_MOVIES_M3U_URL = "https://iptv-org.github.io/iptv/categories/movies.m3u"
     const val IPTV_DEFAULT_US_M3U_URL = "https://iptv-org.github.io/iptv/countries/us.m3u"
+    const val IPTV_DEFAULT_MX_M3U_URL = "https://iptv-org.github.io/iptv/countries/mx.m3u"
+    const val IPTV_DEFAULT_ES_M3U_URL = "https://iptv-org.github.io/iptv/countries/es.m3u"
+    const val IPTV_DEFAULT_UK_M3U_URL = "https://iptv-org.github.io/iptv/countries/uk.m3u"
+    const val IPTV_DEFAULT_CA_M3U_URL = "https://iptv-org.github.io/iptv/countries/ca.m3u"
 }
 
 object EngineConfig {

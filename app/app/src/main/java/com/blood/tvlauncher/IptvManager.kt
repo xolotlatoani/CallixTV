@@ -15,10 +15,29 @@ enum class LiveHubMode(val displayName: String) {
     IPTV_STREAMS("📺 Live Streams & IPTV")
 }
 
+enum class IptvCountry(
+    val code: String,
+    val displayName: String,
+    val flag: String,
+    val playlistUrl: String
+) {
+    ALL("ALL", "All Countries", "🌎", ""),
+    MX("MX", "Mexico", "🇲🇽", NetworkConfig.IPTV_DEFAULT_MX_M3U_URL),
+    US("US", "United States", "🇺🇸", NetworkConfig.IPTV_DEFAULT_US_M3U_URL),
+    ES("ES", "Spain", "🇪🇸", NetworkConfig.IPTV_DEFAULT_ES_M3U_URL),
+    UK("UK", "UK", "🇬🇧", NetworkConfig.IPTV_DEFAULT_UK_M3U_URL),
+    CA("CA", "Canada", "🇨🇦", NetworkConfig.IPTV_DEFAULT_CA_M3U_URL);
+
+    fun toPlaylistSource(): IptvPlaylistSource? =
+        if (playlistUrl.isBlank()) null
+        else IptvPlaylistSource("$displayName Free TV (iptv-org)", playlistUrl, enabled = true, countryCode = code)
+}
+
 data class IptvPlaylistSource(
     val name: String,
     val url: String,
-    val enabled: Boolean = true
+    val enabled: Boolean = true,
+    val countryCode: String = ""
 )
 
 data class IptvChannel(
@@ -28,6 +47,7 @@ data class IptvChannel(
     val logoUrl: String = "",
     val group: String = DEFAULT_GROUP,
     val sourceName: String = "",
+    val countryCode: String = "",
     val isCastFromPhone: Boolean = false
 ) {
     companion object {
@@ -45,15 +65,16 @@ data class IptvChannel(
  */
 object IptvManager {
     private const val MAX_CHANNELS_PER_PLAYLIST = 250
-    private const val MAX_TOTAL_INDEXED_CHANNELS = 600
+    private const val MAX_TOTAL_INDEXED_CHANNELS = 900
     private const val PLAYLIST_READ_TIMEOUT_SECONDS = 20L
     const val ALL_GROUPS_FILTER = "All"
 
     val DEFAULT_PUBLIC_PLAYLISTS: List<IptvPlaylistSource> = listOf(
-        IptvPlaylistSource("Public Sports (iptv-org)", NetworkConfig.IPTV_DEFAULT_SPORTS_M3U_URL, true),
-        IptvPlaylistSource("Public News (iptv-org)", NetworkConfig.IPTV_DEFAULT_NEWS_M3U_URL, true),
-        IptvPlaylistSource("Public Movies (iptv-org)", NetworkConfig.IPTV_DEFAULT_MOVIES_M3U_URL, true),
-        IptvPlaylistSource("Public US Free TV (iptv-org)", NetworkConfig.IPTV_DEFAULT_US_M3U_URL, true)
+        IptvPlaylistSource("Mexico Free TV (iptv-org)", NetworkConfig.IPTV_DEFAULT_MX_M3U_URL, true, IptvCountry.MX.code),
+        IptvPlaylistSource("US Free TV (iptv-org)", NetworkConfig.IPTV_DEFAULT_US_M3U_URL, true, IptvCountry.US.code),
+        IptvPlaylistSource("Public Sports (iptv-org)", NetworkConfig.IPTV_DEFAULT_SPORTS_M3U_URL, true, ""),
+        IptvPlaylistSource("Public News (iptv-org)", NetworkConfig.IPTV_DEFAULT_NEWS_M3U_URL, true, ""),
+        IptvPlaylistSource("Public Movies (iptv-org)", NetworkConfig.IPTV_DEFAULT_MOVIES_M3U_URL, true, "")
     )
 
     private val httpClient = OkHttpClient.Builder()
@@ -66,9 +87,16 @@ object IptvManager {
 
     suspend fun indexAllPlaylists(
         playlists: List<IptvPlaylistSource>,
-        castStreams: List<IptvChannel> = emptyList()
+        castStreams: List<IptvChannel> = emptyList(),
+        extraCountry: IptvCountry = IptvCountry.ALL
     ): List<IptvChannel> = withContext(Dispatchers.IO) {
-        val enabledSources = playlists.filter { it.enabled && it.url.isNotBlank() }
+        val baseEnabled = playlists.filter { it.enabled && it.url.isNotBlank() }
+        val extraSource = extraCountry.toPlaylistSource()
+        val enabledSources = if (extraSource != null && baseEnabled.none { it.url.equals(extraSource.url, ignoreCase = true) }) {
+            listOf(extraSource) + baseEnabled
+        } else {
+            baseEnabled
+        }
         val fetched = coroutineScope {
             enabledSources.map { src ->
                 async { fetchAndParsePlaylist(src) }
@@ -100,12 +128,12 @@ object IptvManager {
             httpClient.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) return@use emptyList()
                 val body = res.body?.string().orEmpty()
-                parseM3uContent(body, source.name)
+                parseM3uContent(body, source.name, source.countryCode)
             }
         }.getOrDefault(emptyList())
     }
 
-    fun parseM3uContent(content: String, sourceName: String): List<IptvChannel> {
+    fun parseM3uContent(content: String, sourceName: String, countryCode: String = ""): List<IptvChannel> {
         if (content.isBlank()) return emptyList()
         val lines = content.lineSequence().map { it.trim() }.filter { it.isNotBlank() }.toList()
         val channels = mutableListOf<IptvChannel>()
@@ -151,6 +179,7 @@ object IptvManager {
                             logoUrl = pendingLogo,
                             group = pendingGroup,
                             sourceName = sourceName,
+                            countryCode = countryCode,
                             isCastFromPhone = false
                         )
                     )

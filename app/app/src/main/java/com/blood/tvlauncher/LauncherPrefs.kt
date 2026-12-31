@@ -562,7 +562,8 @@ class LauncherPrefs(context: Context) {
                             IptvPlaylistSource(
                                 name = o.optString("name", "Custom Playlist"),
                                 url = url,
-                                enabled = o.optBoolean("enabled", true)
+                                enabled = o.optBoolean("enabled", true),
+                                countryCode = o.optString("country_code", "")
                             )
                         )
                     }
@@ -579,6 +580,7 @@ class LauncherPrefs(context: Context) {
                     .put("name", p.name)
                     .put("url", p.url)
                     .put("enabled", p.enabled)
+                    .put("country_code", p.countryCode)
             )
         }
         prefs.edit().putString(PrefKeys.IPTV_PLAYLISTS, arr.toString()).apply()

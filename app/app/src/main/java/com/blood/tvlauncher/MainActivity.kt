@@ -274,6 +274,7 @@ private fun FuturisticBloodTvApp(
     var selectedLiveHubMode by remember { mutableStateOf(LiveHubMode.SPORTS) }
     var iptvChannels by remember { mutableStateOf<List<IptvChannel>>(emptyList()) }
     var isIptvIndexing by remember { mutableStateOf(false) }
+    var selectedIptvCountry by remember { mutableStateOf(IptvCountry.ALL) }
     var selectedIptvGroup by remember { mutableStateOf(IptvManager.ALL_GROUPS_FILTER) }
     var activeIptvChannel by remember { mutableStateOf<IptvChannel?>(null) }
     var scrollToTopSignal by remember { mutableLongStateOf(0L) }
@@ -685,7 +686,7 @@ private fun FuturisticBloodTvApp(
             onIptvPlaylistsUpdated = {
                 scope.launch {
                     isIptvIndexing = true
-                    iptvChannels = IptvManager.indexAllPlaylists(prefs.getIptvPlaylists(), prefs.getCastIptvStreams())
+                    iptvChannels = IptvManager.indexAllPlaylists(prefs.getIptvPlaylists(), prefs.getCastIptvStreams(), selectedIptvCountry)
                     isIptvIndexing = false
                 }
             }
@@ -1002,7 +1003,7 @@ private fun FuturisticBloodTvApp(
             }
             if (selectedLiveHubMode == LiveHubMode.IPTV_STREAMS && iptvChannels.isEmpty() && !isIptvIndexing) {
                 isIptvIndexing = true
-                iptvChannels = IptvManager.indexAllPlaylists(prefs.getIptvPlaylists(), prefs.getCastIptvStreams())
+                iptvChannels = IptvManager.indexAllPlaylists(prefs.getIptvPlaylists(), prefs.getCastIptvStreams(), selectedIptvCountry)
                 isIptvIndexing = false
             }
         }
@@ -1233,6 +1234,7 @@ private fun FuturisticBloodTvApp(
                     iptvChannels = iptvChannels,
                     iptvPlaylistCount = prefs.getIptvPlaylists().count { it.enabled },
                     isIptvIndexing = isIptvIndexing,
+                    selectedIptvCountry = selectedIptvCountry,
                     selectedIptvGroup = selectedIptvGroup,
                     theme = theme,
                     listState = sportsListState,
@@ -1254,11 +1256,24 @@ private fun FuturisticBloodTvApp(
                             recomputeWithBlood(apps = updated)
                         }
                     },
+                    onSelectIptvCountry = { country ->
+                        selectedIptvCountry = country
+                        selectedIptvGroup = IptvManager.ALL_GROUPS_FILTER
+                        val alreadyHasCountry = country == IptvCountry.ALL ||
+                            iptvChannels.any { it.countryCode.equals(country.code, ignoreCase = true) }
+                        if (!alreadyHasCountry && !isIptvIndexing) {
+                            scope.launch {
+                                isIptvIndexing = true
+                                iptvChannels = IptvManager.indexAllPlaylists(prefs.getIptvPlaylists(), prefs.getCastIptvStreams(), country)
+                                isIptvIndexing = false
+                            }
+                        }
+                    },
                     onSelectIptvGroup = { selectedIptvGroup = it },
                     onReindexIptv = {
                         scope.launch {
                             isIptvIndexing = true
-                            iptvChannels = IptvManager.indexAllPlaylists(prefs.getIptvPlaylists(), prefs.getCastIptvStreams())
+                            iptvChannels = IptvManager.indexAllPlaylists(prefs.getIptvPlaylists(), prefs.getCastIptvStreams(), selectedIptvCountry)
                             isIptvIndexing = false
                         }
                     },
@@ -3474,9 +3489,11 @@ private fun FuturisticBloodTvApp(
 
     // Native Full-Screen Media3 ExoPlayer for Cast M3U8 & Indexed IPTV Channels
     activeIptvChannel?.let { playingChannel ->
-        val channelPool = remember(iptvChannels, selectedIptvGroup) {
-            if (selectedIptvGroup == IptvManager.ALL_GROUPS_FILTER) iptvChannels
-            else iptvChannels.filter { it.group.equals(selectedIptvGroup, ignoreCase = true) }
+        val channelPool = remember(iptvChannels, selectedIptvCountry, selectedIptvGroup) {
+            val byCountry = if (selectedIptvCountry == IptvCountry.ALL) iptvChannels
+            else iptvChannels.filter { it.countryCode.equals(selectedIptvCountry.code, ignoreCase = true) }
+            if (selectedIptvGroup == IptvManager.ALL_GROUPS_FILTER) byCountry
+            else byCountry.filter { it.group.equals(selectedIptvGroup, ignoreCase = true) }
         }.ifEmpty { listOf(playingChannel) }
         LiveStreamPlayerDialog(
             channel = playingChannel,

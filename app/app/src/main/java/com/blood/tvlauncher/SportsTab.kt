@@ -62,6 +62,7 @@ internal fun SportsTabContent(
     iptvChannels: List<IptvChannel>,
     iptvPlaylistCount: Int,
     isIptvIndexing: Boolean,
+    selectedIptvCountry: IptvCountry,
     selectedIptvGroup: String,
     theme: LauncherTheme,
     listState: LazyListState = rememberLazyListState(),
@@ -70,6 +71,7 @@ internal fun SportsTabContent(
     onSelectTimeFilter: (SportsTimeFilter) -> Unit,
     onRefresh: () -> Unit,
     onLaunchEvent: (SportsEvent) -> Unit,
+    onSelectIptvCountry: (IptvCountry) -> Unit,
     onSelectIptvGroup: (String) -> Unit,
     onReindexIptv: () -> Unit,
     onOpenPhoneCastModal: () -> Unit,
@@ -95,8 +97,12 @@ internal fun SportsTabContent(
     val upcomingEvents = remember(filteredEvents) { filteredEvents.filter { it.status == SportsEventStatus.UPCOMING } }
     val finalEvents = remember(filteredEvents) { filteredEvents.filter { it.status == SportsEventStatus.FINAL } }
 
-    val iptvGroups = remember(iptvChannels) {
-        val counts = iptvChannels.groupingBy { it.group }.eachCount()
+    val countryFilteredIptv = remember(iptvChannels, selectedIptvCountry) {
+        if (selectedIptvCountry == IptvCountry.ALL) iptvChannels
+        else iptvChannels.filter { it.countryCode.equals(selectedIptvCountry.code, ignoreCase = true) }
+    }
+    val iptvGroups = remember(countryFilteredIptv) {
+        val counts = countryFilteredIptv.groupingBy { it.group }.eachCount()
         val topGroups = counts.entries
             .sortedWith(
                 compareByDescending<Map.Entry<String, Int>> { it.key == IptvChannel.CAST_GROUP }
@@ -106,9 +112,9 @@ internal fun SportsTabContent(
             .take(12)
         listOf(IptvManager.ALL_GROUPS_FILTER) + topGroups
     }
-    val filteredIptv = remember(iptvChannels, selectedIptvGroup) {
-        if (selectedIptvGroup == IptvManager.ALL_GROUPS_FILTER) iptvChannels
-        else iptvChannels.filter { it.group.equals(selectedIptvGroup, ignoreCase = true) }
+    val filteredIptv = remember(countryFilteredIptv, selectedIptvGroup) {
+        if (selectedIptvGroup == IptvManager.ALL_GROUPS_FILTER) countryFilteredIptv
+        else countryFilteredIptv.filter { it.group.equals(selectedIptvGroup, ignoreCase = true) }
     }
 
     LazyColumn(
@@ -199,7 +205,18 @@ internal fun SportsTabContent(
                         )
                     }
                 } else {
-                    // IPTV Group Filters + Re-Index button
+                    // Row 1: Country Filter Pills (Mexico, US, Spain, UK, Canada, All)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(IptvCountry.entries) { country ->
+                            CyberPill(
+                                label = "${country.flag} ${country.displayName}",
+                                active = selectedIptvCountry == country,
+                                accent = Color(0xFF22C55E),
+                                onClick = { onSelectIptvCountry(country) }
+                            )
+                        }
+                    }
+                    // Row 2: Dynamic Group Filters for selected country
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(iptvGroups) { grp ->
                             CyberPill(
