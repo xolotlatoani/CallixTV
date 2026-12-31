@@ -23,6 +23,7 @@
 
     <application
         android:allowBackup="true"
+        android:usesCleartextTraffic="true"
         android:banner="@drawable/callix_banner"
         android:icon="@drawable/callix_icon"
         android:label="CallixTV"

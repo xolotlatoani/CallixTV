@@ -285,7 +285,7 @@ internal fun SportsTabContent(
                     }
                 }
             } else {
-                val rows = filteredIptv.take(120).chunked(IPTV_GRID_COLUMNS)
+                val rows = filteredIptv.chunked(IPTV_GRID_COLUMNS)
                 items(rows) { rowChannels ->
                     Row(
                         modifier = Modifier

@@ -64,9 +64,9 @@ data class IptvChannel(
  * and merges phone-cast M3U8 links into a unified searchable channel catalog.
  */
 object IptvManager {
-    private const val MAX_CHANNELS_PER_PLAYLIST = 250
-    private const val MAX_TOTAL_INDEXED_CHANNELS = 900
-    private const val PLAYLIST_READ_TIMEOUT_SECONDS = 20L
+    private const val MAX_CHANNELS_PER_PLAYLIST = 5_000
+    private const val MAX_TOTAL_INDEXED_CHANNELS = 10_000
+    private const val PLAYLIST_READ_TIMEOUT_SECONDS = 25L
     const val ALL_GROUPS_FILTER = "All"
 
     val DEFAULT_PUBLIC_PLAYLISTS: List<IptvPlaylistSource> = listOf(

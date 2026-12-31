@@ -48,11 +48,26 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
 
 private const val PLAYER_HUD_AUTO_HIDE_MS = 4_500L
+private const val STREAM_CONNECT_TIMEOUT_MS = 12_000
+private const val STREAM_READ_TIMEOUT_MS = 15_000
+private const val STREAM_USER_AGENT = "CallixTV/1.0 (AndroidTV)"
+private const val LIVE_MIN_BUFFER_MS = 15_000
+private const val LIVE_MAX_BUFFER_MS = 45_000
+private const val LIVE_START_PLAYBACK_BUFFER_MS = 1_500
+private const val LIVE_REBUFFER_PLAYBACK_BUFFER_MS = 2_500
+private const val LIVE_TARGET_OFFSET_MS = 6_000L
+private const val LIVE_MIN_OFFSET_MS = 3_000L
+private const val LIVE_MAX_OFFSET_MS = 15_000L
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -64,33 +79,95 @@ internal fun LiveStreamPlayerDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    var isBuffering by remember(channel.streamUrl) { mutableStateOf(true) }
-    var isPaused by remember(channel.streamUrl) { mutableStateOf(false) }
-    var playerError by remember(channel.streamUrl) { mutableStateOf<String?>(null) }
-    var showHud by remember(channel.streamUrl) { mutableStateOf(true) }
-    var hudPing by remember(channel.streamUrl) { mutableLongStateOf(System.currentTimeMillis()) }
+    var isBuffering by remember { mutableStateOf(true) }
+    var isActuallyPlaying by remember { mutableStateOf(false) }
+    var isPaused by remember { mutableStateOf(false) }
+    var isBehindLive by remember { mutableStateOf(false) }
+    var playerError by remember { mutableStateOf<String?>(null) }
+    var showHud by remember { mutableStateOf(true) }
+    var hudPing by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val playerFocusReq = remember { FocusRequester() }
 
+    val httpFactory = remember {
+        DefaultHttpDataSource.Factory()
+            .setUserAgent(STREAM_USER_AGENT)
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(STREAM_CONNECT_TIMEOUT_MS)
+            .setReadTimeoutMs(STREAM_READ_TIMEOUT_MS)
+    }
+
+    val hlsFactory = remember(httpFactory) {
+        HlsMediaSource.Factory(httpFactory)
+            .setAllowChunklessPreparation(true)
+    }
+
     val exoPlayer = remember(context) {
-        ExoPlayer.Builder(context).build().apply {
-            playWhenReady = true
+        val trackSelector = DefaultTrackSelector(context).apply {
+            setParameters(
+                buildUponParameters()
+                    .setAllowVideoMixedMimeTypeAdaptiveness(true)
+                    .setAllowVideoNonSeamlessAdaptiveness(true)
+                    .setAllowAudioMixedMimeTypeAdaptiveness(true)
+            )
         }
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                LIVE_MIN_BUFFER_MS,
+                LIVE_MAX_BUFFER_MS,
+                LIVE_START_PLAYBACK_BUFFER_MS,
+                LIVE_REBUFFER_PLAYBACK_BUFFER_MS
+            )
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
+        ExoPlayer.Builder(context)
+            .setTrackSelector(trackSelector)
+            .setLoadControl(loadControl)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
+            .build()
+            .apply {
+                playWhenReady = true
+            }
     }
 
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
-                isBuffering = playbackState == Player.STATE_BUFFERING
-                if (playbackState == Player.STATE_READY) {
-                    playerError = null
+                when (playbackState) {
+                    Player.STATE_BUFFERING -> if (!exoPlayer.isPlaying) isBuffering = true
+                    Player.STATE_READY -> {
+                        isBuffering = false
+                        playerError = null
+                    }
+                    Player.STATE_ENDED, Player.STATE_IDLE -> {
+                        isBuffering = false
+                    }
                 }
             }
 
+            override fun onRenderedFirstFrame() {
+                isBuffering = false
+                isActuallyPlaying = true
+                playerError = null
+            }
+
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                isActuallyPlaying = isPlaying
+                if (isPlaying) {
+                    isBuffering = false
+                    playerError = null
+                }
                 isPaused = !isPlaying && exoPlayer.playbackState == Player.STATE_READY
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                    // Automatically snap back to live edge instead of failing!
+                    isBehindLive = false
+                    isBuffering = true
+                    exoPlayer.seekToDefaultPosition()
+                    exoPlayer.prepare()
+                    return
+                }
                 isBuffering = false
                 playerError = error.localizedMessage ?: "Unable to play this stream (offline or geo-blocked)."
                 showHud = true
@@ -105,11 +182,27 @@ internal fun LiveStreamPlayerDialog(
 
     LaunchedEffect(channel.streamUrl) {
         isBuffering = true
+        isActuallyPlaying = false
+        isPaused = false
+        isBehindLive = false
         playerError = null
         showHud = true
         hudPing = System.currentTimeMillis()
-        val mediaItem = MediaItem.fromUri(channel.streamUrl)
-        exoPlayer.setMediaItem(mediaItem)
+        val mediaItem = MediaItem.Builder()
+            .setUri(channel.streamUrl)
+            .setLiveConfiguration(
+                MediaItem.LiveConfiguration.Builder()
+                    .setTargetOffsetMs(LIVE_TARGET_OFFSET_MS)
+                    .setMinOffsetMs(LIVE_MIN_OFFSET_MS)
+                    .setMaxOffsetMs(LIVE_MAX_OFFSET_MS)
+                    .build()
+            )
+            .build()
+        if (channel.streamUrl.contains(".m3u8", ignoreCase = true)) {
+            exoPlayer.setMediaSource(hlsFactory.createMediaSource(mediaItem))
+        } else {
+            exoPlayer.setMediaItem(mediaItem)
+        }
         exoPlayer.prepare()
         exoPlayer.playWhenReady = true
         delay(UiConstants.MODAL_INITIAL_FOCUS_DELAY_MS)
@@ -151,10 +244,19 @@ internal fun LiveStreamPlayerDialog(
                                 if (exoPlayer.isPlaying) {
                                     exoPlayer.pause()
                                     isPaused = true
+                                    isBehindLive = true
                                 } else {
                                     exoPlayer.play()
                                     isPaused = false
                                 }
+                                true
+                            }
+                            KeyEvent.KEYCODE_DPAD_RIGHT,
+                            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                                exoPlayer.seekToDefaultPosition()
+                                exoPlayer.play()
+                                isPaused = false
+                                isBehindLive = false
                                 true
                             }
                             KeyEvent.KEYCODE_DPAD_UP,
@@ -190,7 +292,7 @@ internal fun LiveStreamPlayerDialog(
                 modifier = Modifier.fillMaxSize()
             )
 
-            if (isBuffering && playerError == null) {
+            if (isBuffering && !isActuallyPlaying && playerError == null) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CallixBouncingLoader(
                         label = "Connecting to ${channel.name}...",
@@ -272,23 +374,32 @@ internal fun LiveStreamPlayerDialog(
                                 )
                             }
                         }
+                        val pillColor = when {
+                            isPaused || isBehindLive -> Color(0xFFFBBF24)
+                            else -> Color(0xFFEF4444)
+                        }
+                        val pillText = when {
+                            isPaused -> "PAUSED  •  ▶ LIVE"
+                            isBehindLive -> "BEHIND LIVE  •  ▶ LIVE"
+                            else -> "LIVE"
+                        }
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(99.dp))
                                 .background(Color.Black.copy(alpha = 0.65f))
-                                .border(1.dp, if (isPaused) Color(0xFFFBBF24) else Color(0xFFEF4444), RoundedCornerShape(99.dp))
+                                .border(1.dp, pillColor, RoundedCornerShape(99.dp))
                                 .padding(horizontal = 12.dp, vertical = 5.dp)
                         ) {
                             Box(
                                 modifier = Modifier
                                     .size(8.dp)
                                     .clip(CircleShape)
-                                    .background(if (isPaused) Color(0xFFFBBF24) else Color(0xFFEF4444))
+                                    .background(pillColor)
                             )
                             Text(
-                                text = if (isPaused) "PAUSED" else "LIVE",
+                                text = pillText,
                                 color = Color.White,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.ExtraBold,
@@ -312,7 +423,7 @@ internal fun LiveStreamPlayerDialog(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "OK: Play / Pause   •   ▲ ▼: Next / Prev Channel   •   Back: Exit Stream",
+                            text = "OK: Play / Pause   •   ▶: Jump to Live   •   ▲ ▼: Surf Channels   •   Back: Exit",
                             color = Color(0xFFCBD5E1),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium
