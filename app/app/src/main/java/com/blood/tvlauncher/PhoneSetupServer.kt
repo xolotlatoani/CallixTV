@@ -26,7 +26,9 @@ class PhoneSetupServer(
     private val context: Context,
     private val prefs: LauncherPrefs,
     private val onConfigUpdated: () -> Unit,
-    private val onTriggerYouTubeConnect: () -> Unit = {}
+    private val onTriggerYouTubeConnect: () -> Unit = {},
+    private val onCastStream: (IptvChannel) -> Unit = {},
+    private val onIptvPlaylistsUpdated: () -> Unit = {}
 ) {
     @Volatile
     private var running = false
@@ -207,13 +209,42 @@ class PhoneSetupServer(
                 return
             }
 
-            // 3. POST form save (Gemini AI / TMDB / Profile)
+            // 3. POST form save (Cast M3U8 / Add IPTV Playlist / Gemini AI / TMDB / Profile)
             var savedBanner = ""
             if (method.equals("POST", ignoreCase = true) && contentLength > 0) {
                 val buf = CharArray(contentLength.coerceAtMost(16_384))
                 val read = reader.read(buf)
                 val body = if (read > 0) String(buf, 0, read) else ""
                 val form = parseForm(body)
+
+                if (path == "/cast-stream") {
+                    val streamUrl = form["stream_url"].orEmpty().trim()
+                    val streamTitle = form["stream_title"].orEmpty().trim()
+                    if (streamUrl.startsWith("http://", true) || streamUrl.startsWith("https://", true)) {
+                        val channel = prefs.saveCastIptvStream(streamTitle, streamUrl)
+                        onCastStream(channel)
+                        savedBanner = "<div class='ok'>▶ Casting <b>${esc(channel.name)}</b> straight to your TV now!</div>"
+                    } else {
+                        savedBanner = "<div class='warn'>Please enter a valid http:// or https:// M3U8 stream URL.</div>"
+                    }
+                    sendHtml(s, buildHtml(savedBanner))
+                    return
+                }
+
+                if (path == "/add-playlist") {
+                    val plUrl = form["playlist_url"].orEmpty().trim()
+                    val plName = form["playlist_name"].orEmpty().trim()
+                    if (plUrl.startsWith("http://", true) || plUrl.startsWith("https://", true)) {
+                        prefs.addIptvPlaylist(plName, plUrl)
+                        onIptvPlaylistsUpdated()
+                        savedBanner = "<div class='ok'>✓ Playlist saved! Your TV is automatically indexing its channels now.</div>"
+                    } else {
+                        savedBanner = "<div class='warn'>Please enter a valid http:// or https:// M3U / M3U8 playlist URL.</div>"
+                    }
+                    sendHtml(s, buildHtml(savedBanner))
+                    return
+                }
+
                 form["tmdb_key"]?.let { if (it.isNotBlank()) prefs.setTmdbApiKey(it) }
                 form["gemini_key"]?.let { if (it.isNotBlank()) prefs.setGeminiApiKey(it) }
                 form["trakt_username"]?.let { if (it.isNotBlank()) prefs.setTraktUsername(it) }
@@ -404,6 +435,21 @@ class PhoneSetupServer(
                   <h1>CallixTV • Phone Setup</h1>
                   <p>Connect your accounts from your phone over Wi-Fi. Weather location is detected automatically by your TV.</p>
                   $banner
+                </div>
+
+                <div class="card" id="iptv">
+                  <h2>Cast M3U8 Stream &amp; IPTV Playlists <span class='badge green'>${prefs.getIptvPlaylists().size} PLAYLISTS</span></h2>
+                  <p>Paste any live <b>.m3u8</b> stream link to play it natively on your TV immediately, or add an <b>.m3u / .m3u8</b> playlist URL to automatically index its channels.</p>
+                  <form method="POST" action="/cast-stream">
+                    <input name="stream_title" placeholder="Stream name (optional, e.g. Live Match)" style="margin-bottom:8px;" />
+                    <input name="stream_url" placeholder="https://example.com/live/stream.m3u8" required />
+                    <button type="submit" class="btn" style="background:linear-gradient(135deg,#22c55e,#14b8a6);color:#04130c;">▶ Cast M3U8 Stream to TV Now</button>
+                  </form>
+                  <form method="POST" action="/add-playlist" style="margin-top:14px;padding-top:12px;border-top:1px solid #24314f;">
+                    <input name="playlist_name" placeholder="Playlist name (optional, e.g. Sports IPTV)" style="margin-bottom:8px;" />
+                    <input name="playlist_url" placeholder="https://example.com/playlist.m3u" required />
+                    <button type="submit" class="btn" style="background:#1e293b;color:#e2e8f0;border:1px solid #334155;">+ Add &amp; Auto-Index M3U Playlist</button>
+                  </form>
                 </div>
 
                 <div class="card">

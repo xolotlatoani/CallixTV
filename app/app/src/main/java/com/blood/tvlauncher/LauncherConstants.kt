@@ -138,6 +138,8 @@ object PrefKeys {
     const val PINNED_PACKAGES = "pinned_pkgs"
     const val LAUNCH_COUNT_PREFIX = "launch_"
     const val SAVED_WATCH_NEXT = "saved_watch_next"
+    const val IPTV_PLAYLISTS = "iptv_playlists"
+    const val IPTV_CAST_STREAMS = "iptv_cast_streams"
 }
 
 object WatchThresholds {
@@ -181,6 +183,10 @@ object NetworkConfig {
     const val PLAY_STORE_MARKET_URI_PREFIX = "market://details?id="
     const val YOUTUBE_TRAILER_SEARCH_BASE_URL = "https://www.youtube.com/results?search_query="
     const val ESPN_SCOREBOARD_BASE_URL = "https://site.api.espn.com/apis/site/v2/sports"
+    const val IPTV_DEFAULT_SPORTS_M3U_URL = "https://iptv-org.github.io/iptv/categories/sports.m3u"
+    const val IPTV_DEFAULT_NEWS_M3U_URL = "https://iptv-org.github.io/iptv/categories/news.m3u"
+    const val IPTV_DEFAULT_MOVIES_M3U_URL = "https://iptv-org.github.io/iptv/categories/movies.m3u"
+    const val IPTV_DEFAULT_US_M3U_URL = "https://iptv-org.github.io/iptv/countries/us.m3u"
 }
 
 object EngineConfig {

@@ -271,6 +271,11 @@ private fun FuturisticBloodTvApp(
     var isSportsLoading by remember { mutableStateOf(false) }
     var selectedSportCategory by remember { mutableStateOf(SportCategory.ALL) }
     var selectedSportTimeFilter by remember { mutableStateOf(SportsTimeFilter.ALL) }
+    var selectedLiveHubMode by remember { mutableStateOf(LiveHubMode.SPORTS) }
+    var iptvChannels by remember { mutableStateOf<List<IptvChannel>>(emptyList()) }
+    var isIptvIndexing by remember { mutableStateOf(false) }
+    var selectedIptvGroup by remember { mutableStateOf(IptvManager.ALL_GROUPS_FILTER) }
+    var activeIptvChannel by remember { mutableStateOf<IptvChannel?>(null) }
     var scrollToTopSignal by remember { mutableLongStateOf(0L) }
     var lastBackPressMs by remember { mutableLongStateOf(0L) }
     var profiles by remember { mutableStateOf(TvDataProviders.loadProfiles(context, prefs)) }
@@ -668,6 +673,21 @@ private fun FuturisticBloodTvApp(
                         oauthStatusMsg = err
                     }
                 }
+            },
+            onCastStream = { channel ->
+                scope.launch {
+                    phoneSetupUrl = null
+                    traktQrUrl = null
+                    activeIptvChannel = channel
+                    iptvChannels = (listOf(channel) + iptvChannels.filterNot { it.streamUrl == channel.streamUrl })
+                }
+            },
+            onIptvPlaylistsUpdated = {
+                scope.launch {
+                    isIptvIndexing = true
+                    iptvChannels = IptvManager.indexAllPlaylists(prefs.getIptvPlaylists(), prefs.getCastIptvStreams())
+                    isIptvIndexing = false
+                }
             }
         )
     }
@@ -972,17 +992,24 @@ private fun FuturisticBloodTvApp(
         }
     }
 
-    // Auto-populate Live Sports when opening the Sports tab (strictly filtered to installed TV apps!)
-    LaunchedEffect(activeTab, rawApps.size) {
-        if (activeTab == NavTab.SPORTS && sportsEvents.isEmpty() && rawApps.isNotEmpty() && !isSportsLoading) {
-            isSportsLoading = true
-            sportsEvents = SportsDataProvider.fetchInstalledAppSports(rawApps)
-            isSportsLoading = false
+    // Auto-populate Live Sports & IPTV playlists when opening the Sports/Live tab
+    LaunchedEffect(activeTab, selectedLiveHubMode, rawApps.size) {
+        if (activeTab == NavTab.SPORTS) {
+            if (selectedLiveHubMode == LiveHubMode.SPORTS && sportsEvents.isEmpty() && rawApps.isNotEmpty() && !isSportsLoading) {
+                isSportsLoading = true
+                sportsEvents = SportsDataProvider.fetchInstalledAppSports(rawApps)
+                isSportsLoading = false
+            }
+            if (selectedLiveHubMode == LiveHubMode.IPTV_STREAMS && iptvChannels.isEmpty() && !isIptvIndexing) {
+                isIptvIndexing = true
+                iptvChannels = IptvManager.indexAllPlaylists(prefs.getIptvPlaylists(), prefs.getCastIptvStreams())
+                isIptvIndexing = false
+            }
         }
     }
 
     // Track active tab & modal state so closing ANY modal or returning to a tab restores exact focus!
-    val anyModalOpen = selectedPick != null || selectedInsight != null || selectedAppForOptions != null || phoneSetupUrl != null ||
+    val anyModalOpen = selectedPick != null || selectedInsight != null || selectedAppForOptions != null || activeIptvChannel != null || phoneSetupUrl != null ||
         traktQrUrl != null || tmdbPendingAuth != null || showSettings
     focusMemory.activeTabKey = activeTab.name
     focusMemory.suppressCapture = anyModalOpen
@@ -1197,10 +1224,16 @@ private fun FuturisticBloodTvApp(
                 )
 
                 NavTab.SPORTS -> SportsTabContent(
+                    mode = selectedLiveHubMode,
+                    onSelectMode = { selectedLiveHubMode = it },
                     events = sportsEvents,
                     isLoading = isSportsLoading,
                     selectedCategory = selectedSportCategory,
                     selectedTimeFilter = selectedSportTimeFilter,
+                    iptvChannels = iptvChannels,
+                    iptvPlaylistCount = prefs.getIptvPlaylists().count { it.enabled },
+                    isIptvIndexing = isIptvIndexing,
+                    selectedIptvGroup = selectedIptvGroup,
                     theme = theme,
                     listState = sportsListState,
                     scrollToTopSignal = scrollToTopSignal,
@@ -1220,6 +1253,20 @@ private fun FuturisticBloodTvApp(
                             rawApps = updated
                             recomputeWithBlood(apps = updated)
                         }
+                    },
+                    onSelectIptvGroup = { selectedIptvGroup = it },
+                    onReindexIptv = {
+                        scope.launch {
+                            isIptvIndexing = true
+                            iptvChannels = IptvManager.indexAllPlaylists(prefs.getIptvPlaylists(), prefs.getCastIptvStreams())
+                            isIptvIndexing = false
+                        }
+                    },
+                    onOpenPhoneCastModal = {
+                        phoneSetupUrl = "${phoneSetupServer.start()}#iptv"
+                    },
+                    onPlayIptvChannel = { ch ->
+                        activeIptvChannel = ch
                     }
                 )
 
@@ -3423,6 +3470,21 @@ private fun FuturisticBloodTvApp(
                 }
             }
         }
+    }
+
+    // Native Full-Screen Media3 ExoPlayer for Cast M3U8 & Indexed IPTV Channels
+    activeIptvChannel?.let { playingChannel ->
+        val channelPool = remember(iptvChannels, selectedIptvGroup) {
+            if (selectedIptvGroup == IptvManager.ALL_GROUPS_FILTER) iptvChannels
+            else iptvChannels.filter { it.group.equals(selectedIptvGroup, ignoreCase = true) }
+        }.ifEmpty { listOf(playingChannel) }
+        LiveStreamPlayerDialog(
+            channel = playingChannel,
+            allChannels = channelPool,
+            theme = theme,
+            onSwitchChannel = { nextCh -> activeIptvChannel = nextCh },
+            onDismiss = { activeIptvChannel = null }
+        )
     }
 
     // Standardized CallixModal: Long-Press App Options (Open, Pin, Clear Cache/Data, Uninstall)

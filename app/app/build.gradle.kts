@@ -95,4 +95,9 @@ dependencies {
 
     // Pure-Java QR code generator for zero-typing Phone Setup & OAuth approval
     implementation("com.google.zxing:core:3.5.3")
+
+    // Native AndroidX Media3 ExoPlayer for in-launcher HLS (.m3u8) / IPTV live streaming
+    implementation("androidx.media3:media3-exoplayer:1.5.1")
+    implementation("androidx.media3:media3-exoplayer-hls:1.5.1")
+    implementation("androidx.media3:media3-ui:1.5.1")
 }

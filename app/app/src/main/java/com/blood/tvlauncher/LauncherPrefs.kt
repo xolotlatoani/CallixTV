@@ -547,5 +547,105 @@ class LauncherPrefs(context: Context) {
         }
         prefs.edit().putString(profileKey(PrefKeys.SAVED_WATCH_NEXT, email), arr.toString()).apply()
     }
+
+    // Shared IPTV / M3U8 playlists (auto-indexed across the TV) + Phone-cast stream history
+    fun getIptvPlaylists(): List<IptvPlaylistSource> {
+        val raw = prefs.getString(PrefKeys.IPTV_PLAYLISTS, null) ?: return IptvManager.DEFAULT_PUBLIC_PLAYLISTS
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val url = o.optString("url", "").trim()
+                    if (url.isNotBlank()) {
+                        add(
+                            IptvPlaylistSource(
+                                name = o.optString("name", "Custom Playlist"),
+                                url = url,
+                                enabled = o.optBoolean("enabled", true)
+                            )
+                        )
+                    }
+                }
+            }
+        }.getOrDefault(IptvManager.DEFAULT_PUBLIC_PLAYLISTS)
+    }
+
+    fun setIptvPlaylists(playlists: List<IptvPlaylistSource>) {
+        val arr = org.json.JSONArray()
+        for (p in playlists) {
+            arr.put(
+                JSONObject()
+                    .put("name", p.name)
+                    .put("url", p.url)
+                    .put("enabled", p.enabled)
+            )
+        }
+        prefs.edit().putString(PrefKeys.IPTV_PLAYLISTS, arr.toString()).apply()
+    }
+
+    fun addIptvPlaylist(name: String, url: String) {
+        val cleanUrl = url.trim()
+        if (cleanUrl.isBlank()) return
+        val cleanName = name.trim().ifBlank {
+            cleanUrl.substringAfterLast('/').substringBefore('?').ifBlank { "Custom Playlist" }
+        }
+        val existing = getIptvPlaylists().filterNot { it.url.equals(cleanUrl, ignoreCase = true) }
+        setIptvPlaylists(listOf(IptvPlaylistSource(cleanName, cleanUrl, true)) + existing)
+    }
+
+    fun getCastIptvStreams(): List<IptvChannel> {
+        val raw = prefs.getString(PrefKeys.IPTV_CAST_STREAMS, PrefKeys.EMPTY_JSON_ARRAY) ?: PrefKeys.EMPTY_JSON_ARRAY
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val url = o.optString("url", "").trim()
+                    if (url.isNotBlank()) {
+                        add(
+                            IptvChannel(
+                                id = o.optString("id", "cast_$i"),
+                                name = o.optString("name", "Cast Stream"),
+                                streamUrl = url,
+                                logoUrl = o.optString("logo", ""),
+                                group = IptvChannel.CAST_GROUP,
+                                sourceName = "Phone Cast",
+                                isCastFromPhone = true
+                            )
+                        )
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveCastIptvStream(title: String, streamUrl: String): IptvChannel {
+        val cleanUrl = streamUrl.trim()
+        val cleanTitle = title.trim().ifBlank {
+            cleanUrl.substringAfterLast('/').substringBefore('?').ifBlank { "Cast Live Stream" }
+        }
+        val ch = IptvChannel(
+            id = "cast_${System.currentTimeMillis()}",
+            name = cleanTitle,
+            streamUrl = cleanUrl,
+            group = IptvChannel.CAST_GROUP,
+            sourceName = "Phone Cast",
+            isCastFromPhone = true
+        )
+        val merged = (listOf(ch) + getCastIptvStreams().filterNot { it.streamUrl == cleanUrl }).take(25)
+        val arr = org.json.JSONArray()
+        for (c in merged) {
+            arr.put(
+                JSONObject()
+                    .put("id", c.id)
+                    .put("name", c.name)
+                    .put("url", c.streamUrl)
+                    .put("logo", c.logoUrl)
+            )
+        }
+        prefs.edit().putString(PrefKeys.IPTV_CAST_STREAMS, arr.toString()).apply()
+        return ch
+    }
 }
 
