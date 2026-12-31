@@ -286,7 +286,11 @@ internal fun SportsTabContent(
                 }
             } else {
                 val rows = filteredIptv.chunked(IPTV_GRID_COLUMNS)
-                items(rows) { rowChannels ->
+                items(
+                    items = rows,
+                    key = { row -> row.firstOrNull()?.id ?: row.hashCode() },
+                    contentType = { "iptv_row" }
+                ) { rowChannels ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -358,7 +362,11 @@ internal fun SportsTabContent(
                     }
                 }
                 val liveRows = liveEvents.chunked(SPORTS_GRID_COLUMNS)
-                items(liveRows) { rowEvents ->
+                items(
+                    items = liveRows,
+                    key = { row -> "live_${row.firstOrNull()?.id ?: row.hashCode()}" },
+                    contentType = { "sports_row" }
+                ) { rowEvents ->
                     SportsCardRow(rowEvents = rowEvents, theme = theme, onLaunchEvent = onLaunchEvent)
                 }
             }
@@ -374,7 +382,11 @@ internal fun SportsTabContent(
                     }
                 }
                 val upRows = upcomingEvents.chunked(SPORTS_GRID_COLUMNS)
-                items(upRows) { rowEvents ->
+                items(
+                    items = upRows,
+                    key = { row -> "up_${row.firstOrNull()?.id ?: row.hashCode()}" },
+                    contentType = { "sports_row" }
+                ) { rowEvents ->
                     SportsCardRow(rowEvents = rowEvents, theme = theme, onLaunchEvent = onLaunchEvent)
                 }
             }
@@ -390,7 +402,11 @@ internal fun SportsTabContent(
                     }
                 }
                 val finRows = finalEvents.chunked(SPORTS_GRID_COLUMNS)
-                items(finRows) { rowEvents ->
+                items(
+                    items = finRows,
+                    key = { row -> "fin_${row.firstOrNull()?.id ?: row.hashCode()}" },
+                    contentType = { "sports_row" }
+                ) { rowEvents ->
                     SportsCardRow(rowEvents = rowEvents, theme = theme, onLaunchEvent = onLaunchEvent)
                 }
             }

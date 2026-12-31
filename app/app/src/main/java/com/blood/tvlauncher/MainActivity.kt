@@ -15,6 +15,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -86,6 +87,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -1034,13 +1036,14 @@ private fun FuturisticBloodTvApp(
     Box(
         modifier = Modifier.fillMaxSize()
     ) {
-        // Live Cozy Weather / AI Mood / Hearth / Aurora Ambient Background
+        // Live Cozy Weather / AI Mood / Hearth / Aurora Ambient Background (pauses while modal is open for 60fps UI!)
         CozyWeatherBackground(
             weather = weather,
             hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
             theme = theme,
             backgroundMode = backgroundMode,
-            aiVibeHint = "${geminiPersona.archetype} ${geminiPersona.tonightPlan}"
+            aiVibeHint = "${geminiPersona.archetype} ${geminiPersona.tonightPlan}",
+            paused = anyModalOpen
         )
 
         Column(modifier = Modifier.fillMaxSize()) {
@@ -1078,8 +1081,14 @@ private fun FuturisticBloodTvApp(
                 }
             )
 
-            // Active Tab Content
-            when (activeTab) {
+            // Active Tab Content with smooth Shield-TV-style Crossfade transition
+            androidx.compose.animation.Crossfade(
+                targetState = activeTab,
+                animationSpec = tween(140, easing = FastOutSlowInEasing),
+                label = "tabCrossfade",
+                modifier = Modifier.weight(1f)
+            ) { currentTab ->
+            when (currentTab) {
                 NavTab.HUB -> HubTabContent(
                     homeState = homeState.copy(
                         hero = if (geminiPersona.heroTitle.isNotBlank()) {
@@ -1485,6 +1494,7 @@ private fun FuturisticBloodTvApp(
                         }
                     }
                 )
+            }
             }
         }
     }
@@ -2494,6 +2504,8 @@ private fun FuturisticBloodTvApp(
                         url = resolvedPoster,
                         contentDescription = pick.title,
                         contentScale = ContentScale.Crop,
+                        decodeWidthPx = 1080,
+                        decodeHeightPx = 640,
                         modifier = Modifier.matchParentSize()
                     )
                 }
@@ -2681,7 +2693,7 @@ private fun FuturisticBloodTvApp(
                                             Column(
                                                 modifier = Modifier
                                                     .width(176.dp)
-                                                    .scale(relScale)
+                                                    .graphicsLayer { scaleX = relScale; scaleY = relScale }
                                                     .then(if (idx == 0) Modifier.focusRequester(moreLikeThisFirstFocus) else Modifier)
                                                     .clip(RoundedCornerShape(12.dp))
                                                     .background(Color(0xFF101626).copy(alpha = 0.92f))

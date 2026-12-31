@@ -125,7 +125,7 @@ internal fun TopHudBar(
             val searchScale by animateFloatAsState(if (searchFocused) 1.12f else 1f, label = "gsScale")
             Box(
                 modifier = Modifier
-                    .scale(searchScale)
+                    .graphicsLayer { scaleX = searchScale; scaleY = searchScale }
                     .size(34.dp)
                     .clip(CircleShape)
                     .background(if (searchFocused) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f))
@@ -181,7 +181,7 @@ internal fun TopHudBar(
             val avatarScale by animateFloatAsState(if (avatarFocused) 1.12f else 1f, label = "avScale")
             Box(
                 modifier = Modifier
-                    .scale(avatarScale)
+                    .graphicsLayer { scaleX = avatarScale; scaleY = avatarScale }
                     .size(34.dp)
                     .clip(CircleShape)
                     .background(theme.primaryGlow.copy(alpha = 0.25f))

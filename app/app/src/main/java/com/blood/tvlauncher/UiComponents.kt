@@ -343,13 +343,18 @@ internal fun CallixCrossfadeImage(
     contentDescription: String?,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
-    alpha: Float = 1f
+    alpha: Float = 1f,
+    decodeWidthPx: Int = 540,
+    decodeHeightPx: Int = 320
 ) {
     val ctx = LocalContext.current
-    val req = remember(url) {
+    val req = remember(url, decodeWidthPx, decodeHeightPx) {
         ImageRequest.Builder(ctx)
             .data(url)
-            .crossfade(280)
+            .size(decodeWidthPx, decodeHeightPx)
+            .precision(coil.size.Precision.INEXACT)
+            .allowRgb565(true)
+            .crossfade(150)
             .build()
     }
     AsyncImage(
@@ -1092,7 +1097,8 @@ internal fun CozyWeatherBackground(
     hour: Int,
     theme: LauncherTheme,
     backgroundMode: BackgroundMode = BackgroundMode.LIVE_WEATHER,
-    aiVibeHint: String = ""
+    aiVibeHint: String = "",
+    paused: Boolean = false
 ) {
     val cond = weather.condition.lowercase(Locale.US)
     val vibeLower = aiVibeHint.lowercase(Locale.US)
@@ -1101,32 +1107,42 @@ internal fun CozyWeatherBackground(
 
     // Rotate cozy weather scene variation on launch and every 45 seconds so the atmosphere evolves gently
     var sceneVariant by remember { mutableIntStateOf((System.currentTimeMillis() / 45_000L % 4L).toInt()) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(paused) {
+        if (paused) return@LaunchedEffect
         while (true) {
             delay(45_000L)
             sceneVariant = (sceneVariant + 1) % 4
         }
     }
 
-    val infinite = rememberInfiniteTransition(label = "cozyWeather")
-    val drift by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 18000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "weatherDrift"
-    )
-    val breathe by infinite.animateFloat(
-        initialValue = 0.85f,
-        targetValue = 1.15f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 6500, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "hearthBreathe"
-    )
+    val driftState = if (paused) {
+        remember { mutableStateOf(0.25f) }
+    } else {
+        val infinite = rememberInfiniteTransition(label = "cozyWeather")
+        infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 18000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "weatherDrift"
+        )
+    }
+    val breatheState = if (paused) {
+        remember { mutableStateOf(1.0f) }
+    } else {
+        val infinite = rememberInfiniteTransition(label = "cozyBreathe")
+        infinite.animateFloat(
+            initialValue = 0.85f,
+            targetValue = 1.15f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 6500, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "hearthBreathe"
+        )
+    }
 
     val (rawSkyTop, rawSkyMid, rawSkyBottom, rawWarmGlow) = when (backgroundMode) {
         BackgroundMode.DEEP_MINIMAL -> listOf(Color(0xFF070A12), Color(0xFF0B101C), Color(0xFF06080E), theme.primaryGlow)
@@ -1206,6 +1222,8 @@ internal fun CozyWeatherBackground(
             .graphicsLayer()
             .background(Brush.verticalGradient(listOf(skyTop, skyMid, skyBottom)))
     ) {
+        val drift = driftState.value
+        val breathe = breatheState.value
         val w = size.width
         val h = size.height
 

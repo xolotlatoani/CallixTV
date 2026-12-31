@@ -23,8 +23,8 @@ android {
         applicationId = "com.callixtv.launcher"
         minSdk = 28
         targetSdk = 35
-        versionCode = (project.findProperty("callixVersionCode")?.toString()?.toIntOrNull()) ?: 3
-        versionName = (project.findProperty("callixVersionName")?.toString()) ?: "0.3.0"
+        versionCode = (project.findProperty("callixVersionCode")?.toString()?.toIntOrNull()) ?: 4
+        versionName = (project.findProperty("callixVersionName")?.toString()) ?: "0.4.0"
         val traktClientId = secretProp("CALLIX_TRAKT_CLIENT_ID", "callix.trakt.clientId")
             .ifBlank { "x20u7Kb0-tCl1_qjeecAiqvnb0-5mtKKNdSyamBm7uc" }
         buildConfigField("String", "TRAKT_CLIENT_ID", "\"$traktClientId\"")
