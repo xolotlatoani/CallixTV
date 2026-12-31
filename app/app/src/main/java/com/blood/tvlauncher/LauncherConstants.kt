@@ -196,7 +196,7 @@ object NetworkConfig {
 object EngineConfig {
     const val WASM_ASSET_FILENAME = "launcher_engine.wasm"
     const val PROMPTS_ASSET_PATH = "prompts/gemini_system_prompts.md"
-    const val ENGINE_BADGE_VERSION = "Blood 0.0.26 (wasm32)"
+    const val ENGINE_BADGE_VERSION = "Blood 0.0.29 (wasm32)"
     const val ENGINE_BADGE_FALLBACK = "Fallback (WASM unavailable)"
     const val FALLBACK_PINNED_APPS_LIMIT = 6
     const val WASM_SUCCESS_EXIT_CODE = 0

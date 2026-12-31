@@ -11,7 +11,7 @@ const ACTIVE_PROGRESS_MAX_PCT: u64 = 95
 const DEFAULT_PINNED_APPS_LIMIT: u64 = 6
 
 // Engine metadata & process status
-const ENGINE_BADGE_VERSION: str = "Blood 0.0.26 (wasm32)"
+const ENGINE_BADGE_VERSION: str = "Blood 0.0.29 (wasm32)"
 const EXIT_CODE_SUCCESS: u8 = 0
 const ERROR_INVALID_INPUT_JSON: str = "{\"error\":\"invalid_input_json\"}"
 

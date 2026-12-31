@@ -9,7 +9,7 @@ This file documents the architecture, build pipeline, conventions, and platform 
 CallixTV uses a two-layer architecture so a **single universal APK** runs natively on both **32-bit (`armeabi-v7a`)** and **64-bit (`arm64-v8a`)** Android TV devices:
 
 1. **Core Ranking & Personalization Engine (`engine/`)**
-   - Written in **Blood `v0.0.25`** (`engine/main.blood`, `engine/package.blood`).
+   - Written in **Blood `v0.0.29`** (`engine/main.blood`, `engine/package.blood`).
    - Compiled to **32-bit WebAssembly (`wasm32-wasi`)** with **SIMD128 disabled (`-mno-simd128`, `BLOOD_CPU=generic`)** and bundled at `app/app/src/main/assets/launcher_engine.wasm`.
    - Executed inside the Android app via the pure-JVM **Chicory 1.7.5** runtime (`BloodWasmEngine.kt`) — zero native `.so` ABI fragmentation.
 2. **Android TV Host UI & Data Layer (`app/app/src/main/java/com/blood/tvlauncher/`)**

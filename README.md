@@ -5,7 +5,7 @@
 <h1 align="center">CallixTV</h1>
 
 <p align="center">
-  <em>From Nahuatl <strong>calli</strong> (house / home)</em> — An ad-free, privacy-first, multi-profile <strong>Android TV Home Launcher</strong> built with <strong>Kotlin (Jetpack Compose)</strong>, native <strong>Media3 ExoPlayer</strong>, and a core ranking engine written in <a href="https://github.com/anomalyco/blood"><strong>Blood (<code>v0.0.26</code>)</strong></a> compiled to <strong><code>wasm32-wasi</code></strong>.
+  <em>From Nahuatl <strong>calli</strong> (house / home)</em> — An ad-free, privacy-first, multi-profile <strong>Android TV Home Launcher</strong> built with <strong>Kotlin (Jetpack Compose)</strong>, native <strong>Media3 ExoPlayer</strong>, and a core ranking engine written in <a href="https://github.com/anomalyco/blood"><strong>Blood (<code>v0.0.29</code>)</strong></a> compiled to <strong><code>wasm32-wasi</code></strong>.
 </p>
 
 <p align="center">
@@ -113,7 +113,7 @@ Modern Android TV and Google TV home screens are crowded with sponsored banners,
 
 ## Tech Stack
 
-- **Languages:** **Kotlin** (Android TV Compose UI, services, networking, OAuth, local HTTP setup server) + **[Blood `v0.0.26`](https://github.com/anomalyco/blood)** (compiled to 32-bit `wasm32-wasi` for core ranking & personalization)
+- **Languages:** **Kotlin** (Android TV Compose UI, services, networking, OAuth, local HTTP setup server) + **[Blood `v0.0.29`](https://github.com/anomalyco/blood)** (compiled to 32-bit `wasm32-wasi` for core ranking & personalization)
 - **UI & Performance:** Jetpack Compose (Material 3, 10-foot D-pad focus memory, `Crossfade` tab transitions, GPU-only `graphicsLayer` focus scaling, bounded `RGB_565` Coil image decoding)
 - **Media & WebAssembly:** AndroidX **Media3 ExoPlayer (`1.5.1`)** + `media3-exoplayer-hls`, **Chicory (`1.7.5`)** pure-JVM WASI runtime
 - **Networking & Integrations:** OkHttp, Coil, AndroidX `TvProvider`, ZXing QR generator, optional Google Gemini Interactions API (`v1/interactions` + `v1beta/models`), Trakt.tv OAuth 2.0 PKCE, TMDB API, ESPN public scoreboards
@@ -199,14 +199,14 @@ Contributions, bug reports, feature ideas, and pull requests are welcome!
 - **JDK 17** (`JAVA_HOME` pointing to JDK 17)
 - **Android SDK** (`compileSdk 35`, `minSdk 28`, Android Platform-Tools `adb`)
 - **Gradle 8+** (or Android Studio)
-- **Blood `v0.0.26`** + **Clang 16+ / WASI SDK** *(only required if modifying `engine/main.blood`)* — see [anomalyco/blood](https://github.com/anomalyco/blood)
+- **Blood `v0.0.29`** + **Clang 16+ / WASI SDK** *(only required if modifying `engine/main.blood`)* — see [anomalyco/blood](https://github.com/anomalyco/blood)
 
 ### Project Structure
 
 ```text
 CallixTV/
 ├── .github/workflows/release.yml        # Automated signed universal APK release workflow
-├── engine/                              # Blood 0.0.26 wasm32-wasi core ranking engine
+├── engine/                              # Blood 0.0.29 wasm32-wasi core ranking engine
 │   ├── package.blood
 │   └── main.blood
 ├── app/                                 # Universal 32-bit + 64-bit Kotlin/Compose Android TV app
