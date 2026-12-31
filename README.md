@@ -5,20 +5,35 @@
 <h1 align="center">CallixTV</h1>
 
 <p align="center">
-  <em>From Nahuatl <strong>calli</strong> (house / home)</em> — A cozy-futuristic, ad-free, personalized <strong>Android TV Home Launcher</strong> built with <strong>Kotlin</strong> (Jetpack Compose) with a core ranking &amp; personalization engine written in <a href="https://github.com/anomalyco/blood"><strong>Blood (<code>v0.0.26</code>)</strong></a> and compiled to <strong><code>wasm32-wasi</code></strong>.
+  <em>From Nahuatl <strong>calli</strong> (house / home)</em> — An ad-free, privacy-first, multi-profile <strong>Android TV Home Launcher</strong> built with <strong>Kotlin (Jetpack Compose)</strong>, native <strong>Media3 ExoPlayer</strong>, and a core ranking engine written in <a href="https://github.com/anomalyco/blood"><strong>Blood (<code>v0.0.26</code>)</strong></a> compiled to <strong><code>wasm32-wasi</code></strong>.
 </p>
 
 <p align="center">
   <a href="https://github.com/xolotlatoani/CallixTV/releases/tag/v0.4.0"><strong>⬇ Download v0.4.0 Universal APK (Pre-Release)</strong></a>
   &nbsp;•&nbsp;
+  <a href="#what-is-callixtv">Overview</a>
+  &nbsp;•&nbsp;
+  <a href="#screenshots">Screenshots</a>
+  &nbsp;•&nbsp;
+  <a href="#features">Features</a>
+  &nbsp;•&nbsp;
   <a href="#installing-callixtv-on-your-android-tv">Install Guide</a>
   &nbsp;•&nbsp;
-  <a href="#setting-up-youtube-personal-feed">YouTube Feed</a>
-  &nbsp;•&nbsp;
-  <a href="AGENTS.md">AGENTS.md</a>
+  <a href="#contributing">Contributing</a>
 </p>
 
-Because the Blood engine compiles to portable 32-bit `wasm32-wasi` and runs inside the pure-JVM **Chicory** WebAssembly runtime, a **single universal APK** (`com.callixtv.launcher`) runs natively on both **32-bit (`armeabi-v7a`)** Android TVs and **64-bit (`arm64-v8a`)** Android TVs.
+---
+
+## What Is CallixTV?
+
+Modern Android TV and Google TV home screens are crowded with sponsored banners, unrequested recommendations for apps you don't own, and slow UIs. **CallixTV** replaces the stock launcher with a fast, 60fps living-room hub that puts **your apps, your watch history, your live sports, and your live streams** front and center — with **zero ads** and **zero mandatory accounts or API keys**.
+
+- **Works out of the box:** Installs cleanly with no API keys required — uses on-device signals and the compiled Blood `wasm32` engine locally.
+- **Only shows what you can actually watch:** Filters movie/TV recommendations and Live Sports strictly to apps installed on your TV (while clearly flagging **`➕ ADD-ON`** channels and **`💲 RENT / BUY`** options inside apps you own).
+- **One universal APK for every Android TV:** Because the Blood core engine compiles to portable 32-bit `wasm32-wasi` and runs inside the pure-JVM **Chicory** runtime, a single APK (`com.callixtv.launcher`) runs natively on both **32-bit (`armeabi-v7a`)** and **64-bit (`arm64-v8a`)** Android TVs.
+- **Zero remote typing:** Built-in local Wi-Fi **Phone Setup (`http://<TV_IP>:8765`)** lets you connect optional services (Gemini AI, Trakt.tv, TMDB, YouTube) or cast `.m3u8` streams straight from your phone browser via QR code.
+
+---
 
 ## Screenshots
 
@@ -65,79 +80,90 @@ Because the Blood engine compiles to portable 32-bit `wasm32-wasi` and runs insi
   </tr>
 </table>
 
-## Tech Stack
-
-- **Programming Languages:** **Kotlin** (Android TV UI, services, networking, OAuth, local HTTP setup server) + **[Blood `v0.0.26`](https://github.com/anomalyco/blood)** (compiled to 32-bit `wasm32-wasi` for ranking & personalization)
-- **UI Framework:** Jetpack Compose (Material 3, D-pad 10-foot TV focus navigation, Canvas animated cozy weather hearth)
-- **WebAssembly Runtime:** Chicory (`1.7.5`, pure-JVM WASI interpreter)
-- **Networking & Media:** OkHttp, Coil, AndroidX `TvProvider`, ZXing QR Code generator, optional Google Gemini Interactions API (`v1/interactions` with live `v1beta/models` discovery & automatic fallback), Trakt.tv OAuth 2.0 PKCE, TMDB API
+---
 
 ## Features
 
-- **Welcome Back & 3-Pick Rotating AI Hero Carousel**: Auto-rotates every 8 seconds across 3 freshly shuffled picks with explicit **`✦ WHY`** recommendation pills; pauses on focus so pressing **Left / Right** switches picks and **OK** launches immediately.
-- **Multi-User Profile Switcher (Zero Cross-Pollination)**: Quick avatar strip right above the Hero Banner with real Google account first-name lookup — switching profiles instantly restores each user's cached Gemini picks/cards/Viewer Profile (zero automatic Gemini reload on switch) and strictly isolates Google Account, Calendar, YouTube feed, Gemini AI key/cache, Trakt OAuth/history/ratings/watchlist, Already Watched, and Continue Watching per user while keeping TMDB shared across the TV.
-- **5 Living-Room Ambient Background Modes**: Choose between **Live Weather** (native Android location + NOAA `api.weather.gov` / Open-Meteo fallback, zero third-party IP trackers), **AI Mood Canvas** (adapts to Gemini's tonight vibe), **Fireplace Hearth**, **Aurora Night**, and **Deep Minimal** — all rendered 100% locally on your TV GPU.
-- **Full-Bleed Cinematic Title Detail Modal**: HD backdrop artwork, `★ / 10` Trakt/TMDB community score, Match %, **`✓ INCLUDED`** / **`💲 RENT / BUY`** banner, official **US Content Ratings & Per-Title Parental Advisories** (explicitly flagging **Nudity**, **Sexual Content**, **Foul Language**, **Graphic Violence & Gore**, **Drugs / Alcohol**, and **Intense Themes**), unique on-demand **WHY IT MATCHED YOU** callout (never repeating the plot), fully D-pad scrollable details (zero text cutoff), **`💬 Reviews`** viewer (up to 25 reviews with total count), **`★ Rate`** (1–10 Trakt star rating), **`Mark Watched`** (per-season or whole-show for TV series), **`+ Watch Later`**, and main-profile **`🎬 Trailer`** playback.
-- **Subscription-First 4-Rail Discover**: Instant browsing across dynamic watch-based mood chips, platform filter, **`+ More Genres`**, **↻ Refresh Picks**, and separate **`✦ AI Recommended Movies`**, **`✦ AI Recommended TV Shows`**, **`Movies For You`**, and **`TV Shows & Series For You`** rails. Prioritizes titles **included** on your installed subscription apps (`✓ INCLUDED`) and clearly flags **`💲 RENT / BUY`** titles last.
-- **Smart Continue Watching**: Captures active playback via `MediaCaptureService` + `TvContract` with a **≥10% minimum progress** threshold (ignoring accidental clicks and preview trailers), auto-marks watched & scrobbles at **≥80%**, deduplicates across apps, and self-heals mismatched thumbnails.
-- **Hardware Remote Shortcuts & Smooth Navigation**: Top-bar **Global Google Search (`⌕`)** via Katniss `VoiceInputActivity`, **`CallixRemoteKeyService`** (`AccessibilityService`) for dedicated remote streaming buttons (Netflix, YouTube, Prime Video, Vudu, Hulu, Disney+, Peacock, Tubi, Sling, HBO Max, Paramount+, Apple TV+), plus **Home** (always returns to top of For You, even from a modal) and **Double-Press Back** (scrolls current tab to top).
-- **QR Code Phone Setup (`PhoneSetupServer.kt`)**: Built-in local Wi-Fi setup page (`http://<TV_IP>:8765`) for Gemini AI, YouTube Personal Feed, 1-tap TMDB OAuth (v3 API keys & v4 Read Access Tokens), and 1-tap Trakt.tv PKCE sign-in.
-- **Live Telemetry & Privacy Transparency**: **System** opens directly to real-time RAM/storage/account telemetry, followed by Connections, AI Model & Review Preferences, Appearance & Atmosphere, and clickable **Data Sources & Transparency** cards inspecting what stays local vs. external endpoints.
+### Home Hub & Multi-User Profiles (`For You`)
+- **3-Pick Rotating Hero Carousel:** Rotates every 8 seconds across personalized picks with explicit **`✦ WHY`** callouts; pauses on focus so **Left / Right** switches picks and **OK** opens details.
+- **Multi-User Profile Switcher (Zero Cross-Pollination):** Switch profiles right above the Hero Banner. Each profile keeps its own isolated Google Account, Calendar, YouTube feed, Gemini API key & cached picks/Viewer Profile, Trakt.tv history/ratings/watchlist, Already Watched, and Continue Watching — while sharing TMDB and IPTV playlists across the TV.
+- **Smart Continue Watching:** Tracks real playback (`10%–89%`) via `MediaCaptureService` + `TvContract`, ignores accidental clicks, trailers, finished (`≥90%`) videos, and YouTube Kids channels, and auto-scrobbles movies/shows at **≥80%**.
+- **5 GPU-Rendered Ambient Backgrounds:** **Live Weather** (native Android location + NOAA NWS / Open-Meteo, zero IP trackers), **AI Mood Canvas**, **Fireplace Hearth**, **Aurora Night**, and **Deep Minimal** — with zero-recomposition draw-phase rendering that automatically pauses behind modals for 60fps UI smoothness.
+
+### Discover & Cinematic Title Detail Modal (`Discover`)
+- **Installed-Apps-First 4-Rail Discover:** Filter by dynamic watch-based mood chips, **`+ More Genres`**, and installed platforms across **`✦ AI Recommended Movies`**, **`✦ AI Recommended TV Shows`**, **`Movies For You`**, and **`TV Shows & Series For You`**.
+- **Full-Bleed Title Modal with "More Like This" Back-Stack:**
+  - Defaults focus straight to **`▶ Watch`** (with native Hulu `ACTION_SEARCH` deep-linking).
+  - Shows official US Content Ratings & per-title advisories (**Nudity**, **Sexual Content**, **Foul Language**, **Graphic Violence & Gore**, **Drugs / Alcohol**, **Intense Themes**), **`➕ ADD-ON`** vs **`💲 RENT / BUY`** availability, unique on-demand **Why It Matched You** insights, **`💬 Reviews`** (auto-focused for instant Up/Down scrolling), **`★ Rate`** (1–10 Trakt stars), per-season/whole-show **`Watched`**, and **`+ Watch Later`**.
+  - Includes a live **More Like This** strip & full gallery — clicking any related title refreshes the modal and tracks your navigation trail so pressing **Back** walks cleanly back through every title (and steps back one level from Reviews, Rate, or Seasons without accidentally closing the modal).
+
+### Live Sports & Native M3U8 / IPTV (`Live Sports`)
+- **Live Sports (Installed Apps Only):** Real-time scores, game clocks, team logos, and upcoming schedules across **NFL, NCAAF, NBA, Premier League, Champions League, MLS, La Liga, Liga MX, MLB, NHL, UFC, Formula 1, and ATP Tennis** — strictly filtered to apps installed on your TV (including **YouTube TV**, **Prime Video**, **Peacock**, **Paramount+**, **HBO Max**, **Hulu**, **Disney+**, **Apple TV+**) with clear subscription/add-on badges.
+- **Native Media3 ExoPlayer (HLS) & Multi-Playlist Auto-Indexer:**
+  - Hardware-accelerated in-launcher `.m3u8` playback with **adaptive bitrate**, **chunkless fast HLS prep**, live-edge buffer tuning, auto `BEHIND_LIVE_WINDOW` recovery, `http://` & cross-protocol redirect support, `OK` Play/Pause, `▶` **Jump to Live**, and `▲ / ▼` channel surfing.
+  - **Per-Country Filtering:** Built-in open public playlists (`iptv-org`) with **`🇲🇽 Mexico`**, **`🇺🇸 United States`**, **`🇪🇸 Spain`**, **`🇬🇧 UK`**, **`🇨🇦 Canada`**, and **`🌎 All Countries`** — indexing full A–Z channel catalogs automatically.
+  - **1-Tap Phone-to-TV M3U8 Casting:** Scan the QR code from **`📡 Cast M3U8 / Add Playlist`** to cast any `.m3u8` link directly to the TV or add your own `.m3u` playlists to the auto-indexer.
+
+### Apps, Remote Shortcuts & System (`Apps` / `System`)
+- **Long-Press App Options:** Hold **OK** (or press **Menu**) on any app tile to **Open**, **Pin / Unpin**, **Clear Cache / Data**, or **Uninstall**.
+- **Hardware Remote Shortcuts:** Built-in `CallixRemoteKeyService` (`AccessibilityService`) maps dedicated remote streaming buttons (Netflix, YouTube, Prime Video, Vudu, Hulu, Disney+, Peacock, Tubi, Sling, HBO Max, Paramount+, Apple TV+), plus **Home** (returns to top of For You) and **Double-Back** (scrolls current tab to top).
+- **Live Telemetry & Transparency:** Real-time RAM, storage, and account telemetry plus clickable **Data Sources & Transparency** cards detailing what stays local vs. external APIs.
+
+---
+
+## Tech Stack
+
+- **Languages:** **Kotlin** (Android TV Compose UI, services, networking, OAuth, local HTTP setup server) + **[Blood `v0.0.26`](https://github.com/anomalyco/blood)** (compiled to 32-bit `wasm32-wasi` for core ranking & personalization)
+- **UI & Performance:** Jetpack Compose (Material 3, 10-foot D-pad focus memory, `Crossfade` tab transitions, GPU-only `graphicsLayer` focus scaling, bounded `RGB_565` Coil image decoding)
+- **Media & WebAssembly:** AndroidX **Media3 ExoPlayer (`1.5.1`)** + `media3-exoplayer-hls`, **Chicory (`1.7.5`)** pure-JVM WASI runtime
+- **Networking & Integrations:** OkHttp, Coil, AndroidX `TvProvider`, ZXing QR generator, optional Google Gemini Interactions API (`v1/interactions` + `v1beta/models`), Trakt.tv OAuth 2.0 PKCE, TMDB API, ESPN public scoreboards
 
 ---
 
 ## Optional Integrations (Gemini AI, Trakt.tv & TMDB)
 
-CallixTV works out of the box with zero API keys using on-device signals and the Blood `wasm32` engine. Connecting any of the optional integrations below unlocks deeper personalization:
+CallixTV works out of the box with zero API keys. Connecting any of the optional integrations below unlocks deeper personalization:
 
 ### 1. Optional Gemini AI *(Per-Profile)*
-- **Live Model Discovery:** Automatically queries `GET v1beta/models` using your API key to list the latest available Gemini & Gemma text models (displaying clean user-friendly names everywhere — no hardcoded stale model lists).
-- **Reasoning Effort Picker:** Choose **`Auto`**, **`Minimal`**, **`Low`**, **`Medium`**, **`High`**, or **`XHigh`** (`generation_config.thinking_level`) right in **System → AI Model, Reviews & Device Preferences**, with automatic fallback if a model doesn't support a specific level.
-- **Split Parallel Movie & TV Calls:** Runs two lean, parallel `v1/interactions` requests on launch / model switch / manual sync — sending **movie-only** history & exclusions for **Movies** (+ Viewer Profile & brief cards) and **TV-only** history & exclusions for **TV Shows** — merging each onto your screen as soon as it finishes.
-- **On-Demand Title Match Insights:** Clicking any non-AI title generates a fast, cached, per-profile **Why It Matched You** explanation on demand (never repeating the plot synopsis).
-- **Automatic `503` / `429` Fallback & Clean Errors:** If your selected model hits temporary high demand (`503`) or rate limits (`429`), CallixTV automatically falls back to the next available Flash model without overwriting your preferred setting.
-- **Customizable Markdown System Prompts:** All system & task prompts live in [`app/app/src/main/assets/prompts/gemini_system_prompts.md`](app/app/src/main/assets/prompts/gemini_system_prompts.md) (tuned as a precision recommendation engine weighing taste, genre breadth, personal/community ratings, and runtime/pacing) so you can customize them without editing Kotlin.
-- **Privacy & Caching:** API keys, Viewer Profiles, picks, and cards are stored locally per TV profile with `store: false` sent on every Gemini API request. Switching profiles restores cached Gemini data immediately without firing new API calls.
+- **Live Model Discovery:** Queries `GET v1beta/models` with your API key to list the latest available Gemini & Gemma text models using clean friendly names (no stale hardcoded lists).
+- **Reasoning Effort Picker:** Choose **`Auto`**, **`Minimal`**, **`Low`**, **`Medium`**, **`High`**, or **`XHigh`** (`generation_config.thinking_level`) in **System → AI Model, Reviews & Device Preferences**.
+- **Split Parallel Movie & TV Calls:** Runs lean parallel movie-only and TV-only `v1/interactions` calls with automatic `503` / `429` Flash fallback and fast cached on-demand **Why It Matched You** insights.
+- **Editable Markdown Prompts:** Customize system & task prompts directly in [`app/app/src/main/assets/prompts/gemini_system_prompts.md`](app/app/src/main/assets/prompts/gemini_system_prompts.md).
+- **Privacy First:** Stored locally per TV profile with `store: false` on every Gemini request; switching profiles restores cached results immediately without extra API calls.
 
 ### 2. Optional Trakt.tv *(Per-Profile, 1-Tap OAuth 2.0 PKCE)*
-- **Zero-Secret 1-Tap Sign-In:** Click **System → Sign In with Trakt** and scan the QR code on your phone to sign in to your existing Trakt.tv account via OAuth 2.0 PKCE (Client ID only, no Client Secret, via [`docs/trakt-callback.html`](docs/trakt-callback.html)).
-- **Full Library Sync & Exclusion:** Pulls your complete watched movies (`/users/me/watched/movies?extended=full`), watched shows (`/users/me/watched/shows?extended=full,noseasons`), personal ratings (`/users/me/ratings`), and Watchlist (`/users/me/watchlist?extended=full`). Watched titles are cached per profile and automatically excluded from **For You**, **Discover**, and **Gemini** recommendations.
-- **Two-Way Watch Later & Reelgood Bridge:** Toggle **`+ Watch Later`** / **`✓ In Watchlist`** in any title modal (`POST /sync/watchlist` & `/sync/watchlist/remove`). Also automatically pulls **Reelgood** lists if you enable Reelgood's built-in Trakt Two-Way Sync.
-- **Per-Season & Whole-Show Watched + Auto-Scrobbling:** Mark movies watched with 1 click, or open the inline **Season / Whole Show** picker for TV series (`S1`, `S2`, ..., or **Whole Show** via `/shows/{id}/progress/watched` & `POST /sync/history`). Finishing **≥80%** of a movie or TV show (including full movies/shows on YouTube) auto-scrobbles to Trakt.
-- **1–10 Star Personal Ratings:** Click **`★ Rate`** in any title modal to rate `1★`–`10★` (or `Clear`) directly to Trakt (`POST /sync/ratings`), feeding your ratings straight into Gemini's taste engine.
-- **Randomized Watch Again Rail:** Shuffles across your combined local + Trakt watched library on each launch/refresh so you always see fresh rewatch ideas.
-- **Community Ratings & Spoiler-Filtered Reviews:** Fetches Trakt community scores and up to **25** top liked reviews with real total counts (`X-Pagination-Item-Count`), honoring your **Review Spoilers: Hidden / Allowed** setting in **System**.
+- **Zero-Secret 1-Tap Sign-In:** Scan the QR code in **System → Sign In with Trakt** (OAuth 2.0 PKCE via [`docs/trakt-callback.html`](docs/trakt-callback.html)).
+- **Full Sync & Controls:** Syncs watched movies/shows, personal 1–10 star ratings, two-way **Watch Later** (and **Reelgood** via Trakt two-way sync), per-season/whole-show watched toggles, auto-scrobbling at ≥80%, randomized **Watch Again**, and up to **25** spoiler-filtered community reviews.
 
 ### 3. Optional TMDB *(Shared Across All TV Profiles)*
-- **Subscription-First Catalog & Rent/Buy Indicators:** Queries TMDB `/discover/movie` and `/discover/tv` filtered by your installed streaming apps' watch providers (`flatrate|free|ads`) first, flagging **`✓ INCLUDED`** vs. **`💲 RENT / BUY`** (such as YouTube Movies) cleanly on cards and inside the modal.
-- **Per-Title Content Advisories:** Reads TMDB US certification descriptors (`/release_dates`, `/content_ratings`) and crowd-verified content keywords (`/keywords`) to display official US ratings (`R`, `TV-MA`, `PG-13`, `TV-14`, etc.) alongside explicit flags for **Nudity**, **Sexual Content**, **Foul Language**, **Graphic Violence & Gore**, **Drugs / Alcohol**, and **Intense Themes**.
-- **HD Artwork, Trailers & Reviews Fallback:** Supplies high-resolution backdrops/posters, official YouTube trailer links, optional 1-tap TMDB Watchlist sync, and automatic review fallback when Trakt has no reviews for a title. Supports both TMDB **v3 API keys** and **v4 Read Access Tokens**.
+- **Availability & Advisories:** Powers live streaming provider checks (`✓ INCLUDED`, `➕ ADD-ON`, `💲 RENT / BUY`), official US content ratings & per-title advisories, HD backdrops, trailers, **More Like This**, and review fallbacks. Supports both TMDB **v3 API keys** and **v4 Read Access Tokens**.
 
 ---
 
 ## Installing CallixTV on Your Android TV
 
-### Option A: Install Over Wi-Fi via ADB (Recommended)
+### Option A: Install Over Wi-Fi via ADB (Recommended — Full Features)
 
-1. Download **`CallixTV-v0.3.0-universal.apk`** from the [Releases page](https://github.com/xolotlatoani/CallixTV/releases).
+1. Download **`CallixTV-v0.4.0-universal.apk`** from the [Releases page](https://github.com/xolotlatoani/CallixTV/releases).
 2. On your Android TV, enable **Developer Options**:
-   - Go to **Settings → Device Preferences → About**, click **Build** 7 times, then go back to **Developer Options** and enable **USB debugging** / **Network debugging**.
-3. Find your TV's local IP address under **Settings → Network & Internet**.
-4. From your computer (with [Android Platform-Tools (`adb`)](https://developer.android.com/tools/releases/platform-tools) installed):
+   - **Settings → System (or Device Preferences) → About** → click **Build** 7 times → open **Developer Options** and enable **USB / Network debugging**.
+3. Find your TV's local IP address under **Settings → Network & Internet**, then run from your computer:
    ```bash
    adb connect <TV_IP>:5555
-   adb install -r CallixTV-v0.3.0-universal.apk
+   adb install -r CallixTV-v0.4.0-universal.apk
    ```
-5. **Grant Optional On-Device Personalization Permissions** *(for Watch Habits, Calendar, Auto Weather & Continue Watching)*:
+4. **Grant Optional On-Device Permissions** *(Continue Watching, Usage Stats, Remote Shortcuts, Weather & Calendar)*:
    ```bash
    adb shell pm grant com.callixtv.launcher android.permission.GET_ACCOUNTS
    adb shell pm grant com.callixtv.launcher android.permission.READ_CALENDAR
    adb shell pm grant com.callixtv.launcher android.permission.ACCESS_COARSE_LOCATION
    adb shell appops set com.callixtv.launcher GET_USAGE_STATS allow
    adb shell cmd notification allow_listener com.callixtv.launcher/com.blood.tvlauncher.MediaCaptureService
+   adb shell settings put secure enabled_accessibility_services com.callixtv.launcher/com.blood.tvlauncher.CallixRemoteKeyService
+   adb shell settings put secure accessibility_enabled 1
    adb shell settings put secure location_mode 3
    ```
-6. **Set CallixTV as Your Default Home Launcher** *(so pressing the Home button opens CallixTV)*:
+5. **Set CallixTV as Your Default Home Launcher:**
    ```bash
    # Disable the stock Android TV / Google TV launcher for user 0 (reversible anytime)
    adb shell pm disable-user --user 0 com.google.android.tvlauncher
@@ -146,101 +172,102 @@ CallixTV works out of the box with zero API keys using on-device signals and the
    ```
    > **To restore the stock launcher anytime:** `adb shell pm enable com.google.android.tvlauncher`
 
-### Option B: Direct APK Sideload (No Computer Required)
+### Option B: Direct APK Sideload (No Computer Needed)
 
-1. Download **`CallixTV-v0.3.0-universal.apk`** from [Releases](https://github.com/xolotlatoani/CallixTV/releases) onto your TV using **Downloader by AFTVnews**, **Send Files to TV**, or a USB drive.
-2. Enable **Install unknown apps** for that app in **Settings → Apps → Security & restrictions**, then open the APK to install.
-3. Open **CallixTV** from your Apps list (or use a launcher manager to map the Home button).
-
----
-
-## Setting Up Phone Sync (Gemini AI, TMDB & Trakt)
-
-1. On your TV, go to **System → Setup From Phone (QR)**.
-2. Scan the QR code with your phone (connected to the same home Wi-Fi).
-3. From your phone browser:
-   - **Gemini AI (Optional, per-profile):** Paste a free API key from [aistudio.google.com/apikey](https://aistudio.google.com/apikey) — it auto-saves uniquely for the active profile, discovers the latest available Gemini/Gemma models, and immediately activates ambient AI picks & your Viewer Profile.
-   - **TMDB Catalog & Watchlist (Optional, shared across TV):** Save a free TMDB v3 API key or v4 Read Access Token from [themoviedb.org/settings/api](https://www.themoviedb.org/settings/api), then tap **Sign In with TMDB (1-Tap)** — approving on TMDB redirects straight back to your TV.
-   - **Trakt.tv Two-Way Sync (Optional, per-profile):** Click **System → Sign In with Trakt** and scan the QR code on your phone to sign in to your existing Trakt.tv account via 1-tap OAuth 2.0 PKCE (no manual API key or Client Secret needed). Syncs your watched history, Watch Later list (including Reelgood via Trakt sync), ratings, and spoiler-filtered reviews.
+1. Download **`CallixTV-v0.4.0-universal.apk`** from [Releases](https://github.com/xolotlatoani/CallixTV/releases) onto your TV using **Downloader by AFTVnews**, **Send Files to TV**, or a USB drive.
+2. Allow **Install unknown apps** for that app in TV Settings and install the APK.
+3. Open **CallixTV** → **System → Setup From Phone (QR)** to configure optional integrations or cast `.m3u8` streams from your phone.
 
 ---
 
 ## Setting Up YouTube Personal Feed
 
-- **Installing an Official Signed Release APK (Easiest):** No Google Cloud setup or API keys required — just click **System → Connect YouTube** on your TV (or **Connect YouTube on TV** from Phone Setup) and tap **Allow** once on Google's native TV consent prompt. CallixTV reconnects automatically on every launch and profile switch.
-- **Building Your Own Debug / Self-Signed APK From Source:**
-  Because Android TV's Google Play Services (`AccountManager`) only issues a `youtube.readonly` OAuth token to APKs whose package name and signing SHA-1 are registered in Google Cloud Console:
-  1. Open **[Google Cloud Console → YouTube Data API v3](https://console.cloud.google.com/apis/library/youtube.googleapis.com)**, select or create a project (e.g. `CallixTV`), and click **Enable**.
-  2. Go to **APIs & Services → OAuth consent screen**, choose **External**, and add your TV's Google account email under **Test users**.
-  3. Get the **SHA-1 fingerprint** of your signing keystore:
-     ```bash
-     keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android
-     ```
-  4. Go to **APIs & Services → Credentials → Create Credentials → OAuth client ID → Android**, enter package name `com.callixtv.launcher` and your SHA-1, then click **Create**.
-  5. Wait ~1–2 minutes, then click **System → Connect YouTube** on your TV and tap **Allow**.
-
-> **Note:** Google deprecated the YouTube Data API v3 `watchHistory` (`HL`) playlist for privacy reasons. Once connected, CallixTV pulls your **YouTube Liked Videos** and **YouTube Subscriptions** (to enrich Gemini), while videos you actively play in YouTube TV are captured automatically in **Continue Watching** via `MediaCaptureService`. Official signed releases are verified with certificate SHA-1 `53:FC:C3:ED:01:9F:93:BD:0C:B9:47:67:6B:88:03:46:21:81:84:BF`.
+- **Official Signed Release APK (Easiest):** No Google Cloud setup needed — click **System → Connect YouTube** on your TV (or from Phone Setup) and tap **Allow** once on Google's native TV consent prompt.
+- **Self-Signed / Debug Builds From Source:** Register your debug keystore's SHA-1 fingerprint for package `com.callixtv.launcher` in **[Google Cloud Console → YouTube Data API v3](https://console.cloud.google.com/apis/library/youtube.googleapis.com)** (OAuth consent screen → External → add your email as a Test user → Create Android OAuth client ID).
+  ```bash
+  keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android
+  ```
+  > Official signed releases are verified with certificate SHA-1 `53:FC:C3:ED:01:9F:93:BD:0C:B9:47:67:6B:88:03:46:21:81:84:BF`.
 
 ---
 
-## Building & Releasing From Source
+## Contributing
+
+Contributions, bug reports, feature ideas, and pull requests are welcome!
+
+### Prerequisites
+- **JDK 17** (`JAVA_HOME` pointing to JDK 17)
+- **Android SDK** (`compileSdk 35`, `minSdk 28`, Android Platform-Tools `adb`)
+- **Gradle 8+** (or Android Studio)
+- **Blood `v0.0.26`** + **Clang 16+ / WASI SDK** *(only required if modifying `engine/main.blood`)* — see [anomalyco/blood](https://github.com/anomalyco/blood)
 
 ### Project Structure
 
 ```text
 CallixTV/
-├── .github/workflows/release.yml  # Automated signed universal APK GitHub Release workflow
-├── engine/                        # Blood 0.0.26 wasm32-wasi core engine
+├── .github/workflows/release.yml        # Automated signed universal APK release workflow
+├── engine/                              # Blood 0.0.26 wasm32-wasi core ranking engine
 │   ├── package.blood
 │   └── main.blood
-├── app/                           # Universal 32-bit + 64-bit Kotlin/Compose Android TV APK
+├── app/                                 # Universal 32-bit + 64-bit Kotlin/Compose Android TV app
 │   └── app/src/main/
 │       ├── assets/
-│       │   ├── launcher_engine.wasm
-│       │   └── prompts/gemini_system_prompts.md  # Editable Markdown AI system & task prompts
-│       ├── res/drawable/          # Official CallixTV Aztec calli icon & 16:9 TV banner
+│       │   ├── launcher_engine.wasm     # Prebuilt Blood wasm32 binary (Chicory-compatible)
+│       │   └── prompts/gemini_system_prompts.md
 │       └── java/com/blood/tvlauncher/
-│           ├── MainActivity.kt
-│           ├── HubTab.kt
-│           ├── DiscoverTab.kt
-│           ├── AppsTab.kt
-│           ├── SystemTab.kt
-│           ├── UiComponents.kt
-│           ├── LauncherPrefs.kt
-│           ├── BloodWasmEngine.kt
-│           ├── GeminiPersonalizer.kt
-│           ├── TvDataProviders.kt
-│           ├── MediaCaptureService.kt
-│           ├── CallixRemoteKeyService.kt
-│           ├── YouTubeAndOAuth.kt
-│           ├── PhoneSetupServer.kt
-│           └── Models.kt
-├── docs/                          # Official logo, PII-free screenshots & Trakt PKCE OAuth callback
-├── AGENTS.md                      # Architecture & conventions guide for AI coding agents
+│           ├── MainActivity.kt          # Root navigation, modals, back-stack & focus memory
+│           ├── LauncherConstants.kt     # Centralized domain enums & named constants
+│           ├── Models.kt                # Immutable UI/domain data models & Blood JSON codec
+│           ├── HubTab.kt                # For You hero carousel, Continue Watching & rails
+│           ├── DiscoverTab.kt           # Mood/platform filters & 4-rail catalog
+│           ├── SportsTab.kt             # Live Sports + Live Streams/IPTV tab
+│           ├── SportsDataProvider.kt    # ESPN scoreboard fetcher & installed-app matcher
+│           ├── IptvManager.kt           # Multi-playlist M3U/M3U8 indexer & country filters
+│           ├── LiveStreamPlayerDialog.kt# Native Media3 ExoPlayer HLS player
+│           ├── AppsTab.kt               # Ad-free app grid & pin mode
+│           ├── SystemTab.kt             # Telemetry, connections, AI & appearance settings
+│           ├── UiComponents.kt          # Shared TV cards, pills, ambient canvas & modals
+│           ├── LauncherPrefs.kt         # Per-profile & shared SharedPreferences layer
+│           ├── BloodWasmEngine.kt       # Chicory JVM WebAssembly bridge
+│           ├── GeminiPersonalizer.kt    # Optional Gemini Interactions API client
+│           ├── TvDataProviders.kt       # TMDB, weather, calendar, usage & deep-linking
+│           ├── YouTubeAndOAuth.kt       # YouTube OAuth, Trakt PKCE & TMDB auth
+│           ├── MediaCaptureService.kt   # NotificationListener Continue Watching capture
+│           ├── CallixRemoteKeyService.kt# AccessibilityService hardware remote buttons
+│           └── PhoneSetupServer.kt      # Local Wi-Fi HTTP setup & M3U8 cast server
+├── docs/                                # Logo, PII-free screenshots & Trakt PKCE callback
+├── AGENTS.md                            # Architecture & conventions guide for coding agents
 └── README.md
 ```
 
-### 1. Test & Build the Blood `wasm32-wasi` Engine
-```powershell
-cd engine
-blood check
-blood lint
-blood test --engine vm
-$env:BLOOD_CPU = "generic"
-blood build launcher_engine.main --target wasm32-wasi --emit exe `
-  -o ..\app\app\src\main\assets\launcher_engine.wasm
-```
-*(Ensure your C/WASM toolchain passes `-mno-simd128` for Chicory compatibility — see [AGENTS.md](AGENTS.md) for details.)*
+### Local Development Workflow
 
-### 2. Build the Universal Android TV APK
-```powershell
-cd app
-gradle assembleDebug
-```
-For signed releases, push a `v*` tag (e.g. `git tag v0.3.0 && git push origin v0.3.0`) — [`.github/workflows/release.yml`](.github/workflows/release.yml) builds, signs using repository secrets, matches `versionName` to the tag, and publishes the release automatically (`v0.*` tags are marked as pre-releases).
+1. **Fork & clone the repository:**
+   ```bash
+   git clone https://github.com/<your-username>/CallixTV.git
+   cd CallixTV
+   ```
+2. **Build & install a debug APK to your Android TV or TV emulator:**
+   ```bash
+   cd app
+   gradle assembleDebug
+   adb connect <TV_IP>:5555
+   adb install -r app/build/outputs/apk/debug/app-debug.apk
+   ```
+3. **If you modify the Blood core engine (`engine/main.blood`):**
+   ```powershell
+   cd engine
+   blood check
+   blood lint
+   blood test --engine vm
+   $env:BLOOD_CPU = "generic"
+   blood build --target wasm32-wasi --release -o ..\app\app\src\main\assets\launcher_engine.wasm
+   ```
+   > **Important:** The compiled `launcher_engine.wasm` must target `BLOOD_CPU=generic` (`-mno-simd128`) so Chicory executes it cleanly on both 32-bit and 64-bit devices.
 
-> **Security Note:** Never commit API keys, OAuth secrets, or signing keystores to Git.
-
-## License
-
-Licensed under the **[MIT + No Capture License (MITNC-1.1)](LICENSE)** (`LicenseRef-MITNC-1.1`).
+### Coding Guidelines & Pull Requests
+- **No magic numbers or strings:** Put shared identifiers, thresholds, timeouts, URLs, and categories in [`LauncherConstants.kt`](app/app/src/main/java/com/blood/tvlauncher/LauncherConstants.kt) (Kotlin) or top-level `const` declarations in [`engine/main.blood`](engine/main.blood) (Blood).
+- **Keep TV UX 60fps & D-pad friendly:** Use `.graphicsLayer { ... }` for focus scaling, stable `key`s on `LazyRow`/`LazyColumn`, and verify navigation with a TV D-pad (including **Back** focus restoration).
+- **Strict profile isolation & privacy:** Never cross-pollinate per-profile state (Google, YouTube, Gemini, Trakt, Watch Later, Continue Watching) and never commit API keys, tokens, keystores, or PII in code or screenshots.
+- **Keep PRs focused:** Include a clear summary of what changed, how you tested it on an Android TV device or emulator, and screenshots for UI changes. Signed commits (`git commit -S`) are appreciated!
+- **Automated Releases:** Pushing a `v*` tag (e.g. `git tag -s v0.4.0 && git push origin v0.4.0`) triggers [`.github/workflows/release.yml`](.github/workflows/release.yml) to build and publish a signed universal APK.
